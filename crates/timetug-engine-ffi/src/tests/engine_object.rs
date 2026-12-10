@@ -4,8 +4,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::HashMap;
+use std::future::{Future, poll_fn};
+use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -395,6 +398,147 @@ fn the_first_observer_call_after_start_is_a_state() {
     assert!(fixture.engine.current_summary().revision >= last.revision);
     assert!(fixture.engine.current_events().is_empty());
     fixture.engine.shutdown();
+}
+
+// The bounded timeout is only a failure guard; the gate and command FIFO control the ordering.
+fn startup_case(test: impl Future<Output = ()>) {
+    block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), test)
+            .await
+            .expect("startup regression test timed out");
+    });
+}
+
+async fn poll_once<T>(mut future: Pin<&mut impl Future<Output = T>>) -> Poll<T> {
+    poll_fn(|cx| Poll::Ready(future.as_mut().poll(cx))).await
+}
+
+async fn finish_core_start(engine: &Engine) {
+    // Unchanged settings are a no-op. This FIFO marker proves the Start core command returned without
+    // the General lane waiting for the paused pump, and doesn't advance the sampled core revision.
+    engine.send(EngineCommand::SettingsChangedExternally).await;
+}
+
+#[test]
+fn start_waits_for_authoritative_revision_without_blocking_other_lanes() {
+    let fixture = fixture("startup-state-barrier");
+    startup_case(async {
+        // Seed a real but stale publication before starting the pump. Waiting for *any* published
+        // revision, rather than the revision sampled upon Start completion, must not suffice.
+        fixture
+            .engine
+            .send(EngineCommand::System(SystemEvent::DisplayChanged))
+            .await;
+        let (paused, release) = fixture.engine.pause_state_pump_after_initial_state();
+        paused.await.unwrap();
+        let initial = fixture.engine.current_summary().revision;
+        assert!(initial > 0);
+        let mut start = pin!(fixture.engine.start());
+        let _ = poll_once(start.as_mut()).await;
+        finish_core_start(&fixture.engine).await;
+        let target = fixture.engine.core_revision();
+        assert!(
+            target > initial,
+            "core must be ahead of the gated FFI cache"
+        );
+        assert_eq!(fixture.engine.current_summary().revision, initial);
+        assert!(
+            poll_once(start.as_mut()).await.is_pending(),
+            "Start acknowledged a stale cache"
+        );
+
+        fixture
+            .engine
+            .send(EngineCommand::ApplySettings(SettingsPatch {
+                lead_time: Some(120.0),
+                ..SettingsPatch::default()
+            }))
+            .await;
+        assert_eq!(
+            fixture
+                .settings
+                .0
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .takeover
+                .lead_time,
+            120.0
+        );
+        assert!(poll_once(start.as_mut()).await.is_pending());
+
+        release.send(()).unwrap();
+        start.await;
+        assert!(fixture.engine.current_summary().revision >= target);
+    });
+}
+
+#[test]
+fn shutdown_releases_start_waiting_for_the_pump() {
+    let fixture = fixture("shutdown-during-start-barrier");
+    startup_case(async {
+        let (paused, release) = fixture.engine.pause_state_pump_after_initial_state();
+        paused.await.unwrap();
+        let mut start = pin!(fixture.engine.send(EngineCommand::Start));
+        let _ = poll_once(start.as_mut()).await;
+        finish_core_start(&fixture.engine).await;
+        assert!(
+            poll_once(start.as_mut()).await.is_pending(),
+            "Start did not wait for the paused pump before shutdown"
+        );
+
+        let engine = fixture.engine.clone();
+        let (stopped, shutdown_done) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            engine.shutdown();
+            let _ = stopped.send(());
+        });
+        start.await;
+        shutdown_done.await.unwrap();
+        assert!(
+            release.send(()).is_err(),
+            "shutdown must drop the gated pump"
+        );
+    });
+}
+
+#[test]
+fn dropping_the_pump_releases_start_without_shutdown() {
+    let fixture = fixture("pump-exit-during-start-barrier");
+    startup_case(async {
+        let (paused, release) = fixture.engine.pause_state_pump_after_initial_state();
+        paused.await.unwrap();
+        let mut start = pin!(fixture.engine.start());
+        let _ = poll_once(start.as_mut()).await;
+        finish_core_start(&fixture.engine).await;
+        assert!(poll_once(start.as_mut()).await.is_pending());
+        drop(release); // Dropping the gate sender makes the test pump exit.
+        start.await;
+    });
+}
+
+#[test]
+fn cancelling_a_start_wait_does_not_prevent_a_later_start() {
+    let fixture = fixture("cancel-start-barrier");
+    startup_case(async {
+        let (paused, release) = fixture.engine.pause_state_pump_after_initial_state();
+        paused.await.unwrap();
+        {
+            let mut start = pin!(fixture.engine.start());
+            let _ = poll_once(start.as_mut()).await;
+            finish_core_start(&fixture.engine).await;
+            assert!(poll_once(start.as_mut()).await.is_pending());
+        }
+        let mut retry = pin!(fixture.engine.start());
+        let _ = poll_once(retry.as_mut()).await;
+        finish_core_start(&fixture.engine).await;
+        assert!(poll_once(retry.as_mut()).await.is_pending());
+        let target = fixture.engine.core_revision();
+        release.send(()).unwrap();
+        retry.await;
+        assert!(fixture.engine.current_summary().revision >= target);
+    });
 }
 
 #[test]
