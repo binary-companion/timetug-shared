@@ -265,6 +265,18 @@ class ReleaseNugetJobsTests(unittest.TestCase):
         self.assertEqual(job['outputs'], {'classification': '${{ steps.classify.outputs.classification }}'})
         self.assertEqual(classify['id'], 'classify')
 
+    def test_concurrency_queues_runs_instead_of_replacing_a_pending_one(self):
+        # queue: max keeps up to 100 pending runs of the group. Without it a new push replaces the pending
+        # run, so a docs push could drop a queued code release (and its semver labels) before it started.
+        self.assertEqual(self.workflow['concurrency'],
+                         {'group': 'release', 'cancel-in-progress': False, 'queue': 'max'})
+
+    def test_the_queue_limit_and_its_effect_are_documented(self):
+        agents = (ROOT / 'AGENTS.md').read_text(encoding='utf-8')
+        self.assertIn('queue: max', agents)
+        self.assertIn('100 pending runs', agents)
+        self.assertIn('no longer replaces a pending code release', agents)
+
     def test_preflight_outputs_the_classification_of_the_whole_push(self):
         script = step(self.jobs['preflight'], 'Classify the push')['run']
         with tempfile.TemporaryDirectory() as directory:

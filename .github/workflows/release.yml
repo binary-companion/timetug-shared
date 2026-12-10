@@ -41,9 +41,15 @@ on:
         type: string
         default: ""
 
+# queue: max keeps up to 100 pending runs of the group (GitHub's documented limit); the oldest runs first. With the
+# default (single) queue a newly queued push replaces the pending run, so a docs push could drop a queued code
+# release (and its semver:* labels) before it started. queue: max cannot be combined with cancel-in-progress: true,
+# so cancel-in-progress stays false. A full queue (100 pending) still cancels the new run, not the pending ones.
+# actionlint 1.7.12 does not know the key yet: "unexpected key \"queue\" for \"concurrency\" section" (syntax-check).
 concurrency:
   group: release
   cancel-in-progress: false
+  queue: max
 
 permissions: {}
 
