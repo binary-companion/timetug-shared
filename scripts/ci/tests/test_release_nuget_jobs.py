@@ -1,7 +1,8 @@
-"""Pins the shape of the NuGet jobs of .github/workflows/release.yml and runs their shell steps.
+"""Pins the shape of the release workflow of .github/workflows/release.yml and runs their shell steps.
 
-The steps are taken from the workflow and executed, so the real scripts are what is tested: the version choice
-(release tag, dry-run input, run number) and the notice when trusted publishing is not configured."""
+The steps are taken from the workflow and executed, so the real scripts are what is tested: the manual
+gate (the exact confirm string), the version choice (release tag, dry-run input, run number) and the notice
+when trusted publishing is not configured."""
 import os
 import re
 import subprocess
@@ -126,6 +127,30 @@ class ReleaseNugetJobsTests(unittest.TestCase):
         self.assertEqual(publish['type'], 'boolean')
         self.assertIs(publish['default'], True)
 
+    def test_the_retired_branch_only_releases_by_a_confirmed_dispatch(self):
+        self.assertNotIn('push', self.on, 'a merge to 1.x must not release: the branch is retired')
+        self.assertEqual(list(self.on), ['workflow_dispatch'])
+        confirm = self.on['workflow_dispatch']['inputs']['confirm']
+        self.assertEqual(confirm['type'], 'string')
+        self.assertIs(confirm['required'], True)
+        self.assertNotIn('default', confirm, 'the operator types the confirmation; it is never pre-filled')
+
+    def test_the_confirm_gate_accepts_only_the_exact_string(self):
+        script = step(self.jobs['publish'], 'Confirm the release')['run']
+        result, _ = run_step(script, {'CONFIRM': 'release 1.x'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for wrong in ('', 'release 1.0', 'Release 1.x', 'release 1.x ', ' release 1.x', 'release 2.x'):
+            with self.subTest(confirm=wrong):
+                result, _ = run_step(script, {'CONFIRM': wrong})
+                self.assertEqual(result.returncode, 1, f'{wrong!r} must be refused')
+
+    def test_the_legacy_dependent_notify_is_gone(self):
+        self.assertNotIn('notify', self.jobs, 'the legacy notify job must be gone: dependents are bumped by hand')
+        text = WORKFLOW.read_text(encoding='utf-8')
+        self.assertNotIn('library-released', text)
+        self.assertNotIn('create-github-app-token', text)
+        self.assertNotIn('repos/binary-companion/', text)
+
     def test_every_action_is_pinned_to_a_commit(self):
         for job_id in ('nuget-native', 'nuget-pack', 'publish-nuget'):
             for s in self.jobs[job_id]['steps']:
@@ -220,8 +245,32 @@ class ReleaseNugetJobsTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(outputs, {'created': created})
                 self.assertEqual('release create' in calls.read_text(), created == 'true')
-        self.assertIn("created == 'true'", self.jobs['notify']['if'])
         self.assertIn("created == 'true'", step(job, 'Record the connector version in the release notes')['if'])
+
+
+class RetiredBranchTests(unittest.TestCase):
+    """The retirement is documented where a reader looks first: the README says so in its first lines."""
+
+    def test_the_readme_states_the_retirement_up_front(self):
+        text = (ROOT / 'README.md').read_text(encoding='utf-8')
+        first_lines = '\n'.join(text.splitlines()[:6])
+        self.assertIn('retired', first_lines.lower())
+        self.assertIn('1.x', first_lines)
+        self.assertIn('Rust', first_lines)
+        self.assertIn('main', first_lines)
+        self.assertIn('2.0.0', first_lines)
+
+    def test_the_release_docs_describe_the_confirmed_dispatch(self):
+        readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+        agents = (ROOT / 'AGENTS.md').read_text(encoding='utf-8')
+        for name, text in (('README.md', readme), ('AGENTS.md', agents)):
+            with self.subTest(document=name):
+                self.assertIn('release 1.x', text)
+        # The Release flow section of AGENTS.md must not still promise the legacy notify (the inbound
+        # calendar-connectors bump, described under CI workflows, still legitimately uses the event type).
+        release_flow = agents.split('## Release flow', 1)[1].split('## Dependents', 1)[0]
+        self.assertNotIn('library-released', release_flow, 'the legacy notify is gone')
+        self.assertNotIn('library-released', readme, 'the legacy notify is gone')
 
 
 if __name__ == '__main__':

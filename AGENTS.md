@@ -7,8 +7,8 @@ The portable logic shared by every TimeTug front end: `TimeTugCore` and `Calenda
 ## Repositories
 
 - `calendar-connectors`: the connector library. This repository depends on it by version range and commits `Package.resolved`.
-- `timetug-shared` (this repository): released as `X.Y.Z` tags.
-- `timetug`: the Mac app; pins this repository exactly in `Apps/macOS/project.yml` (key `TimeTugShared`), and receives a bump pull request from every release here.
+- `timetug-shared` (this repository): the `1.x` Swift line, retired; released as `X.Y.Z` tags, the last ones by a confirmed dispatch (Release flow below).
+- `timetug`: the Mac app; used to pin this repository exactly in `Apps/macOS/project.yml` (key `TimeTugShared`). It no longer follows this branch; bump pull requests here are made by hand.
 - `timetug-windows` (later): the WinUI app.
 
 Dependency direction: `calendar-connectors` <- `timetug-shared` <- the apps.
@@ -42,15 +42,15 @@ With the `semver:major` label each check is skipped with a notice; the checks ar
 
 ## Release flow
 
-Do not tag by hand. A merge to `1.x` (the Swift line; `main` is the Rust line from 2.0.0) runs `release.yml`: the `semver:*` labels pick the bump, the workflow tags and publishes, appends "Built and tested with calendar-connectors X.Y.Z" to the release notes, then its `notify` job (environment `bump`, the `timetug-bot` token) dispatches `library-released` (`library` `timetug-shared`, `version` `X.Y.Z`) to `timetug`. `timetug` opens a "Bump timetug-shared to X.Y.Z" pull request that moves the `TimeTugShared` pin and raises its `CalendarConnectors` pin to at least the version this repository's `Package.resolved` records, so the app and the engine run the same connector version. The agent never merges or publishes; the owner does.
+This branch is retired: `1.x` is the old Swift line, and the library going forward is the Rust one on `main` from 2.0.0. A merge or a push to `1.x` releases nothing. `release.yml` keeps only a `workflow_dispatch` trigger with a required input `confirm`; a publish happens only when the operator types exactly `release 1.x`, and any other value fails the run before the version is computed (the string reaches the step through the `CONFIRM` env variable, and the `refs/heads/1.x` guard stays). A confirmed release is an emergency 1.x fix: the `semver:*` labels pick the bump, the workflow tags and publishes, and appends "Built and tested with calendar-connectors X.Y.Z" to the release notes. It notifies nobody: the old `notify` job and its `timetug-bot` token are gone, and dependent bumps are made by hand. `publish: false` stays the dry run (it only builds, tests and uploads the NuGet package). The agent never merges or publishes; the owner does.
 
 ## Dependents and the bump chain
 
-The chain is live and was proven by a drill on 2026-10-15: a `calendar-connectors` release dispatched to `timetug` and to this repository; this repository's bump pull request ("Bump calendar-connectors to X.Y.Z", from `.github/workflows/bump-dependencies.yml`) was merged and released a new `timetug-shared`; `timetug` then opened its own "Bump timetug-shared to X.Y.Z", which moved both pins and closed the two older bump pull requests as superseded.
+The chain was proven by a drill on 2026-10-15 while the Swift line was current: a `calendar-connectors` release dispatched to `timetug` and to this repository; this repository's bump pull request ("Bump calendar-connectors to X.Y.Z", from `.github/workflows/bump-dependencies.yml`) was merged and released a new `timetug-shared`; `timetug` then opened its own "Bump timetug-shared to X.Y.Z", which moved both pins and closed the two older bump pull requests as superseded. That automatic `timetug-shared` -> `timetug` half is now retired: `release.yml` sends no dispatch.
 
 - `calendar-connectors` release: the dispatch arrives here, and `bump-dependencies.yml` opens the connector bump (see CI workflows below).
-- `timetug-shared` release: `release.yml` notifies `timetug` (above). Nothing else depends on this repository yet.
-- Recover a missed dispatch for `timetug`: `gh workflow run "Bump dependencies" --repo binary-companion/timetug -f library=timetug-shared -f version=X.Y.Z`. Recover one for this repository (connector versions only): `gh workflow run "Bump dependencies" --repo binary-companion/timetug-shared -f version=X.Y.Z`. A failed `notify` job can also be re-run alone from this repository's Actions page; the workflows are idempotent, so a repeat opens nothing new.
+- `timetug-shared` release: only a confirmed emergency dispatch on `1.x` (above), and it notifies nobody. Dependent bumps are made by hand; nothing else depends on this repository.
+- Recover a missed connector bump for this repository: `gh workflow run "Bump dependencies" --repo binary-companion/timetug-shared -f version=X.Y.Z`. The workflows are idempotent, so a repeat opens nothing new.
 
 ## Finding code
 

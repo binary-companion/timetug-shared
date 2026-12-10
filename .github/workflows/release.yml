@@ -1,29 +1,35 @@
-# Releases the Swift line of timetug-shared (1.x.y). Every push to 1.x publishes the next X.Y.Z tag and a GitHub release.
-# Only tags reachable from the pushed commit count, so the 2.x tags of the Rust line on main never change a 1.x version.
-# The bump comes from the semver:* labels of the merged pull requests since the latest tag (patch
-# by default; the highest wins, so a replaced pending run cannot lose a major). Nothing is released
-# while the repository has no X.Y.Z tag (the first version is dispatched by hand), nor when the
-# pushed commit already carries one (a re-run).
+# The Swift line (1.x) is retired: this branch no longer releases on a push. An emergency 1.x fix is still
+# possible, but only on purpose, by dispatching this workflow on 1.x and typing the exact confirmation
+# 'release 1.x'; a dispatch that does not confirm publishes nothing. The Rust library on main is the current
+# line from 2.0.0, and no dependent is notified from here any more: its bump pull requests are opened by hand.
+#
+# A confirmed dispatch publishes the next X.Y.Z tag and a GitHub release, as the old push trigger did. Only tags
+# reachable from the dispatched commit count, so the 2.x tags of the Rust line on main never change a 1.x
+# version. The bump comes from the semver:* labels of the merged pull requests since the latest tag (patch by
+# default; the highest wins, so a replaced pending run cannot lose a major). Nothing is released while the
+# repository has no X.Y.Z tag, nor when the dispatched commit already carries one (a re-run).
 #
 # Every release also builds the TimeTug.Engine NuGet package with the same version (nuget-version, nuget-native on
 # windows-latest and windows-11-arm, nuget-pack) and pushes it to nuget.org with trusted publishing (publish-nuget,
 # environment publish, no stored key). publish-nuget only reports a notice while the repository variable NUGET_USER
 # (the nuget.org account of the trusted-publishing policy) is unset; the package is still built, tested and
-# uploaded as a workflow artifact. A dispatch with publish: false is a dry run on any branch: no tag, no release,
-# no notification and no push, only the package (version: the version input, or 0.0.0-dryrun.<run number>).
+# uploaded as a workflow artifact. A dispatch with publish: false is a dry run on any branch: no tag, no release
+# and no push, only the package (version: the version input, or 0.0.0-dryrun.<run number>).
 name: Release
 
 on:
-  push:
-    branches: [1.x]
   workflow_dispatch:
     inputs:
+      confirm:
+        description: "Type exactly: release 1.x"
+        required: true
+        type: string
       version:
-        description: "X.Y.Z to publish. Needed for the first release and for recovery. A version lower than the latest tag is refused; the latest tag itself recovers its missing release."
+        description: "X.Y.Z to publish. Needed for recovery. A version lower than the latest tag is refused; the latest tag itself recovers its missing release."
         required: false
         type: string
       publish:
-        description: "Publish (tag, release, notify, push the package). False: a dry run that only builds, tests and uploads the NuGet package, on any branch."
+        description: "Publish (tag, release, push the package). False: a dry run that only builds, tests and uploads the NuGet package, on any branch."
         required: false
         type: boolean
         default: true
@@ -36,7 +42,7 @@ permissions: {}
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/1.x' && (github.event_name != 'workflow_dispatch' || inputs.publish)
+    if: github.ref == 'refs/heads/1.x' && inputs.publish
     runs-on: ubuntu-latest
     environment: publish
     permissions:
@@ -50,6 +56,19 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Confirm the release
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          # The branch is retired: a release happens only when the operator typed the exact confirmation. The
+          # test is exact (no trimming, no case folding), so a slip cannot release. The value reaches the
+          # script only through env, never interpolated into it.
+          if [ "$CONFIRM" != 'release 1.x' ]; then
+            echo "::error::This branch no longer releases on a push; to publish an emergency 1.x fix, dispatch with confirm: release 1.x"
+            exit 1
+          fi
+          echo "Confirmed: releasing 1.x on purpose."
       - name: Compute the version
         id: version
         env:
@@ -109,7 +128,7 @@ jobs:
             echo "created=true" >> "$GITHUB_OUTPUT"
           fi
       # The release exists at this point and a re-run would find it already tagged and release nothing,
-      # so a failure here must not skip `notify`: the notes are an addition, the dispatch is the contract.
+      # so a failure here is not a failed release: the notes are an addition to it.
       - name: Record the connector version in the release notes
         if: steps.release.outputs.created == 'true'
         continue-on-error: true
@@ -122,40 +141,6 @@ jobs:
           body="$(gh release view "$VERSION" --json body --jq .body)"
           printf '%s\n\nBuilt and tested with calendar-connectors %s.\n' "$body" "$cc" > "$RUNNER_TEMP/notes.md"
           gh release edit "$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
-
-  # Tells each dependent that a version exists, so its own workflow can open a bump pull request.
-  # Skipped when nothing was released. The token comes from the timetug-bot GitHub App, installed on
-  # timetug and timetug-shared; the bump environment holds its credentials and is limited to main, v2 and 1.x.
-  notify:
-    needs: publish
-    if: needs.publish.outputs.created == 'true'
-    runs-on: ubuntu-latest
-    environment: bump
-    permissions:
-      contents: read
-    steps:
-      - id: app
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
-        with:
-          # app-id is deprecated upstream in favour of client-id, which needs the app's Client ID;
-          # switch once that value is available. It still works.
-          app-id: ${{ vars.BUMP_APP_ID }}
-          private-key: ${{ secrets.BUMP_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: timetug
-          # Only what repository_dispatch needs: the app is installed with more, the token is not.
-          permission-contents: write
-      - name: Tell the dependents
-        env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          VERSION: ${{ needs.publish.outputs.version }}
-        run: |
-          for dependent in timetug; do
-            gh api "repos/binary-companion/$dependent/dispatches" \
-              -f event_type=library-released \
-              -f "client_payload[library]=timetug-shared" \
-              -f "client_payload[version]=$VERSION"
-          done
 
   # The package version: the released tag, or for a dry run the version input or 0.0.0-dryrun.<run number>.
   nuget-version:
