@@ -799,7 +799,7 @@ never go there: the engine asks your `ICredentialStore`, which should use the Wi
   a `win-x64` or `win-arm64` publish.
 - **No Visual C++ redistributable.** The C runtime is linked statically (`.cargo/config.toml`), and CI checks that the
   DLL imports no `VCRUNTIME*` or `MSVCP*` library and only Windows system DLLs.
-- **Size** (measured in CI by `dotnet/pack/measure-size.ps1`, recorded in `docs/rust-port/size.md`): the native payload
+- **Size** (measured in CI by `dotnet/pack/measure-size.ps1`, recorded in `docs/history/rust-port/size.md`): the native payload
   is 3,534,336 bytes for x64 and 3,351,040 bytes for ARM64 uncompressed, against a budget of 8,388,608 bytes (CI fails
   above it). The published `2.0.0-alpha.1` package file is 3,331,141 bytes. The Swift engine's payload in `1.8.x` was 74,626,048
   (x64) and 73,146,368 (ARM64) bytes uncompressed, in 17 files.
@@ -907,5 +907,5 @@ Added in `2.1.0` for the Mac app (all additive; the C interface, the wire contra
 
 This page is part of the release checklist: the C and C# sections are proven by tests (the C example is built and run by
 `c-smoke/run.sh`; the C# example is run by `ExampleTests`; the Rust example by `cargo test`), and the Swift section is
-summarised from `bindings.md` (the Swift package is built and tested by the `swift-bindings` job). The numbers in section 6.5 come from `docs/rust-port/size.md`; update them when it
+summarised from `bindings.md` (the Swift package is built and tested by the `swift-bindings` job). The numbers in section 6.5 come from `docs/history/rust-port/size.md`; update them when it
 changes.

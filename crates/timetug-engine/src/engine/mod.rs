@@ -1,5 +1,5 @@
 //! Port of `Engine.swift` (803 lines), split into six files that follow its `// MARK:` sections (the one exception to
-//! "one Swift file, one Rust module" that the phase 3 plan names). The ranges are in `docs/rust-port/file-map.md`:
+//! "one Swift file, one Rust module" that the phase 3 plan names). The ranges are in `docs/history/rust-port/file-map.md`:
 //!
 //! | Rust file | Swift lines | Sections |
 //! |---|---|---|
