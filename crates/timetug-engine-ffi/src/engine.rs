@@ -33,7 +33,7 @@ use timetug_engine::host_delivery::{Delivery, DeliverySink};
 use timetug_engine::manual_clock::ManualEngineClock;
 use timetug_engine::state::EngineState as EngineEngineState;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::config::{EngineConfig, ValidConfig};
@@ -162,12 +162,18 @@ struct Latest {
     parts: PartRevisions,
 }
 
+// The core-completion reply carries a publication target only for Start.
+type CommandReply = oneshot::Sender<Option<u64>>;
+
 struct SessionState {
     latest: Latest,
+    published_revision: Option<watch::Receiver<Option<u64>>>,
     started: bool,
     stopped: bool,
-    lanes: BTreeMap<Lane, UnboundedSender<(EngineEngineCommand, oneshot::Sender<()>)>>,
+    lanes: BTreeMap<Lane, UnboundedSender<(EngineEngineCommand, CommandReply)>>,
     tasks: Vec<JoinHandle<()>>,
+    #[cfg(test)]
+    state_pump_gate: Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
 }
 
 struct Session {
@@ -344,10 +350,13 @@ impl Engine {
                     state: Arc::new(EngineEngineState::empty()),
                     parts: PartRevisions::default(),
                 },
+                published_revision: None,
                 started: false,
                 stopped: false,
                 lanes: BTreeMap::new(),
                 tasks: Vec::new(),
+                #[cfg(test)]
+                state_pump_gate: None,
             }),
             stop: Mutex::new(Some(stop_tx)),
             stopped_signal: stopped_signal.clone(),
@@ -400,13 +409,17 @@ impl Session {
 
     /// Subscribes the pumps once, before the engine starts, so no state or event of the start is missed.
     fn start_once(self: &Arc<Self>) {
-        {
-            let mut state = self.lock();
-            if state.started || state.stopped {
-                return;
-            }
-            state.started = true;
+        let mut shared = self.lock();
+        if shared.started || shared.stopped {
+            return;
         }
+        shared.started = true;
+        // Only the pump owns the sender: if it ends or is aborted, all Start waiters are released.
+        let (cache_published, published_revision) = watch::channel(None);
+        shared.published_revision = Some(published_revision);
+        #[cfg(test)]
+        let mut gate = shared.state_pump_gate.take();
+        drop(shared);
         let mut states = self.engine.states();
         let mut events = self.engine.events();
         let delivery = self.delivery.clone();
@@ -428,6 +441,14 @@ impl Session {
                     EngineStateSummary::of(&state, parts)
                 };
                 delivery.enqueue_state(Outgoing::State(summary));
+                cache_published.send_replace(Some(state.revision));
+                #[cfg(test)]
+                if let Some((paused, resume)) = gate.take() {
+                    let _ = paused.send(());
+                    if resume.await.is_err() {
+                        break;
+                    }
+                }
             }
         });
         let delivery = self.delivery.clone();
@@ -456,8 +477,8 @@ impl Session {
         state.tasks.push(task);
     }
 
-    /// Hands `command` to its lane; `done` resolves when the engine finished it (or is dropped when the engine stops).
-    fn dispatch(self: &Arc<Self>, command: EngineEngineCommand, done: oneshot::Sender<()>) {
+    /// Hands `command` to its lane; the reply reports core completion (or is dropped when the engine stops).
+    fn dispatch(self: &Arc<Self>, command: EngineEngineCommand, done: CommandReply) {
         if matches!(command, EngineEngineCommand::Start) {
             self.start_once();
         }
@@ -465,7 +486,7 @@ impl Session {
             let engine = self.engine.clone();
             let task = self.handle.spawn(async move {
                 engine.send(EngineEngineCommand::CancelAuthorization).await;
-                let _ = done.send(());
+                let _ = done.send(None);
             });
             self.track(task);
             return;
@@ -480,12 +501,15 @@ impl Session {
                 Some(existing) => existing.clone(),
                 None => {
                     let (sender, mut receiver) =
-                        unbounded_channel::<(EngineEngineCommand, oneshot::Sender<()>)>();
+                        unbounded_channel::<(EngineEngineCommand, CommandReply)>();
                     let engine = self.engine.clone();
                     state.tasks.push(self.handle.spawn(async move {
                         while let Some((command, done)) = receiver.recv().await {
+                            let is_start = matches!(command, EngineEngineCommand::Start);
                             engine.send(command).await;
-                            let _ = done.send(());
+                            // Sample the authoritative state after the core command, not the FFI cache.
+                            let target = is_start.then(|| engine.states().borrow().revision);
+                            let _ = done.send(target);
                         }
                     }));
                     state.lanes.insert(lane, sender.clone());
@@ -494,6 +518,16 @@ impl Session {
             }
         };
         let _ = sender.send((command, done));
+    }
+
+    async fn wait_for_publication(&self, target: u64) {
+        let published_revision = self.lock().published_revision.clone();
+        if let Some(mut published_revision) = published_revision {
+            // The pump can coalesce publications. A newer revision also satisfies the barrier.
+            let _ = published_revision
+                .wait_for(|revision| revision.is_some_and(|revision| revision >= target))
+                .await;
+        }
     }
 
     fn latest(&self) -> (Arc<EngineEngineState>, PartRevisions) {
@@ -548,7 +582,11 @@ impl Engine {
         let (done, finished) = oneshot::channel();
         self.session.dispatch(command.to_engine(), done);
         // A dropped sender (the engine stopped, or the command was dropped after shutdown) also ends the wait.
-        let _ = finished.await;
+        if let Ok(Some(target)) = finished.await {
+            // Only Start waits for cache publication, outside the command lanes. Cancelling the caller
+            // just drops its wait; it doesn't cancel the core command or leave an engine task waiting.
+            self.session.wait_for_publication(target).await;
+        }
     }
 
     /// The latest summary of the state (the same value the observer last got, or the empty state before `start`).
@@ -623,6 +661,24 @@ impl Engine {
         if let Some(clock) = &self.session.manual_clock {
             clock.advance(seconds);
         }
+    }
+}
+
+#[cfg(test)]
+impl Engine {
+    /// Starts the pumps without starting the core, then pauses the state pump after its initial publication.
+    pub(crate) fn pause_state_pump_after_initial_state(
+        &self,
+    ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (paused, at_gate) = oneshot::channel();
+        let (release, resume) = oneshot::channel();
+        self.session.lock().state_pump_gate = Some((paused, resume));
+        self.session.start_once();
+        (at_gate, release)
+    }
+
+    pub(crate) fn core_revision(&self) -> u64 {
+        self.session.engine.states().borrow().revision
     }
 }
 
