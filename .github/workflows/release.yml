@@ -1,4 +1,4 @@
-# Releases timetug-shared. Every push to main publishes the next X.Y.Z tag and a GitHub release.
+# Releases timetug-shared. A push to main that isn't docs-only can publish the next X.Y.Z tag and a GitHub release.
 # The bump comes from the semver:* labels of the merged pull requests since the latest tag (patch
 # by default; the highest wins, so a replaced pending run cannot lose a major). Nothing is released
 # while the repository has no X.Y.Z tag (the first version is dispatched by hand), nor when the
@@ -48,8 +48,38 @@ concurrency:
 permissions: {}
 
 jobs:
+  preflight:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      classification: ${{ steps.classify.outputs.classification }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify the push
+        id: classify
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: |
+          set -euo pipefail
+          classification="$(python3 scripts/ci/classify-push.py -- "$BEFORE" "$AFTER")"
+          printf 'classification=%s\n' "$classification" >> "$GITHUB_OUTPUT"
+
   publish:
-    if: (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.publish)) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/v2' && inputs.prerelease != '' && inputs.publish)
+    needs: preflight
+    # Dispatches deliberately skip preflight; !cancelled() overrides the default success().
+    if: >-
+      ${{ !cancelled() && (
+        (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+         needs.preflight.result == 'success' && needs.preflight.outputs.classification == 'not-docs-only') ||
+        (github.event_name == 'workflow_dispatch' && inputs.publish &&
+         (github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/v2' && inputs.prerelease != '')))
+      ) }}
     runs-on: ubuntu-latest
     environment: publish
     permissions:

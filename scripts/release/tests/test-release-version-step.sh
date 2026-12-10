@@ -24,9 +24,7 @@ job = yaml.safe_load(open(workflow))['jobs']['publish']
 def check(condition, message):
     if not condition:
         sys.exit(f'FAIL: {workflow}: {message}')
-check(job.get('if') == "(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.publish)) || "
-                       "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/v2' && inputs.prerelease != '' && inputs.publish)",
-      "job publish must run only for refs/heads/main, or for a prerelease dispatch on refs/heads/v2, and not for a dry-run dispatch (publish: false)")
+# The publish/preflight job gates are tested in scripts/ci/tests/test_release_nuget_jobs.py.
 check(job.get('environment') == 'publish', "job publish must use the publish environment")
 checkout = [s for s in job['steps'] if str(s.get('uses', '')).startswith('actions/checkout@')]
 check(len(checkout) == 1, "job publish must have exactly one checkout step")
@@ -250,6 +248,10 @@ check "minor on the newest" 0 "version=1.1.0" 2
 new_repo; tag 1.0.0; commit one; commit two
 label HEAD~1 "semver:major"; label HEAD "semver:minor,docs"; run_step ""
 check "major on a replaced run" 0 "version=2.0.0" 2
+new_repo; tag 1.0.0
+printf 'Release notes\n' > "$R/README.md"; git -C "$R" add README.md; git -C "$R" commit -qm 'docs only'
+label HEAD "semver:major"; commit code; label HEAD "semver:minor"; run_step ""
+check "major on an earlier docs-only push" 0 "version=2.0.0" 2
 new_repo; tag 1.0.0; commit one; commit two
 label HEAD "semver:major"; label HEAD~1 "semver:minor"; run_step ""
 check "major on the newest" 0 "version=2.0.0" 2

@@ -60,6 +60,25 @@ class ClassifyPushTests(unittest.TestCase):
         self.write('src/lib.rs')
         self.assert_classification('not-docs-only', self.commit())
 
+    def test_mode_only_change_is_not_docs_only(self):
+        self.git('update-index', '--chmod=+x', 'README.md')
+        self.git('commit', '--quiet', '-m', 'make README executable')
+        after = self.git('rev-parse', 'HEAD')
+        self.assert_classification('not-docs-only', after)
+        self.assert_classification('not-docs-only', self.before, before=after)
+
+    def test_symlink_at_a_docs_path_is_not_docs_only(self):
+        path = self.root / 'docs' / 'guide.md'
+        path.parent.mkdir()
+        path.symlink_to('../src/lib.rs')
+        added = self.commit()
+        self.assert_classification('not-docs-only', added)
+        path.unlink()
+        self.write('docs/guide.md')
+        replaced = self.commit()
+        self.assert_classification('not-docs-only', replaced, before=added)
+        self.assert_classification('not-docs-only', self.before, before=added)
+
     def test_excludes_packaged_legal_files_and_build_inputs(self):
         before = self.before
         for path in ('THIRD-PARTY-NOTICES.md', 'LICENSE', 'docs/nested/LICENSE.md',

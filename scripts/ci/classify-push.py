@@ -15,6 +15,9 @@ import subprocess
 DOC_INPUTS = {b'docs/api.md', b'docs/bindings.md', b'docs/rust-port/test-parity.md'}
 LEGAL_NAME = re.compile(rb'licen[cs]e|notice|copying|copyright', re.IGNORECASE)
 PUSH_SHA = re.compile(r'[0-9a-fA-F]{40}')
+# Only additions, modifications and deletions of non-executable regular files.
+DOC_CHANGES = {(b':000000', b'100644', b'A'), (b':100644', b'100644', b'M'),
+               (b':100644', b'000000', b'D')}
 
 
 def is_docs_path(path):
@@ -43,12 +46,23 @@ def is_docs_only(before, after):
             return False
         # Compare the pushed endpoint trees, not HEAD^ or a merge base. Turning
         # off rename detection exposes both the old and new paths independently.
-        changed = git('diff', '--name-only', '-z', '--no-renames', '--no-relative',
+        # Raw records also expose both modes: a path alone cannot distinguish a
+        # Markdown edit from a mode change or a symlink with a Markdown name.
+        changed = git('diff', '--raw', '-z', '--no-renames', '--no-relative',
                       '--ignore-submodules=none', '--no-ext-diff', before, after, '--')
     except (OSError, subprocess.CalledProcessError):
         return False
 
-    return changed.endswith(b'\0') and all(is_docs_path(path) for path in changed[:-1].split(b'\0'))
+    if not changed.endswith(b'\0'):
+        return False
+    records = changed[:-1].split(b'\0')
+    if len(records) % 2:
+        return False
+    for header, path in zip(records[::2], records[1::2]):
+        fields = header.split(b' ')
+        if len(fields) != 5 or (fields[0], fields[1], fields[4]) not in DOC_CHANGES or not is_docs_path(path):
+            return False
+    return True
 
 
 def main():
