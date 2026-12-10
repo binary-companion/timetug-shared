@@ -28,12 +28,12 @@ def step(job, name):
     return found[0]
 
 
-def run_step(script, env):
+def run_step(script, env, cwd=None):
     with tempfile.TemporaryDirectory() as directory:
         output = Path(directory) / 'output'
         output.write_text('')
         environment = {'PATH': os.environ['PATH'], 'GITHUB_OUTPUT': str(output), **env}
-        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=environment)
+        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=environment, cwd=cwd)
         return result, dict(line.split('=', 1) for line in output.read_text().splitlines() if '=' in line)
 
 
@@ -250,9 +250,99 @@ class ReleaseNugetJobsTests(unittest.TestCase):
         self.assertNotIn('Package.resolved', text)
         self.assertIn('cargo-dependency-version.py Cargo.lock calendar-connectors', text)
 
-    def test_a_dry_run_never_tags(self):
-        self.assertIn("inputs.publish", self.jobs['publish']['if'])
-        self.assertIn("!inputs.publish", self.jobs['nuget-version']['if'])
+    def test_push_preflight_is_separate_and_read_only(self):
+        self.assertEqual(self.on['push'], {'branches': ['main']})
+        self.assertEqual(self.workflow['permissions'], {})
+        job = self.jobs['preflight']
+        self.assertEqual(job['if'], "github.event_name == 'push'")
+        self.assertEqual(job['permissions'], {'contents': 'read'})
+        self.assertNotIn('environment', job)
+        checkout, classify = job['steps']
+        self.assertRegex(checkout['uses'], r'^actions/checkout@[0-9a-f]{40}$')
+        self.assertEqual(checkout['with'], {'fetch-depth': 0, 'persist-credentials': False})
+        self.assertEqual(classify['env'], {'BEFORE': '${{ github.event.before }}', 'AFTER': '${{ github.event.after }}'})
+        self.assertNotIn('${{', classify['run'])
+        self.assertEqual(job['outputs'], {'classification': '${{ steps.classify.outputs.classification }}'})
+        self.assertEqual(classify['id'], 'classify')
+
+    def test_concurrency_queues_runs_instead_of_replacing_a_pending_one(self):
+        # queue: max keeps up to 100 pending runs of the group. Without it a new push replaces the pending
+        # run, so a docs push could drop a queued code release (and its semver labels) before it started.
+        self.assertEqual(self.workflow['concurrency'],
+                         {'group': 'release', 'cancel-in-progress': False, 'queue': 'max'})
+
+    def test_the_queue_limit_and_its_effect_are_documented(self):
+        agents = (ROOT / 'AGENTS.md').read_text(encoding='utf-8')
+        self.assertIn('queue: max', agents)
+        self.assertIn('100 pending runs', agents)
+        self.assertIn('no longer replaces a pending code release', agents)
+
+    def test_preflight_outputs_the_classification_of_the_whole_push(self):
+        script = step(self.jobs['preflight'], 'Classify the push')['run']
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = {'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull}
+
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=root, text=True,
+                                               env={**os.environ, **env}).strip()
+
+            def commit(file):
+                (root / file).write_text(file)
+                git('add', file)
+                git('commit', '--quiet', '-m', 'fixture')
+                return git('rev-parse', 'HEAD')
+
+            git('init', '--quiet', '--object-format=sha1')
+            git('config', 'user.name', 'Fixture')
+            git('config', 'user.email', 'fixture@example.com')
+            base = commit('lib.rs')
+            docs = commit('README.md')
+            code = commit('engine.rs')
+            classifier = root / 'scripts' / 'ci' / 'classify-push.py'
+            classifier.parent.mkdir(parents=True)
+            classifier.write_bytes((ROOT / 'scripts' / 'ci' / classifier.name).read_bytes())
+            for before, after, expected in ((base, docs, 'docs-only'), (docs, code, 'not-docs-only'),
+                                            (base, code, 'not-docs-only'), ('0' * 40, docs, 'not-docs-only'),
+                                            ('--help', docs, 'not-docs-only')):
+                with self.subTest(before=before, after=after):
+                    result, outputs = run_step(script, {**env, 'BEFORE': before, 'AFTER': after}, cwd=root)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual(outputs, {'classification': expected})
+
+    def test_publish_requires_an_explicit_release_candidate_or_an_eligible_dispatch(self):
+        publish = self.jobs['publish']
+        self.assertEqual(publish['needs'], 'preflight')
+        # !cancelled() overrides implicit success(): manual runs have a skipped preflight.
+        # Only a successful, affirmative push classification can take the push branch.
+        condition = ' '.join(publish['if'].split())
+        self.assertEqual(condition, "${{ !cancelled() && ( "
+                         "(github.event_name == 'push' && github.ref == 'refs/heads/main' && "
+                         "needs.preflight.result == 'success' && needs.preflight.outputs.classification == 'not-docs-only') || "
+                         "(github.event_name == 'workflow_dispatch' && inputs.publish && "
+                         "(github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/v2' && inputs.prerelease != ''))) ) }}")
+
+    def test_downstream_gates_skip_docs_pushes_but_build_on_dry_dispatches(self):
+        # Dry runs have no publish outputs; the dispatch-only alternative starts both builds.
+        # A docs push has no publish outputs either, but cannot take that alternative.
+        gates = {
+            'nuget-version': ('publish', "${{ !cancelled() && (needs.publish.outputs.version != '' || "
+                              "(github.event_name == 'workflow_dispatch' && !inputs.publish)) }}"),
+            'swift-package': ('nuget-version', "${{ !cancelled() && needs.nuget-version.result == 'success' }}"),
+            'nuget-native': ('nuget-version', "${{ !cancelled() && needs.nuget-version.result == 'success' }}"),
+            'nuget-pack': (['nuget-version', 'nuget-native'], "${{ !cancelled() && needs.nuget-native.result == 'success' }}"),
+            'release-swift': (['publish', 'swift-package'], "${{ !cancelled() && needs.publish.outputs.created == 'true' "
+                              "&& needs.swift-package.result == 'success' }}"),
+            'notify': (['publish', 'release-swift'], "needs.release-swift.result == 'success' "
+                       "&& needs.publish.outputs.created == 'true' && needs.publish.outputs.prerelease != 'true'"),
+            'publish-nuget': (['publish', 'nuget-version', 'nuget-pack', 'release-swift'],
+                              "${{ !cancelled() && needs.publish.outputs.version != '' && needs.nuget-pack.result == 'success' "
+                              "&& (needs.release-swift.result == 'success' || needs.publish.outputs.created == 'false') }}"),
+        }
+        for name, (needs, condition) in gates.items():
+            with self.subTest(job=name):
+                self.assertEqual(self.jobs[name]['needs'], needs)
+                self.assertEqual(' '.join(self.jobs[name]['if'].split()), condition)
 
     def test_an_existing_release_is_not_created_again_or_announced_twice(self):
         job = self.jobs['publish']
