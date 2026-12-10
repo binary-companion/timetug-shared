@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests the "Compute the version" step of .github/workflows/release.yml and pins the shape of the
-# workflow's notify job (the dispatch to the dependents).
+# manual release gate (this branch is retired: only a dispatch that confirms the exact string publishes).
 #
 # The step's run: script is extracted from the workflow and executed in throwaway git repositories
 # with a stub `gh` on PATH, so the real script is what is tested, not a copy of it.
@@ -25,11 +25,17 @@ job = document['jobs']['publish']
 def check(condition, message):
     if not condition:
         sys.exit(f'FAIL: {workflow}: {message}')
-# This is the 1.x branch: the Swift line releases 1.x.y from here, and main (the Rust line) releases 2.x.
+# This is the 1.x branch: the Swift line is retired, so nothing releases on a push any more; an
+# emergency release is a dispatch that confirms the exact string 'release 1.x'.
 triggers = document.get(True, document.get('on'))
-check(triggers.get('push') == {'branches': ['1.x']}, "the push trigger must be exactly the branch 1.x")
-check(job.get('if') == "github.ref == 'refs/heads/1.x' && (github.event_name != 'workflow_dispatch' || inputs.publish)",
-      "job publish must run only for refs/heads/1.x, and not for a dry-run dispatch (publish: false)")
+check('push' not in triggers, "the push trigger must be gone: a merge to 1.x must not release")
+check(list(triggers) == ['workflow_dispatch'], f"workflow_dispatch must be the only trigger (got {list(triggers)})")
+inputs = triggers['workflow_dispatch'].get('inputs') or {}
+check('confirm' in inputs, "workflow_dispatch must have a confirm input")
+check(inputs['confirm'].get('required') is True, "the confirm input must be required")
+check(inputs['confirm'].get('type') == 'string', "the confirm input must be a string")
+check(job.get('if') == "github.ref == 'refs/heads/1.x' && inputs.publish",
+      "job publish must keep the refs/heads/1.x guard and skip a dry-run dispatch (publish: false)")
 check(job.get('environment') == 'publish', "job publish must use the publish environment")
 checkout = [s for s in job['steps'] if str(s.get('uses', '')).startswith('actions/checkout@')]
 check(len(checkout) == 1, "job publish must have exactly one checkout step")
@@ -54,61 +60,48 @@ if triggers.get('push') != {'branches': ['1.x']}:
     sys.exit(f'FAIL: {workflow}: the push trigger must be exactly the branch 1.x')
 PY
 
-# --- the notify job: pinned shape, then its dispatch step executed against a stub gh ---
-"$PYTHON" - "$WORKFLOW" "$T/notify.sh" <<'PY'
-import re, sys, yaml
-workflow, script = sys.argv[1:]
-jobs = yaml.safe_load(open(workflow))['jobs']
+# --- no dependent is notified any more: the legacy notify job (and its app token) is gone ---
+"$PYTHON" - "$WORKFLOW" <<'PY'
+import sys, yaml
+workflow = sys.argv[1:][0]
+data = yaml.safe_load(open(workflow))
+jobs = data['jobs']
 def check(condition, message):
     if not condition:
         sys.exit(f'FAIL: {workflow}: notify: {message}')
-check('notify' in jobs, "job notify must exist")
-job = jobs['notify']
-check(job.get('needs') in ('publish', ['publish']), "job notify must need exactly publish")
-check(job.get('if') == "needs.publish.outputs.created == 'true'", "job notify must run only when publish created a release (a re-run of an existing version must not announce it again)")
-check(job.get('environment') == 'bump', "job notify must use the bump environment")
-check(job.get('runs-on') == 'ubuntu-latest', "job notify must run on ubuntu-latest")
-check('continue-on-error' not in job, "job notify must not set continue-on-error (a failed dispatch must fail the run)")
-check(job.get('permissions') == {'contents': 'read'}, "job notify must have only contents: read")
-steps = job['steps']
-check(len(steps) == 2, "job notify must have exactly two steps (token, dispatch)")
-token, dispatch = steps
-for step in steps:
-    check('continue-on-error' not in step, f"step {step.get('id') or step.get('name')!r} must not set continue-on-error")
-check(token.get('id') == 'app', "the first step must be the token step with id: app")
-check(token.get('uses') == 'actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510',
-      "the token step must use actions/create-github-app-token pinned to the reviewed SHA")
-check(token.get('with') == {'app-id': '${{ vars.BUMP_APP_ID }}',
-                            'private-key': '${{ secrets.BUMP_APP_PRIVATE_KEY }}',
-                            'owner': '${{ github.repository_owner }}',
-                            'repositories': 'timetug',
-                            'permission-contents': 'write'},
-      "the token step must be scoped to repositories: timetug with only permission-contents: write (repository_dispatch) and read app-id/private-key from the bump environment")
-check(dispatch.get('env') == {'GH_TOKEN': '${{ steps.app.outputs.token }}',
-                              'VERSION': '${{ needs.publish.outputs.version }}'},
-      "the dispatch step env must be exactly GH_TOKEN (app token) and VERSION (publish output)")
-run = dispatch.get('run', '')
-check('${{' not in run, "the dispatch script must not contain ${{ }} (the version only reaches it through env)")
-check(re.search(r'for dependent in timetug;', run) is not None, "the dispatch must loop over exactly: timetug")
-check('gh api "repos/binary-companion/$dependent/dispatches"' in run, "the dispatch must call repos/binary-companion/$dependent/dispatches")
-fields = re.findall(r'-f\s+"?([^\s"]+)"?', run)
-check(sorted(fields) == sorted(['event_type=library-released',
-                                'client_payload[library]=timetug-shared',
-                                'client_payload[version]=$VERSION']),
-      f"the dispatch fields must be exactly event_type, client_payload[library], client_payload[version] (got {fields})")
-open(script, 'w').write(run)
+check('notify' not in jobs, "job notify must be gone: dependents are bumped by hand")
+text = open(workflow).read()
+check('library-released' not in text, "nothing may dispatch library-released any more")
+check('create-github-app-token' not in text, "the legacy notify app token must be gone")
+check('repos/binary-companion/' not in text, "the workflow must not reach into another repository")
 PY
-mkdir -p "$T/notify-bin"
-cat > "$T/notify-bin/gh" <<'STUB'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "$NOTIFY_CALLS"
-STUB
-chmod +x "$T/notify-bin/gh"
-NOTIFY_CALLS="$T/notify-calls"; export NOTIFY_CALLS; : > "$NOTIFY_CALLS"
-PATH="$T/notify-bin:$PATH" VERSION=1.2.3 GH_TOKEN=unused "$STEP_SHELL" "$T/notify.sh" ||
-  fail "the notify dispatch step failed against the stub gh"
-[ "$(cat "$NOTIFY_CALLS")" = 'api repos/binary-companion/timetug/dispatches -f event_type=library-released -f client_payload[library]=timetug-shared -f client_payload[version]=1.2.3' ] ||
-  fail "the notify dispatch made the wrong call: $(cat "$NOTIFY_CALLS")"
+
+# --- the manual gate: a required confirm dispatch input, checked through env before anything publishes ---
+"$PYTHON" - "$WORKFLOW" "$T/confirm.sh" "$T/confirm-env" <<'PY'
+import sys, yaml
+workflow, script, envfile = sys.argv[1:]
+job = yaml.safe_load(open(workflow))['jobs']['publish']
+found = [s for s in job['steps'] if s.get('name') == 'Confirm the release']
+if len(found) != 1:
+    sys.exit(f'FAIL: {workflow}: confirm: job publish must have exactly one step named Confirm the release')
+step = found[0]
+if step.get('env') != {'CONFIRM': '${{ inputs.confirm }}'}:
+    sys.exit(f'FAIL: {workflow}: confirm: the step env must be exactly CONFIRM (inputs.confirm), got {step.get("env")}')
+if '${{' in step['run']:
+    sys.exit(f'FAIL: {workflow}: confirm: the script must not contain ${{{{ }}}} (the value only reaches it through env)')
+names = [s.get('name', s.get('uses', '')) for s in job['steps']]
+if names.index('Confirm the release') > names.index('Create the tag and the release'):
+    sys.exit(f'FAIL: {workflow}: confirm: the gate must come before the release is created')
+open(script, 'w').write(step['run'])
+open(envfile, 'w').write('\n'.join(sorted(step.get('env', {}))) + '\n')
+PY
+[ "$(cat "$T/confirm-env")" = "CONFIRM" ] || fail "the confirm step's env changed ($(tr '\n' ' ' < "$T/confirm-env"))"
+CONFIRM='release 1.x' "$STEP_SHELL" "$T/confirm.sh" >/dev/null 2>&1 || fail "the confirm gate refused the exact string 'release 1.x'"
+for bad in '' 'release 1.0' 'Release 1.x' 'release 1.x ' 'release 2.x' 'release  1.x'; do
+  STATUS=0
+  CONFIRM="$bad" "$STEP_SHELL" "$T/confirm.sh" >/dev/null 2>&1 || STATUS=$?
+  [ "$STATUS" != 0 ] || fail "the confirm gate accepted $(printf '%q' "$bad")"
+done
 
 # --- the step that records the connector version in the release notes: shape, then executed ---
 "$PYTHON" - "$WORKFLOW" "$T/notes.sh" <<'PY'
