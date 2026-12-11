@@ -9,10 +9,11 @@ import os
 import re
 import subprocess
 
-# These Markdown files are read by the Rust example tests, the bindings-surface
-# checker, and the test parity checker, respectively. Non-Markdown inputs under
-# docs/ (including the bindings surface and parity baseline) are never allowed.
-DOC_INPUTS = {b'docs/api.md', b'docs/bindings.md', b'docs/rust-port/test-parity.md'}
+# These Markdown files are read by the Rust example tests and the bindings-surface
+# checker. Non-Markdown inputs under docs/ (including the bindings surface and the
+# Swift test baseline) are never allowed. The Rust port records under
+# docs/history/rust-port/ are history and count as documentation.
+DOC_INPUTS = {b'docs/api.md', b'docs/bindings.md'}
 LEGAL_NAME = re.compile(rb'licen[cs]e|notice|copying|copyright', re.IGNORECASE)
 PUSH_SHA = re.compile(r'[0-9a-fA-F]{40}')
 # Only additions, modifications and deletions of non-executable regular files.

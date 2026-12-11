@@ -2,8 +2,7 @@
 
 The platform-neutral logic of [TimeTug](https://github.com/binary-companion/timetug), as a Rust workspace on top of [calendar-connectors](https://github.com/binary-companion/calendar-connectors): the calendar store, duplicate resolution, takeover scheduling, agenda and widget snapshot (`timetug-core`, `timetug-bridge`), and the engine (`timetug-engine`, `timetug-engine-protocol`) behind a small C interface (`timetug-engine-c`, `include/timetug_engine.h`). It builds and is tested on macOS, Linux, Windows x64 and Windows ARM64.
 
-`main` is the current Rust 2.x release line. The Rust rewrite was developed on `v2` and became the stable line with `2.0.0`; see the [Rust port notes](docs/rust-port/README.md) for the migration history. The original Swift engine remains on the retired `1.x` branch. It is distinct from `TimeTugKit`, the Swift wrapper for the Rust engine.
-
+`main` is the current Rust 2.x release line. The Rust rewrite was developed on `v2` and became the stable line with `2.0.0`; see the [Rust port notes](docs/history/rust-port/README.md) for the migration history. The original Swift engine remains on the retired `1.x` branch. It is distinct from `TimeTugKit`, the Swift wrapper for the Rust engine.
 ## Documentation
 
 The [API reference](docs/api.md) covers the Rust crates, the engine and its JSON protocol, the C interface, and C# on Windows (with a complete example). See [the bindings guide](docs/bindings.md#the-swift-package-timetugkit) for the current Swift package. Build the Rust API docs with `cargo doc --no-deps --workspace --open`.
@@ -11,11 +10,10 @@ The [API reference](docs/api.md) covers the Rust crates, the engine and its JSON
 ## Use
 
 - **Mac (Swift):** Add this repository as a SwiftPM dependency at a 2.x release tag and import `TimeTugKit` (macOS 14+, also iOS 17+). The [package manifest](Package.swift) exposes a Swift wrapper over UniFFI-generated bindings to the Rust engine. At release tags, it downloads the checksummed `TimeTugEngineFFI` XCFramework from the GitHub release. For a local checkout, build the XCFramework with [`scripts/dev/build-xcframework.sh`](scripts/dev/build-xcframework.sh).
-- **Windows (.NET):** Use the [`TimeTug.Engine` NuGet package](https://www.nuget.org/packages/TimeTug.Engine). It contains the managed wrapper from [`dotnet/TimeTug.Engine`](dotnet/TimeTug.Engine) and one native `TimeTugEngineC.dll` per architecture (Windows x64 and ARM64, [at most 8 MB each](docs/rust-port/size.md)).
+- **Windows (.NET):** Use the [`TimeTug.Engine` NuGet package](https://www.nuget.org/packages/TimeTug.Engine). It contains the managed wrapper from [`dotnet/TimeTug.Engine`](dotnet/TimeTug.Engine) and one native `TimeTugEngineC.dll` per architecture (Windows x64 and ARM64, [at most 8 MB each](docs/history/rust-port/size.md)).
 - **C:** Build `TimeTugEngineC.dll`, `libTimeTugEngineC.dylib` or `libTimeTugEngineC.so` with `cargo build --release -p timetug-engine-c` (`target/release`). The four functions (`tt_engine_create`, `tt_engine_send`, `tt_engine_reply` and `tt_engine_destroy`) are declared in [`include/timetug_engine.h`](include/timetug_engine.h) and speak the JSON contract, which stayed at wire version 1 across the rewrite. See [`Conformance/Fixtures/golden`](Conformance/Fixtures/golden) for golden examples and [`Conformance/Scenarios`](Conformance/Scenarios) for end-to-end scripts.
 
 Core never reads the clock: callers pass `now`.
-
 ```sh
 cargo test --workspace            # the whole suite
 c-smoke/run.sh                    # the C header against the built library

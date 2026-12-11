@@ -1,10 +1,14 @@
 # Rust port
 
-This directory holds the working documents of the Rust port of `timetug-shared` on the `v2` branch.
+This directory archives the working documents of the Rust port of `timetug-shared` on the `v2` branch.
 The Swift package this library started as is gone from `v2` (phase 3 task 10); baseline tag `1.8.1` is the last Swift release `v2` descends from.
 `parity-ledger.md` lists behaviour changes merged to `main` (Swift) after the baseline that Rust must still receive.
 The program tracker is in the `timetug` repository: `docs/superpowers/plans/2026-11-10-rust-engine-program-tracker.md`.
 The porting conventions are in the same place: `docs/superpowers/plans/2026-11-10-rust-port-conventions.md`.
+
+`test-parity.md` and `file-map.md` are historical records. The live CI gate checks
+the Rust test count per crate (`scripts/ci/check-test-count.py`) against
+`scripts/ci/rust-test-floors.json`, not individual Swift-to-Rust test mappings.
 
 ## Last dual-language commit
 

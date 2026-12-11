@@ -11,7 +11,7 @@
   The size gate (phase 3 task 9, design section 6.4): the uncompressed native set of an architecture above
   -TriggerBytes (8 MB = 8,388,608 bytes) is an error and the script exits 1, after the table is written. The zip
   and package sizes are reported only. A failure is handled by the procedure in
-  docs/rust-port/size.md ("If the gate fails"); the limit is not raised.
+  docs/history/rust-port/size.md ("If the gate fails"); the limit is not raised.
 #>
 [CmdletBinding()]
 param(

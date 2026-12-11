@@ -10,4 +10,6 @@ fixtures/
 vectors/
 Conformance/Fixtures/
 THIRD-PARTY-NOTICES.md
-docs/rust-port/swift-tests-baseline.txt
+docs/history/rust-port/swift-tests-baseline.txt
+kotlin/generated/
+swift/TimeTugKit/Sources/TimeTugKitGenerated/

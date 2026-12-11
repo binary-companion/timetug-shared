@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Resource baseline of the engine behind the C interface (docs/rust-port/baselines.md): time to ready, memory and CPU
+    Resource baseline of the engine behind the C interface (docs/history/rust-port/baselines.md): time to ready, memory and CPU
     of an idle engine, and the size of the native modules loaded. It references the managed wrapper in this solution, so
     it measures whichever native library the solution is built with. Like the test project, the library is found
     through TIMETUG_ENGINE_LIBRARY (a file or a directory) or copied next to the binary with
