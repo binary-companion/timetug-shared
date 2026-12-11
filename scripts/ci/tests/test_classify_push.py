@@ -84,7 +84,7 @@ class ClassifyPushTests(unittest.TestCase):
         for path in ('THIRD-PARTY-NOTICES.md', 'LICENSE', 'docs/nested/LICENSE.md',
                      '.github/workflows/release.yml', '.github/pull_request_template.md',
                      'docs/api.md', 'docs/bindings.md', 'docs/bindings-surface.txt',
-                     'docs/rust-port/swift-tests-baseline.txt', 'docs/rust-port/test-parity.md',
+                     'docs/history/rust-port/swift-tests-baseline.txt',
                      'docs/build.sh', 'crates/example/README.md'):
             with self.subTest(path=path):
                 self.write(path)

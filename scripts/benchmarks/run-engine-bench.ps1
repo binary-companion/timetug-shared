@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Resource baseline of the engine on Windows (docs/rust-port/baselines.md): assembles the native set, builds
+  Resource baseline of the engine on Windows (docs/history/rust-port/baselines.md): assembles the native set, builds
   dotnet/TimeTug.Engine.Bench with it and writes the measurements as JSON.
 
 .DESCRIPTION

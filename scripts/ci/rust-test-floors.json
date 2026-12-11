@@ -1,0 +1,9 @@
+{
+  "dedup-benchmark": 0,
+  "timetug-bridge": 14,
+  "timetug-core": 360,
+  "timetug-engine": 205,
+  "timetug-engine-c": 72,
+  "timetug-engine-ffi": 75,
+  "timetug-engine-protocol": 95
+}

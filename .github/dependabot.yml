@@ -11,3 +11,5 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # The root Package.swift is a binary target over the released XCFramework: dependabot has nothing to
+  # bump in it (the version is moved by the release workflow), so there is no `swift` ecosystem entry.

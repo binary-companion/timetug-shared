@@ -34,7 +34,7 @@
 #                  contains the package; skipped with a notice until the first such release.
 #   compat-dotnet  the same rule for the managed wrapper: dotnet pack with package validation against the latest
 #                  TimeTug.Engine on nuget.org (skipped for semver:major, and when nothing is published).
-#   rust-lint      rustfmt, clippy, cargo-deny, the crate architecture, tokio feature and no-clock checks, and their tests.
+#   rust-lint      rustfmt, clippy, cargo-deny, the crate architecture, tokio feature, no-clock and Rust test count checks, and their tests.
 #   rust-targets   release builds for x86_64-apple-darwin, aarch64-apple-ios and aarch64-apple-ios-sim.
 #   swift-bindings the generated Swift and Kotlin are current (regenerating changes nothing), the XCFramework builds, the
 #                  Swift package builds and its tests pass (release, with the test clock), and the iOS simulator slice links.
@@ -517,8 +517,8 @@ jobs:
           python3 scripts/ci/check-bindings-surface.py
       - name: The pure crates and the engine read no clock and no environment (SystemClock excepted)
         run: python3 scripts/ci/check-no-clock.py
-      - name: Every test of the Swift baseline has a Rust counterpart
-        run: python3 scripts/ci/check-test-parity.py --require-complete TimeTugCoreTests --require-complete CalendarBridgeTests --require-complete TimeTugEngineTests --require-complete TimeTugEngineProtocolTests --require-complete TimeTugEngineCTests
+      - name: Rust test count meets the floor for every workspace crate
+        run: python3 scripts/ci/check-test-count.py
       - name: Third-party notices list every crate of the library's dependency tree
         run: python3 scripts/ci/check-third-party-notices.py
       - name: Tests of the Rust checks and of the local-override script
@@ -527,7 +527,7 @@ jobs:
           python3 -m unittest discover -s scripts/ci/tests -p 'test_check_tokio_features.py'
           python3 -m unittest discover -s scripts/ci/tests -p 'test_check_no_clock.py'
           python3 -m unittest discover -s scripts/ci/tests -p 'test_check_bindings_surface.py'
-          python3 -m unittest discover -s scripts/ci/tests -p 'test_check_test_parity.py'
+          python3 -m unittest discover -s scripts/ci/tests -p 'test_check_test_count.py'
           python3 -m unittest discover -s scripts/ci/tests -p 'test_check_third_party_notices.py'
           python3 -m unittest discover -s scripts/ci/tests -p 'test_use_local_connectors.py'
 

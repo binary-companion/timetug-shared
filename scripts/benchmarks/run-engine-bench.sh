@@ -1,5 +1,5 @@
 #!/bin/sh
-# Resource baseline of the engine (the Rust library; --rust is accepted and changes nothing) on macOS or Linux (docs/rust-port/baselines.md): builds the engine library,
+# Resource baseline of the engine (the Rust library; --rust is accepted and changes nothing) on macOS or Linux (docs/history/rust-port/baselines.md): builds the engine library,
 # builds dotnet/TimeTug.Engine.Bench with the library copied next to it, runs it and writes the JSON.
 #   scripts/benchmarks/run-engine-bench.sh [--idle-seconds <n>] [--out <file>] [--rust]
 # Defaults: 600 seconds, build/bench/engine-bench.json. Needs the .NET 8 SDK or newer and the pinned Rust toolchain.

@@ -1,6 +1,6 @@
 //! Port of `EngineInferenceTests.swift`.
 //!
-//! One deviation, recorded in `docs/rust-port/file-map.md`: the diagnostic for a throwing generator is
+//! One deviation, recorded in `docs/history/rust-port/file-map.md`: the diagnostic for a throwing generator is
 //! `Judgment failed: <VariantName>` here (Rust has no error type names, see `text_generator_adjudicator.rs`), so
 //! `a_throwing_generator_...` asserts `contains("Judgment failed: HostError")` where Swift asserts
 //! `contains("Failure")`. The fake generator fails with `Failure::Host`.

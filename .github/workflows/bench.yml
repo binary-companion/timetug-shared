@@ -1,4 +1,4 @@
-# Resource baselines of the engine (docs/rust-port/baselines.md): time to ready, working set, private bytes, idle CPU
+# Resource baselines of the engine (docs/history/rust-port/baselines.md): time to ready, working set, private bytes, idle CPU
 # and native module size, measured by dotnet/TimeTug.Engine.Bench against the Rust engine library, three runs per platform on fresh runners. Run by hand; each run uploads its JSON as an artifact (bench-<platform>-<run>). Not part of CI.
 name: Engine benchmark
 

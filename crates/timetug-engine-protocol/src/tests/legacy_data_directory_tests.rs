@@ -8,7 +8,7 @@
 //! The engine itself (`Engine`, `AccountManager`) is ported in phase 3 tasks 2 and 4, so this test builds the state the
 //! engine would publish from the persistence layer the engine uses (`FileConnectionStore`, `FileSyncStateStore`,
 //! `LedgerStore`, `DedupStateStore`, the settings the host supplies) and maps it to the wire. The version that starts an
-//! engine over the directory belongs to task 4 (see the note in `docs/rust-port/file-map.md`).
+//! engine over the directory belongs to task 4 (see the note in `docs/history/rust-port/file-map.md`).
 
 use std::future::Future;
 use std::path::{Path, PathBuf};

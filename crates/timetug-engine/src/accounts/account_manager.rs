@@ -13,7 +13,7 @@
 //!
 //! Failure text: Swift shows `error.localizedDescription` for an error it has no sentence for, and `"\(e)"` for a
 //! `SourceError` case. `describe` reproduces the second exactly (`swift_source_error_description`) and uses a fixed
-//! sentence for the first where the error has no text of its own; the sites are listed in `docs/rust-port/file-map.md`.
+//! sentence for the first where the error has no text of its own; the sites are listed in `docs/history/rust-port/file-map.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
