@@ -20,23 +20,23 @@ timetug-engine-protocol = { path = "crates/timetug-engine-protocol" }
 # The connector library, by released git tag (2.0.0 since the phase 4 cutover; scripts/ci/bump-cargo-dependency.py
 # moves it, and the bump workflow runs that script for every connector release). To build against a local checkout instead,
 # run scripts/dev/use-local-connectors.sh <path> (it writes a git-ignored cargo config; never commit a [patch]).
-calendar-core = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.11" }
-calendar-oauth = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.11" }
-calendar-ical = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.11" }
-calendar-google = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.11" }
-calendar-microsoft = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.11" }
-calendar-caldav = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.11" }
-calendar-ical-subscription = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.11" }
-calendar-test-support = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.11" }
+calendar-core = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.12" }
+calendar-oauth = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.12" }
+calendar-ical = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.12" }
+calendar-google = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.12" }
+calendar-microsoft = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.12" }
+calendar-caldav = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.12" }
+calendar-ical-subscription = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.12" }
+calendar-test-support = { git = "https://github.com/binary-companion/calendar-connectors", tag = "2.0.12" }
 
 serde = { version = "=1.0.230", default-features = false, features = ["derive", "std"] }
 serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 # The zone database: the system one on macOS and Linux, a bundled one on Windows, iOS and Android (jiff-tzdb-platform).
 jiff = { version = "=0.2.42", default-features = false, features = ["serde", "std", "tz-system", "tz-fat", "tzdb-bundle-platform", "tzdb-zoneinfo", "tzdb-concatenated"] }
 quick-xml = { version = "=0.42.0", default-features = false }
-sha2 = { version = "=0.11.1", default-features = false }
-getrandom = { version = "=0.4.3", default-features = false }
-uuid = { version = "=1.29.2", default-features = false, features = ["v4"] }
+sha2 = { version = "=0.11.3", default-features = false }
+getrandom = { version = "=0.4.4", default-features = false }
+uuid = { version = "=1.29.3", default-features = false, features = ["v4"] }
 url = { version = "=2.5.9", default-features = false, features = ["std"] }
 thiserror = { version = "=2.0.21", default-features = false }
 async-trait = { version = "=0.1.92" }

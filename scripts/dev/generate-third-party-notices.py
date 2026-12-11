@@ -30,7 +30,7 @@ LICENSE_TEXT_OVERRIDES = {(name, '0.32.2'): MPL_2_0 for name in (
     'uniffi', 'uniffi_core', 'uniffi_internal_macros', 'uniffi_macros', 'uniffi_meta', 'uniffi_pipeline')}
 # {(name, version): [file names]} for crates that keep their licence texts in a file with another name. r-efi (UEFI
 # only, linked on no platform the engine ships on) keeps its MIT, Apache-2.0 and LGPL-2.1 texts in AUTHORS.
-EXTRA_LICENSE_FILES = {('r-efi', '6.0.0'): ['AUTHORS']}
+EXTRA_LICENSE_FILES = {('r-efi', '6.0.0'): ['AUTHORS'], ('r-efi', '7.2.0'): ['AUTHORS']}
 
 HEADER = """# Third-party notices
 

@@ -4101,7 +4101,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## getrandom 0.4.3
+## getrandom 0.4.4
 
 License: MIT OR Apache-2.0
 
@@ -9209,7 +9209,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## r-efi 6.0.0
+## r-efi 7.2.0
 
 License: MIT OR Apache-2.0 OR LGPL-2.1-or-later
 
@@ -9281,12 +9281,15 @@ AUTHORS: (ordered alphabetically)
         Ayush Singh <ayushsingh1325@gmail.com>
         Boris-Chengbiao Zhou <bobo1239@web.de>
         Bret Barkelew <bret@corthon.com>
+        Chris Fernald <chfernal@microsoft.com>
         Christopher Zurcher <christopher.zurcher@microsoft.com>
         David Rheinsberg <david@readahead.eu>
         Dmitry Mostovenko <trueberserker@gmail.com>
+        Enric Balletbo i Serra <eballetb@redhat.com>
         Hiroki Tokunaga <tokusan441@gmail.com>
         Joe Richey <joerichey@google.com>
         John Schock <joschock@microsoft.com>
+        Kat Perez <katperez@microsoft.com>
         Michael Kubacki <michael.kubacki@microsoft.com>
         Oliver Smith-Denny <osde@microsoft.com>
         Richard Wiedenhöft <richard@wiedenhoeft.xyz>
@@ -10854,7 +10857,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## sha2 0.11.1
+## sha2 0.11.3
 
 License: MIT OR Apache-2.0
 
@@ -17786,7 +17789,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## uuid 1.29.2
+## uuid 1.29.3
 
 License: Apache-2.0 OR MIT
 
