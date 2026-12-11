@@ -717,3 +717,38 @@ async fn a_refresh_finishing_after_stop_arms_and_persists_nothing() {
     assert!(h.takeover_due_ids().is_empty());
     assert!(!persisted_ledger(&h).has_fired(&event));
 }
+
+// MARK: Regression — issue #120
+
+/// #120: `snooze-refire` failed once in `dotnet-linux` at step 5 (the first takeover at +900 s never fired) and passed
+/// on the same-head retry. The scenario's step 4 advances the test clock by exactly 900 s, which is exactly
+/// `PERIODIC_REFRESH`, so a periodic refresh and the armed fire become due at the same clock instant.
+///
+/// The refresh publishes a snapshot; `apply` calls `rearm`, which cancels the armed sleep and bumps `fire_generation`.
+/// The takeover must still fire in that same advance: the replacement sleep is armed at `max(fire_at, now)`, which is
+/// `now`, so `sleep_until` returns immediately without another `advance`.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn takeover_due_at_the_periodic_refresh_instant_still_fires() {
+    let h = EngineHarness::new(vec![sample("e1", 960.0)]).await;
+    started(&h).await;
+
+    // The armed fire is 60 s before the meeting, i.e. 900 s after the epoch: the periodic refresh's own deadline.
+    let armed = h.engine.current_state().next_takeover.expect("armed");
+    assert_eq!(armed.fire_at, add_seconds(EngineHarness::epoch(), 900.0));
+
+    h.clock.advance(900.0).await;
+    h.wait_until("the takeover at the refresh instant", || {
+        h.takeover_due_ids() == ids(&["e1"])
+    })
+    .await;
+    h.settle().await;
+
+    assert_eq!(
+        h.takeover_due_ids(),
+        ids(&["e1"]),
+        "the takeover must fire in the advance that also wakes the periodic refresh"
+    );
+    let e1 = event(&h, "e1").unwrap();
+    assert!(h.engine.current_state().ledger.has_fired(&e1));
+    assert!(!requests(&h)[0].has_started);
+}
