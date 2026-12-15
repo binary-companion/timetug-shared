@@ -40,15 +40,6 @@ pub struct EngineConfig {
     /// Microsoft's client; without it Microsoft is listed as unconfigured.
     #[uniffi(default = None)]
     pub microsoft_client: Option<MicrosoftClient>,
-    /// True when the host passes a `TextGenerator`.
-    #[uniffi(default = false)]
-    pub text_generation: bool,
-    /// True when the host passes an `ExternalTokenSource` (enables the brokered Microsoft kind).
-    #[uniffi(default = false)]
-    pub external_tokens: bool,
-    /// True when the host passes a `SystemCalendarSource`.
-    #[uniffi(default = false)]
-    pub system_calendar: bool,
     /// The current time zone identifier; the host reports changes with `setTimeZone` and `.system(.timeZoneChanged)`.
     pub time_zone: String,
     /// How many days back an iCalendar subscription keeps events.

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use crate::config::{EngineConfig, GoogleClient};
+use crate::config::{EngineConfig, GoogleClient, MicrosoftClient};
 use crate::engine::{ClockChoice, Engine, EngineHostInterfaces};
 use crate::errors::{FfiError, HostError};
 use crate::host::authorization::{AuthorizationInteraction, OAuthRedirectHandle};
@@ -29,7 +29,10 @@ use crate::values::commands::{EngineCommand, SystemEvent};
 use crate::values::events::EngineEvent;
 use crate::values::host::{HttpRequest, HttpResponse};
 use crate::values::settings::{EngineSettings, SettingsPatch};
+use crate::values::state::InferenceStatus;
 use crate::values::summary::EngineStateSummary;
+
+use super::host_adapters::{FakeSystem, denied_tokens, warming_text};
 
 const CLOCK_START: i64 = 1_794_650_400; // 2026-11-14T10:00:00Z
 
@@ -232,9 +235,6 @@ fn config(directory: &std::path::Path) -> EngineConfig {
         platform: Platform::Macos,
         google_client: None,
         microsoft_client: None,
-        text_generation: false,
-        external_tokens: false,
-        system_calendar: false,
         time_zone: "Europe/Berlin".into(),
         ical_days_back: 3,
         ical_days_ahead: 7,
@@ -348,30 +348,92 @@ fn every_invalid_configuration_is_refused_with_its_reason() {
         invalid_reason(build(bad, host())),
         "the Google client needs an id and a secret"
     );
-    let mut bad = config(&dir.0);
-    bad.text_generation = true;
-    assert_eq!(
-        invalid_reason(build(bad, host())),
-        "textGeneration is on but no TextGenerator was passed"
-    );
-    let mut bad = config(&dir.0);
-    bad.external_tokens = true;
-    assert_eq!(
-        invalid_reason(build(bad, host())),
-        "externalTokens is on but no ExternalTokenSource was passed"
-    );
-    let mut bad = config(&dir.0);
-    bad.system_calendar = true;
-    assert_eq!(
-        invalid_reason(build(bad, host())),
-        "systemCalendar is on but no SystemCalendarSource was passed"
-    );
     // A path below a file cannot become a directory.
     let file = dir.0.join("a-file");
     std::fs::write(&file, b"x").unwrap();
     let mut bad = config(&dir.0);
     bad.data_directory = file.join("below").to_string_lossy().into_owned();
     assert!(invalid_reason(build(bad, host())).starts_with("cannot create the data directory: "));
+}
+
+fn start_with_slots(config: EngineConfig, host: EngineHostInterfaces) -> EngineStateSummary {
+    let engine = Engine::build(
+        config,
+        host,
+        Arc::new(Recorder(Arc::new(Observed::default()))),
+        ClockChoice::Manual(clock_start()),
+    )
+    .expect("optional slots need no other declaration");
+    block_on(engine.start());
+    let summary = engine.current_summary();
+    engine.shutdown();
+    summary
+}
+
+#[test]
+fn optional_slot_presence_wires_text_generation_without_assuming_readiness() {
+    for (name, generator, expected) in [
+        ("no-text", None, InferenceStatus::NoEngine),
+        (
+            "text",
+            Some(warming_text()),
+            InferenceStatus::Unavailable {
+                reason: "temporary: warming up".into(),
+            },
+        ),
+    ] {
+        let dir = TempDir::new(name);
+        let mut settings = MemorySettings::default().load();
+        settings.inference_enabled = true;
+        let mut host = interfaces(Arc::new(MemorySettings(Mutex::new(Some(settings)))));
+        host.text_generator = generator;
+        assert_eq!(
+            start_with_slots(config(&dir.0), host).inference_status,
+            expected
+        );
+    }
+}
+
+#[test]
+fn optional_slot_presence_offers_the_broker_without_replacing_the_client_id() {
+    for (broker, client, expected) in [
+        (false, true, None),
+        (true, true, Some(true)),
+        (true, false, Some(false)),
+    ] {
+        let dir = TempDir::new("broker");
+        let mut config = config(&dir.0);
+        config.platform = Platform::Windows;
+        config.microsoft_client = client.then(|| MicrosoftClient { id: "m".into() });
+        let mut host = interfaces(Arc::new(MemorySettings::default()));
+        host.external_tokens = broker.then(denied_tokens);
+        let kinds = start_with_slots(config, host).available_account_kinds;
+        let configured = |id| {
+            kinds
+                .iter()
+                .find(|kind| kind.id == id)
+                .map(|k| k.is_configured)
+        };
+        assert_eq!(configured("microsoft"), Some(client));
+        assert_eq!(configured("microsoft-brokered"), expected);
+    }
+}
+
+#[test]
+fn optional_slot_presence_wires_system_calendar_and_keeps_the_access_path() {
+    for supplied in [false, true] {
+        let dir = TempDir::new("system-calendar");
+        let mut settings = MemorySettings::default().load();
+        settings.system_calendar_enabled = true;
+        let mut host = interfaces(Arc::new(MemorySettings(Mutex::new(Some(settings)))));
+        let system = FakeSystem::new();
+        if supplied {
+            host.system_calendar = Some(system.clone());
+        }
+        let summary = start_with_slots(config(&dir.0), host);
+        assert_eq!(summary.source_names.contains_key("eventkit"), supplied);
+        assert_eq!(system.requested_access(), supplied);
+    }
 }
 
 // ---------- state and commands ----------

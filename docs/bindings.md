@@ -134,7 +134,7 @@ cancellation everywhere).
 ## Configuration
 
 `EngineConfig` (a record): `dataDirectory`, `platform` (`macos`, `ios`, `android`, `linux`, `windows`), `googleClient`
-(`id` and `secret`), `microsoftClient` (`id`), `textGeneration`, `externalTokens`, `systemCalendar`, `timeZone`
+(`id` and `secret`), `microsoftClient` (`id`), `timeZone`
 (identifier), `icalDaysBack` (3) and `icalDaysAhead` (7). The plan's single `icalRetention` field is two flat fields
 here, so each has a default in Swift. `platform` decides the account kinds offered; `android` offers none until the
 connector library gains the flag (`Platform::ANDROID`, a `calendar-connectors` change). An invalid configuration is
@@ -172,8 +172,10 @@ public final class Engine {
   finished the command, and at once after `shutdown()`.
 - **Diagnostics** go to `EngineHostInterfaces.diagnostics` when the host gave one (`log` for the engine's lines, `record` for the
   connectors' events), otherwise the engine's lines arrive as `EngineEvent.diagnostic` and the connectors' events are dropped.
-- `EngineConfig` flags and interfaces must agree: `textGeneration`, `externalTokens` and `systemCalendar` are on exactly when
-  the matching interface is passed, else `InvalidConfig`.
+- The engine uses the optional `textGenerator`, `externalTokens` and `systemCalendar` adapters when supplied. Presence
+  does not imply model readiness, successful sign-in or calendar permission. The brokered Microsoft kind requires both
+  `externalTokens` and a Microsoft client ID; browser Microsoft sign-in does not require `externalTokens`.
+  Hosts migrating from 2.x remove the three matching `EngineConfig` flags and rebuild bindings with the matching native library.
 - Tests of the host can build the library with the cargo feature `test-clock`, which adds `Engine.newForTesting(config:host:observer:clockStart:)`
   and `advanceClock(seconds:)`; it is off in every release build.
 

@@ -6622,18 +6622,6 @@ public struct EngineConfig: Equatable, Hashable {
      */
     public var microsoftClient: MicrosoftClient?
     /**
-     * True when the host passes a `TextGenerator`.
-     */
-    public var textGeneration: Bool
-    /**
-     * True when the host passes an `ExternalTokenSource` (enables the brokered Microsoft kind).
-     */
-    public var externalTokens: Bool
-    /**
-     * True when the host passes a `SystemCalendarSource`.
-     */
-    public var systemCalendar: Bool
-    /**
      * The current time zone identifier; the host reports changes with `setTimeZone` and `.system(.timeZoneChanged)`.
      */
     public var timeZone: String
@@ -6662,15 +6650,6 @@ public struct EngineConfig: Equatable, Hashable {
          * Microsoft's client; without it Microsoft is listed as unconfigured.
          */microsoftClient: MicrosoftClient? = nil, 
         /**
-         * True when the host passes a `TextGenerator`.
-         */textGeneration: Bool = false, 
-        /**
-         * True when the host passes an `ExternalTokenSource` (enables the brokered Microsoft kind).
-         */externalTokens: Bool = false, 
-        /**
-         * True when the host passes a `SystemCalendarSource`.
-         */systemCalendar: Bool = false, 
-        /**
          * The current time zone identifier; the host reports changes with `setTimeZone` and `.system(.timeZoneChanged)`.
          */timeZone: String, 
         /**
@@ -6683,9 +6662,6 @@ public struct EngineConfig: Equatable, Hashable {
         self.platform = platform
         self.googleClient = googleClient
         self.microsoftClient = microsoftClient
-        self.textGeneration = textGeneration
-        self.externalTokens = externalTokens
-        self.systemCalendar = systemCalendar
         self.timeZone = timeZone
         self.icalDaysBack = icalDaysBack
         self.icalDaysAhead = icalDaysAhead
@@ -6711,9 +6687,6 @@ public struct FfiConverterTypeEngineConfig: FfiConverterRustBuffer {
                 platform: FfiConverterTypePlatform.read(from: &buf), 
                 googleClient: FfiConverterOptionTypeGoogleClient.read(from: &buf), 
                 microsoftClient: FfiConverterOptionTypeMicrosoftClient.read(from: &buf), 
-                textGeneration: FfiConverterBool.read(from: &buf), 
-                externalTokens: FfiConverterBool.read(from: &buf), 
-                systemCalendar: FfiConverterBool.read(from: &buf), 
                 timeZone: FfiConverterString.read(from: &buf), 
                 icalDaysBack: FfiConverterUInt32.read(from: &buf), 
                 icalDaysAhead: FfiConverterUInt32.read(from: &buf)
@@ -6725,9 +6698,6 @@ public struct FfiConverterTypeEngineConfig: FfiConverterRustBuffer {
         FfiConverterTypePlatform.write(value.platform, into: &buf)
         FfiConverterOptionTypeGoogleClient.write(value.googleClient, into: &buf)
         FfiConverterOptionTypeMicrosoftClient.write(value.microsoftClient, into: &buf)
-        FfiConverterBool.write(value.textGeneration, into: &buf)
-        FfiConverterBool.write(value.externalTokens, into: &buf)
-        FfiConverterBool.write(value.systemCalendar, into: &buf)
         FfiConverterString.write(value.timeZone, into: &buf)
         FfiConverterUInt32.write(value.icalDaysBack, into: &buf)
         FfiConverterUInt32.write(value.icalDaysAhead, into: &buf)
@@ -6809,9 +6779,9 @@ public func FfiConverterTypeEngineDiagnostic_lower(_ value: EngineDiagnostic) ->
 
 
 /**
- * The host objects the engine calls. The first five are required; the others are passed when the configuration says the
- * host has them (`textGeneration`, `externalTokens`, `systemCalendar`); the others default to nil / null. A new optional
- * interface is added as a new field with `#[uniffi(default = None)]`, which is additive for every host.
+ * The host objects the engine calls. The first five are required; the others default to nil / null.
+ * Supplying an optional adapter makes that service available to the engine, independent of readiness or permission.
+ * A new optional interface is added as a new field with `#[uniffi(default = None)]`, which is additive for every host.
  */
 public struct EngineHostInterfaces {
     /**
@@ -6839,15 +6809,15 @@ public struct EngineHostInterfaces {
      */
     public var diagnostics: DiagnosticSink?
     /**
-     * The host's text model (`textGeneration`).
+     * The host's text model.
      */
     public var textGenerator: TextGenerator?
     /**
-     * The host's account broker (`externalTokens`).
+     * The host's account broker; brokered Microsoft still requires a Microsoft client id.
      */
     public var externalTokens: ExternalTokenSource?
     /**
-     * The host's calendar store (`systemCalendar`).
+     * The host's calendar store.
      */
     public var systemCalendar: SystemCalendarSource?
 
@@ -6873,13 +6843,13 @@ public struct EngineHostInterfaces {
          * Receives the engine's log lines; without it they arrive as `EngineEvent.diagnostic`.
          */diagnostics: DiagnosticSink? = nil, 
         /**
-         * The host's text model (`textGeneration`).
+         * The host's text model.
          */textGenerator: TextGenerator? = nil, 
         /**
-         * The host's account broker (`externalTokens`).
+         * The host's account broker; brokered Microsoft still requires a Microsoft client id.
          */externalTokens: ExternalTokenSource? = nil, 
         /**
-         * The host's calendar store (`systemCalendar`).
+         * The host's calendar store.
          */systemCalendar: SystemCalendarSource? = nil) {
         self.credentials = credentials
         self.authorization = authorization

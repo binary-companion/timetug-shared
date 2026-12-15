@@ -9469,21 +9469,6 @@ data class EngineConfig (
     val `microsoftClient`: MicrosoftClient? = null 
     , 
     /**
-     * True when the host passes a `TextGenerator`.
-     */
-    val `textGeneration`: kotlin.Boolean = false 
-    , 
-    /**
-     * True when the host passes an `ExternalTokenSource` (enables the brokered Microsoft kind).
-     */
-    val `externalTokens`: kotlin.Boolean = false 
-    , 
-    /**
-     * True when the host passes a `SystemCalendarSource`.
-     */
-    val `systemCalendar`: kotlin.Boolean = false 
-    , 
-    /**
      * The current time zone identifier; the host reports changes with `setTimeZone` and `.system(.timeZoneChanged)`.
      */
     val `timeZone`: kotlin.String
@@ -9517,9 +9502,6 @@ public object FfiConverterTypeEngineConfig: FfiConverterRustBuffer<EngineConfig>
             FfiConverterTypePlatform.read(buf),
             FfiConverterOptionalTypeGoogleClient.read(buf),
             FfiConverterOptionalTypeMicrosoftClient.read(buf),
-            FfiConverterBoolean.read(buf),
-            FfiConverterBoolean.read(buf),
-            FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
@@ -9531,9 +9513,6 @@ public object FfiConverterTypeEngineConfig: FfiConverterRustBuffer<EngineConfig>
             FfiConverterTypePlatform.allocationSize(value.`platform`) +
             FfiConverterOptionalTypeGoogleClient.allocationSize(value.`googleClient`) +
             FfiConverterOptionalTypeMicrosoftClient.allocationSize(value.`microsoftClient`) +
-            FfiConverterBoolean.allocationSize(value.`textGeneration`) +
-            FfiConverterBoolean.allocationSize(value.`externalTokens`) +
-            FfiConverterBoolean.allocationSize(value.`systemCalendar`) +
             FfiConverterString.allocationSize(value.`timeZone`) +
             FfiConverterUInt.allocationSize(value.`icalDaysBack`) +
             FfiConverterUInt.allocationSize(value.`icalDaysAhead`)
@@ -9544,9 +9523,6 @@ public object FfiConverterTypeEngineConfig: FfiConverterRustBuffer<EngineConfig>
             FfiConverterTypePlatform.write(value.`platform`, buf)
             FfiConverterOptionalTypeGoogleClient.write(value.`googleClient`, buf)
             FfiConverterOptionalTypeMicrosoftClient.write(value.`microsoftClient`, buf)
-            FfiConverterBoolean.write(value.`textGeneration`, buf)
-            FfiConverterBoolean.write(value.`externalTokens`, buf)
-            FfiConverterBoolean.write(value.`systemCalendar`, buf)
             FfiConverterString.write(value.`timeZone`, buf)
             FfiConverterUInt.write(value.`icalDaysBack`, buf)
             FfiConverterUInt.write(value.`icalDaysAhead`, buf)
@@ -9599,9 +9575,9 @@ public object FfiConverterTypeEngineDiagnostic: FfiConverterRustBuffer<EngineDia
 
 
 /**
- * The host objects the engine calls. The first five are required; the others are passed when the configuration says the
- * host has them (`textGeneration`, `externalTokens`, `systemCalendar`); the others default to nil / null. A new optional
- * interface is added as a new field with `#[uniffi(default = None)]`, which is additive for every host.
+ * The host objects the engine calls. The first five are required; the others default to nil / null.
+ * Supplying an optional adapter makes that service available to the engine, independent of readiness or permission.
+ * A new optional interface is added as a new field with `#[uniffi(default = None)]`, which is additive for every host.
  */
 data class EngineHostInterfaces (
     /**
@@ -9635,17 +9611,17 @@ data class EngineHostInterfaces (
     val `diagnostics`: DiagnosticSink? = null 
     , 
     /**
-     * The host's text model (`textGeneration`).
+     * The host's text model.
      */
     val `textGenerator`: TextGenerator? = null 
     , 
     /**
-     * The host's account broker (`externalTokens`).
+     * The host's account broker; brokered Microsoft still requires a Microsoft client id.
      */
     val `externalTokens`: ExternalTokenSource? = null 
     , 
     /**
-     * The host's calendar store (`systemCalendar`).
+     * The host's calendar store.
      */
     val `systemCalendar`: SystemCalendarSource? = null 
     
