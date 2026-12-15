@@ -1,8 +1,8 @@
 //! Mirrors of the diagnostics the engine and the connectors report.
 #![allow(missing_docs)]
 
+use calendar_core::Timestamp;
 use calendar_core::diagnostic_log as log;
-use jiff::Timestamp;
 use timetug_engine::diagnostic as diag;
 
 use super::{ToEngine, ToMirror, mirror_record, mirror_unit_enum};

@@ -1,11 +1,11 @@
 //! Mirrors of `calendar_core::write`: drafts, patches, references and the write error.
 #![allow(missing_docs)]
 
+use calendar_core::Timestamp;
 use calendar_core::time::Zone;
 use calendar_core::write::event_draft as draft;
 use calendar_core::write::event_patch as patch;
 use calendar_core::write::types;
-use jiff::Timestamp;
 
 use super::model::{
     AttendeeRole, Availability, CalendarEvent, RecurrenceRule, Reminder, Visibility,

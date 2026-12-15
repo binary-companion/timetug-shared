@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use jiff::Timestamp;
+use calendar_core::Timestamp;
 
 use timetug_engine::state::EngineState as EngineEngineState;
 

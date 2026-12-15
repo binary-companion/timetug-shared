@@ -21,7 +21,7 @@ use crate::takeover::ledger::TakeoverLedger;
 use crate::takeover::policy::TakeoverPolicy;
 use crate::takeover::scheduler::Scheduler;
 
-fn t0() -> jiff::Timestamp {
+fn t0() -> calendar_core::Timestamp {
     date("2026-09-18T09:00:00Z")
 }
 

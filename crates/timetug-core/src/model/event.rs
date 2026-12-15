@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
+use calendar_core::Timestamp;
 use calendar_core::model::{Attendee, CalendarEvent, ConferenceInfo, ResponseStatus, UidScope};
 use calendar_core::time::Zone;
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 
 use crate::model::calendar_info::CalendarInfo;
 use crate::model::merge_types::{MergeProvenance, MergedMember};

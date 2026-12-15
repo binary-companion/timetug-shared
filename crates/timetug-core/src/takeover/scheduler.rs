@@ -1,5 +1,5 @@
+use calendar_core::Timestamp;
 use calendar_core::time::add_seconds;
-use jiff::Timestamp;
 
 use crate::model::event::TimeTugCalendarEvent;
 use crate::model::takeover_settings::TakeoverSettings;

@@ -1,8 +1,8 @@
 //! Mirrors of the widget snapshot (the contract between the app and its widgets).
 #![allow(missing_docs)]
 
+use calendar_core::Timestamp;
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use timetug_core::widget::snapshot as snap;
 
 use super::mirror_record;

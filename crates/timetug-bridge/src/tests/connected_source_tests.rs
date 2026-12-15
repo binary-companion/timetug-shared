@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::model::{CalendarDescriptor, CalendarEvent, CalendarService};
 use calendar_core::source_types::{
@@ -11,7 +12,6 @@ use calendar_core::source_types::{
     SourceError as LibrarySourceError, SourceNotice, SourceNoticeKind,
 };
 use calendar_core::time::DateInterval;
-use jiff::Timestamp;
 use timetug_core::{CalendarSource, SourceChange, SourceError};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 

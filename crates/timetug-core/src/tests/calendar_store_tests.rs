@@ -99,7 +99,7 @@ pub(super) fn new_store(sources: Vec<Arc<dyn CalendarSource>>, zone_id: &str) ->
     CalendarStore::new(sources, zone(zone_id), None, super::support::fixed_clock())
 }
 
-fn now() -> jiff::Timestamp {
+fn now() -> calendar_core::Timestamp {
     date("2026-09-18T10:00:00Z")
 }
 

@@ -8,12 +8,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use calendar_core::Timestamp;
 use calendar_core::connection::CredentialStore;
 use calendar_core::failure::Failure;
 use calendar_core::http::{HttpRequest, HttpTransport};
 use calendar_core::source_types::SourceError;
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use serde_json::{Value, json};
 use timetug_engine::clock::EngineClock;
 use timetug_engine_protocol::envelope::{Envelope, MessageId};

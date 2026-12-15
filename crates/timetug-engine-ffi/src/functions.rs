@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::{AllDay, CalendarDate as EngineCalendarDate};
 use calendar_core::calendar_user_address::CalendarUserAddress;
 use calendar_core::conference_detector::ConferenceDetector;
@@ -12,7 +13,6 @@ use calendar_core::time::Zone;
 use calendar_core::url_string::UrlString;
 use calendar_core::write::patch_merge::PatchMerge;
 use calendar_core::write::types::WriteValidation;
-use jiff::Timestamp;
 
 use crate::errors::FfiError;
 use crate::values::model::{

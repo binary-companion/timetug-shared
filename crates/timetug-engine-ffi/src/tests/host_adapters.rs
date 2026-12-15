@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::connection::{
     AuthorizationInteraction as _, CredentialField as EngineField,
     CredentialSnapshot as EngineSnapshot, CredentialStore as _,
@@ -32,7 +33,6 @@ use calendar_core::write::types::{
     WriteError as EngineWriteError,
 };
 use calendar_core::write::writable_source::WritableCalendarSource as _;
-use jiff::Timestamp;
 use timetug_engine::host::SignInPrompting as _;
 use timetug_engine::inference::text_generator::{
     TextGenerator as _, TextGeneratorAvailability as EngineAvailability,
@@ -572,7 +572,7 @@ fn the_connector_log_forwards_each_event_with_its_privacy_flags_in_order() {
     use calendar_core::diagnostic_log::{DiagnosticField, DiagnosticLevel as Level};
     let host = Arc::new(CollectingSink::default());
     let log = connector_log(host.clone());
-    let at = jiff::Timestamp::from_second(1_794_650_400).unwrap();
+    let at = calendar_core::Timestamp::from_second(1_794_650_400).unwrap();
     log.record(
         Level::Notice,
         "icalsub",

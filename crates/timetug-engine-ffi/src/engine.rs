@@ -200,7 +200,7 @@ pub struct Engine {
 pub(crate) enum ClockChoice {
     System,
     #[cfg_attr(not(any(test, feature = "test-clock")), allow(dead_code))]
-    Manual(jiff::Timestamp),
+    Manual(calendar_core::Timestamp),
 }
 
 impl Engine {
@@ -613,7 +613,7 @@ impl Engine {
         config: EngineConfig,
         host: EngineHostInterfaces,
         observer: Arc<dyn EngineObserver>,
-        clock_start: jiff::Timestamp,
+        clock_start: calendar_core::Timestamp,
     ) -> Result<Arc<Engine>, FfiError> {
         Engine::build(config, host, observer, ClockChoice::Manual(clock_start))
     }

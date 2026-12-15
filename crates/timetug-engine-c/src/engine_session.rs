@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 use calendar_core::external_tokens::ExternalTokenSource;
 use calendar_core::http::HttpTransport;
 use calendar_core::time::Zone;
-use jiff::Timestamp;
 use serde_json::Value;
 use timetug_engine::clock::{EngineClock, SystemClock};
 use timetug_engine::command::EngineCommand;
@@ -251,7 +250,7 @@ impl EngineSession {
                     .test_clock_start
                     .as_deref()
                     .and_then(WireDates::date)
-                    .unwrap_or_else(Timestamp::now);
+                    .unwrap_or_else(|| SystemClock.now());
                 let manual = Arc::new(ManualEngineClock::new(start));
                 (manual.clone(), Some(manual))
             } else {

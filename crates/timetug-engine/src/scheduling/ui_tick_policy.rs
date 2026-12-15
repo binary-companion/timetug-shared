@@ -1,8 +1,8 @@
 //! Port of `Scheduling/UITickPolicy.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::civil::{self, Unit};
 use calendar_core::time::{Zone, add_seconds, seconds_between};
-use jiff::Timestamp;
 use timetug_core::TimeTugCalendarEvent;
 
 /// Chooses the next UI wake without rebuilding the agenda for every countdown second.

@@ -72,7 +72,7 @@ fn a_host_builds_with_the_swift_defaults() {
         "m",
     ));
     let now = host.clock.now();
-    assert!(now > jiff::Timestamp::from_second(1_700_000_000).unwrap());
+    assert!(now > calendar_core::Timestamp::from_second(1_700_000_000).unwrap());
     let zone = (host.zone)();
     assert_eq!(Zone::named(zone.identifier()), Some(zone));
 }

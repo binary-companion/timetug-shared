@@ -1,12 +1,12 @@
 //! `Fixture` of `Support.swift`: builders shared by the protocol tests. Times are fixed so expected strings are
 //! literals.
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::{AllDay, CalendarDate};
 use calendar_core::conference_detector::ConferenceDetector;
 use calendar_core::model::{CalendarEvent, ConferenceInfo, ConferenceOrigin, ConferenceProvider};
 use calendar_core::time::{Zone, add_seconds};
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use timetug_core::TimeTugCalendarEvent;
 
 use super::ts;

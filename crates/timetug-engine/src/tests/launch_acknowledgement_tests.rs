@@ -2,9 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use calendar_core::Timestamp;
 use calendar_core::model::CalendarEvent;
 use calendar_core::time::add_seconds;
-use jiff::Timestamp;
 use timetug_core::{CalendarSnapshot, SourceStatus, TimeTugCalendarEvent};
 
 use super::support::ts;

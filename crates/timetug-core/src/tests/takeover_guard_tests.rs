@@ -1,7 +1,7 @@
 //! Port of `TakeoverGuardTests.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::model::ResponseStatus;
-use jiff::Timestamp;
 
 use super::support::{date, make_event, opted_in, recorded_at};
 use super::takeover_test_support::{ev, ev_titled, merged_member};

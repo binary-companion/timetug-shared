@@ -1,9 +1,9 @@
 //! Round trips of the custom types over the UniFFI bridge types (`i64`, `String`, `f64`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use calendar_core::Timestamp;
 use calendar_core::time::Zone;
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::UniFfiTag;
@@ -179,4 +179,11 @@ fn uuid_crosses_as_upper_case_text_and_is_read_in_either_case() {
     }
     let lowered = <String as uniffi::Lower<UniFfiTag>>::lower("not-a-uuid".to_string());
     assert!(<Uuid as uniffi::Lift<UniFfiTag>>::try_lift(lowered).is_err());
+}
+
+#[test]
+fn domain_timestamp_crosses_uniffi_with_negative_ties_rounded_up() {
+    let half = calendar_core::Timestamp::from_nanosecond(-500_000).unwrap();
+    assert_eq!(timestamp_to_millis(half), 0);
+    assert_eq!(over_the_bridge(half), calendar_core::Timestamp::UNIX_EPOCH);
 }

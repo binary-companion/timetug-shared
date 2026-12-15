@@ -167,7 +167,12 @@ impl RequestTable {
         answered.await.unwrap_or(Err(RequestError::Cancelled))
     }
 
-    fn start_timer(&self, id: u64, deadline: jiff::Timestamp, seconds: f64) -> JoinHandle<()> {
+    fn start_timer(
+        &self,
+        id: u64,
+        deadline: calendar_core::Timestamp,
+        seconds: f64,
+    ) -> JoinHandle<()> {
         let clock = self.clock.clone();
         let weak = self.weak.clone();
         tokio::spawn(async move {

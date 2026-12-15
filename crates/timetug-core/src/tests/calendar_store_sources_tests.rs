@@ -22,7 +22,7 @@ use crate::model::event::TimeTugCalendarEvent;
 use crate::sources::{CalendarSource, SourceChange, SourceError, SourceStatus};
 use crate::store::calendar_store::CalendarSnapshot;
 
-fn now() -> jiff::Timestamp {
+fn now() -> calendar_core::Timestamp {
     date("2026-09-18T10:00:00Z")
 }
 

@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 
+use calendar_core::Timestamp;
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use timetug_core::InferenceStatus as EngineInferenceStatus;
 use timetug_core::agenda::day_agenda as agenda;
 use timetug_core::dedup::adjudication::EngineInfo as EngineEngineInfo;

@@ -1,4 +1,4 @@
-use jiff::Timestamp;
+use calendar_core::Timestamp;
 
 /// One original copy folded into a merged event.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

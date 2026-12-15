@@ -1,12 +1,12 @@
 //! Mirrors of `calendar_core::model`, the source types, the recurrence types and the `timetug_core` model.
 #![allow(missing_docs)]
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::CalendarDate as EngineCalendarDate;
 use calendar_core::model as eng;
 use calendar_core::recurrence::rule;
 use calendar_core::recurrence::set;
 use calendar_core::source_types as src;
-use jiff::Timestamp;
 use timetug_core::model::merge_types as merge;
 use timetug_core::sources::SourceStatus as EngineSourceStatus;
 

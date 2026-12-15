@@ -9,7 +9,7 @@ use super::support::date;
 use crate::dedup::lesson_book::{Lesson, LessonBook, LessonDecision};
 use crate::model::merge_types::MergedMember;
 
-fn t0() -> jiff::Timestamp {
+fn t0() -> calendar_core::Timestamp {
     date("2026-09-18T09:00:00Z")
 }
 

@@ -1,7 +1,7 @@
 //! Port of `ModelTests.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::model::{Attendee, AttendeeRole, CalendarKind, ResponseStatus};
-use jiff::Timestamp;
 
 use super::support::{EventSpec, date, make_event, make_event_with};
 use crate::model::calendar_info::CalendarInfo;

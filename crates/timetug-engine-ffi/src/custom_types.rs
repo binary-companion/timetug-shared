@@ -6,9 +6,9 @@
 //! that does (`docs/bindings-spike.md`). So a lift here fails only for a value no host can produce by accident (an unknown
 //! zone identifier, text that is not a URL or a UUID), and `Timestamp` never fails: it is clamped.
 
+use calendar_core::Timestamp;
 use calendar_core::time::Zone;
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::errors::FfiError;

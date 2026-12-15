@@ -1,8 +1,8 @@
 //! Port of `Inference/PromptBuilder.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::civil;
 use calendar_core::time::Zone;
-use jiff::Timestamp;
 use timetug_core::dedup::adjudication::{
     AdjudicationEvent, AdjudicationRequest, Correction, JudgmentInput, PromptText,
 };

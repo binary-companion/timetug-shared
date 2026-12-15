@@ -1,6 +1,6 @@
 //! Port of `TimeTugCoreTests/WidgetTimelineTests.swift`.
 
-use jiff::Timestamp;
+use calendar_core::Timestamp;
 
 use crate::agenda::day_agenda::State;
 use crate::widget::snapshot::{WidgetEvent, WidgetSnapshot};

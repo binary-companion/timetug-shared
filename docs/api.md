@@ -89,9 +89,9 @@ no longer shows it as it is. It reads no clock and needs no network.
 
 #![allow(clippy::print_stdout, clippy::expect_used)]
 
+use calendar_core::Timestamp;
 use calendar_core::model::CalendarEvent;
 use calendar_core::time::Zone;
-use jiff::Timestamp;
 use timetug_core::TimeTugCalendarEvent;
 use timetug_core::agenda::day_agenda::{DayAgenda, State};
 use timetug_core::model::takeover_settings::TakeoverSettings;
@@ -100,7 +100,7 @@ use timetug_core::takeover::request::TakeoverRequest;
 use timetug_core::takeover::scheduler::Scheduler;
 
 fn at(text: &str) -> Timestamp {
-    text.parse().expect("a valid instant")
+    Timestamp::parse(text).expect("a valid instant")
 }
 
 /// A meeting with two attendees, as a connector would report it, wrapped for Core with the id of its source.
@@ -173,7 +173,7 @@ which is why the example does that first.
   zone or window changed while it was running discards its results instead of publishing them.
 - **Async.** Async methods are plain futures; a source hands out its changes as a Tokio unbounded-channel receiver.
   `ConnectedSource` and `Engine::new` spawn tasks and need a Tokio runtime to be current.
-- **Time.** `now: jiff::Timestamp` is always an argument. A time zone is a `calendar_core::time::Zone`; the engine uses
+- **Time.** `now: calendar_core::Timestamp` is always an argument. A time zone is a `calendar_core::time::Zone`; the engine uses
   only the Gregorian calendar and a zone identifier from the host.
 
 ### 3.5 Embedding the engine from Rust

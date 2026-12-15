@@ -31,7 +31,7 @@ fn build(
     make(
         config,
         Arc::new(FakeTransport::new()),
-        Arc::new(ManualClock::new(jiff::Timestamp::UNIX_EPOCH)),
+        Arc::new(ManualClock::new(calendar_core::Timestamp::UNIX_EPOCH)),
         Zone::utc(),
         token_source,
     )

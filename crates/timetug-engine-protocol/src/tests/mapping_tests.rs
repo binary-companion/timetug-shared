@@ -2,9 +2,9 @@
 
 use std::collections::BTreeSet;
 
+use calendar_core::Timestamp;
 use calendar_core::time::{Zone, add_seconds, seconds_between};
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use serde_json::{Value, json};
 use timetug_core::agenda::day_agenda::DayAgenda;
 use timetug_core::dedup::adjudication::EngineInfo;
@@ -480,4 +480,18 @@ fn the_extremes_of_a_timestamp_format_without_overflow() {
     assert!(max.starts_with("9999-12-30T"), "{max}");
     assert!(WireDates::date("9999-12-31T23:59:59.999Z").is_none());
     assert!(WireDates::unix_nanoseconds("9999-12-31T23:59:59.999Z").is_some());
+}
+
+#[test]
+fn wire_dates_round_negative_half_milliseconds_away_from_epoch() {
+    use crate::wire_types::WireDates;
+
+    let half = calendar_core::Timestamp::from_nanosecond(-500_000).unwrap();
+    let just_inside = calendar_core::Timestamp::from_nanosecond(-499_999).unwrap();
+    assert_eq!(WireDates::string(half), "1969-12-31T23:59:59.999Z");
+    assert_eq!(WireDates::string(just_inside), "1970-01-01T00:00:00.000Z");
+    assert_eq!(
+        WireDates::date("1969-12-31T23:59:59.999Z"),
+        calendar_core::Timestamp::from_millisecond(-1)
+    );
 }

@@ -5,9 +5,9 @@
 use std::process::ExitCode;
 use std::time::Instant;
 
+use calendar_core::Timestamp;
 use calendar_core::model::CalendarEvent;
 use calendar_core::time::add_seconds;
-use jiff::Timestamp;
 use timetug_core::TimeTugCalendarEvent;
 use timetug_core::dedup::lesson_book::LessonBook;
 use timetug_core::dedup::resolver::DuplicateResolver;

@@ -11,7 +11,7 @@ use crate::dedup::resolver::DuplicateResolver;
 use crate::model::event::TimeTugCalendarEvent as Event;
 use crate::model::merge_types::MergedMember;
 
-fn equivalence_now() -> jiff::Timestamp {
+fn equivalence_now() -> calendar_core::Timestamp {
     date("2026-09-18T09:00:00Z")
 }
 

@@ -3,12 +3,12 @@
 
 use std::collections::BTreeMap;
 
+use calendar_core::Timestamp;
 use calendar_core::connection::Connection;
 use calendar_core::model::ResponseStatus;
 use calendar_core::source_types::{SourceNotice, SourceNoticeKind};
 use calendar_core::time::{Zone, add_seconds};
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use timetug_core::agenda::day_agenda::DayAgenda;
 use timetug_core::dedup::adjudication::EngineInfo;
 use timetug_core::takeover::ledger::TakeoverLedger;

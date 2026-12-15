@@ -1,13 +1,13 @@
 //! Reads the event and settings forms of `vectors/takeover/*.json` (the exporter's `EventSpec`, documented in
 //! `Sources/VectorExporter/EventSpec.swift` and `Takeover.swift`) and applies the ledger operations of a case.
 
+use calendar_core::Timestamp;
 use calendar_core::model::{
     Attendee, AttendeeRole, CalendarEvent, ConferenceInfo, ConferenceOrigin, ConferenceProvider,
     Participation, ResponseStatus, UidScope,
 };
 use calendar_core::time::Zone;
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use serde_json::Value;
 
 use crate::model::event::TimeTugCalendarEvent;

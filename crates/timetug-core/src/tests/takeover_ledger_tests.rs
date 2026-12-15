@@ -1,7 +1,7 @@
 //! Port of `TakeoverLedgerTests.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::time::add_seconds;
-use jiff::Timestamp;
 
 use super::support::{date, make_event, opted_in, recorded_at};
 use super::takeover_test_support::{ev, ev_at, ev_titled, merged_member};

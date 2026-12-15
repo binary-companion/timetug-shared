@@ -1,8 +1,8 @@
 //! Port of `EngineSystemEventTests.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::civil::start_of_day;
 use calendar_core::time::{Zone, add_seconds};
-use jiff::Timestamp;
 use timetug_core::agenda::day_agenda::State as AgendaState;
 use timetug_core::widget::snapshot::WidgetSnapshot;
 use timetug_core::{CalendarStore, SourceStatus};

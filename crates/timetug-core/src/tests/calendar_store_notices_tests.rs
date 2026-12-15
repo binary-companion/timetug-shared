@@ -15,7 +15,7 @@ use crate::model::calendar_info::CalendarInfo;
 use crate::model::event::TimeTugCalendarEvent;
 use crate::sources::{CalendarSource, SourceChange, SourceError};
 
-fn now() -> jiff::Timestamp {
+fn now() -> calendar_core::Timestamp {
     date("2026-09-18T10:00:00Z")
 }
 

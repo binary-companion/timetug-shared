@@ -1,5 +1,6 @@
 //! Port of `Tests/CalendarBridgeTests/EventMapperTests.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::{AllDay, CalendarDate};
 use calendar_core::model::{
     Attendee, AttendeeRole, CalendarDescriptor, CalendarEvent, CalendarKind, CalendarProvider,
@@ -8,7 +9,6 @@ use calendar_core::model::{
 };
 use calendar_core::time::Zone;
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use timetug_core::CalendarInfo;
 use timetug_core::dedup::rules::{DuplicateRules, MergeReason, PairDecision};
 
@@ -20,7 +20,7 @@ fn zone(id: &str) -> Zone {
 
 /// `ISO8601DateFormatter().date(from:)`.
 fn iso(text: &str) -> Timestamp {
-    text.parse().unwrap()
+    Timestamp::parse(text).unwrap()
 }
 
 fn mapper() -> EventMapper {

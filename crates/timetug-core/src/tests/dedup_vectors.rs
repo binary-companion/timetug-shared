@@ -1,13 +1,13 @@
 //! Replays `vectors/dedup/pair-decisions.json` (640 pairs) and `vectors/dedup/resolutions.json` (310 resolver runs),
 //! made by the Swift code at the baseline. The event shape is "EventSpec" of `Sources/VectorExporter/EventSpec.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::model::{
     Attendee, AttendeeRole, CalendarEvent, ConferenceInfo, ConferenceOrigin, ConferenceProvider,
     Participation, ResponseStatus, UidScope,
 };
 use calendar_core::time::Zone;
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use crate::dedup::adjudication::{AdjudicationVerdict, EngineInfo, VerdictAnswer, VerdictCache};

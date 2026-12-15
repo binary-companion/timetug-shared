@@ -4,9 +4,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::clock::EngineClock;
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::time::add_seconds;
-use jiff::Timestamp;
 use tokio::sync::oneshot;
 
 struct Waiter {

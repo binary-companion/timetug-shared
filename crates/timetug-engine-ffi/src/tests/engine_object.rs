@@ -12,7 +12,7 @@ use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use jiff::Timestamp;
+use calendar_core::Timestamp;
 
 use crate::config::{EngineConfig, GoogleClient, MicrosoftClient};
 use crate::engine::{ClockChoice, Engine, EngineHostInterfaces};

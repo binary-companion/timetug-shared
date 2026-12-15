@@ -1,6 +1,6 @@
+use calendar_core::Timestamp;
 use calendar_core::time::add_seconds;
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 
 use crate::model::event::TimeTugCalendarEvent;
 

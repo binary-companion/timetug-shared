@@ -7,13 +7,13 @@
 
 use std::sync::Arc;
 
+use calendar_core::Timestamp;
 use calendar_core::external_tokens::{
     ExternalAccessToken, ExternalAccount, ExternalSignInRequest, ExternalSignInResult,
     ExternalTokenSource,
 };
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::source_types::SourceError;
-use jiff::Timestamp;
 use serde_json::json;
 use timetug_engine::clock::EngineClock;
 use timetug_engine::diagnostic::EngineDiagnostic;

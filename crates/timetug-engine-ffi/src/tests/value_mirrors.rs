@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use calendar_core::Timestamp;
 use calendar_core::connection::{
     AuthorizationMethod, Connection, CredentialField, CredentialHelp, CredentialSnapshot,
 };
@@ -32,7 +33,6 @@ use calendar_core::write::event_patch::{AttendeeChanges, EventEdit, EventPatch, 
 use calendar_core::write::types::{
     ConferenceChange, ConferenceRequest, EventField, EventRef, NotifyPolicy, RecurrenceScope,
 };
-use jiff::Timestamp;
 use timetug_core::agenda::day_agenda::{DayAgenda, Item, State};
 use timetug_core::dedup::adjudication::EngineInfo;
 use timetug_core::takeover::ledger::TakeoverLedger;

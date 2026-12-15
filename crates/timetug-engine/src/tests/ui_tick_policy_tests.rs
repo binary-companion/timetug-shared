@@ -1,8 +1,8 @@
 //! Port of `Scheduling/UITickPolicyTests.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::model::CalendarEvent;
 use calendar_core::time::{Zone, add_seconds, seconds_between};
-use jiff::Timestamp;
 use timetug_core::TimeTugCalendarEvent;
 
 use super::support::ts;

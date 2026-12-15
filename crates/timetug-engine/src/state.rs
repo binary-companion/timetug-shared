@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
+use calendar_core::Timestamp;
 use calendar_core::connection::Connection;
 use calendar_core::source_types::SourceNotice;
-use jiff::Timestamp;
 use timetug_core::agenda::day_agenda::DayAgenda;
 use timetug_core::takeover::ledger::TakeoverLedger;
 use timetug_core::takeover::scheduler::ScheduledTakeover;

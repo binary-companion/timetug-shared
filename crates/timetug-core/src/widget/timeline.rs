@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
+use calendar_core::Timestamp;
 use calendar_core::civil::{self, Unit};
 use calendar_core::time::Zone;
-use jiff::Timestamp;
 
 use crate::agenda::day_agenda::{State, next_day};
 use crate::widget::snapshot::{WidgetEvent, WidgetSnapshot};

@@ -6,8 +6,8 @@ use super::takeover_test_support::{ev_at, ev_minutes, ev_on, ev_starting, ev_wit
 use crate::takeover::ledger::TakeoverLedger;
 use crate::takeover::request::TakeoverRequest;
 use crate::takeover::scheduler::Scheduler;
+use calendar_core::Timestamp;
 use calendar_core::time::add_seconds;
-use jiff::Timestamp;
 
 fn ten_am() -> Timestamp {
     date("2026-09-18T10:00:00Z")
