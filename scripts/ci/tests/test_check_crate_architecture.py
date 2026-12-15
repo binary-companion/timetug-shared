@@ -31,17 +31,17 @@ def package(name, deps=()):
 
 # The workspace of design section 6.1 with every internal edge the table allows, plus external crates on the list.
 CLEAN = [
-    package('timetug-core', [('calendar-core', None), ('serde', None), ('jiff', None), ('thiserror', None)]),
+    package('timetug-core', [('calendar-core', None), ('serde', None), ('thiserror', None)]),
     package('timetug-bridge', [('timetug-core', None), ('calendar-core', None), ('serde_json', 'dev')]),
     package('timetug-engine', [('timetug-core', None), ('timetug-bridge', None), ('calendar-core', None),
-                               ('tokio', None), ('calendar-test-support', 'dev')]),
+                               ('jiff', None), ('tokio', None), ('calendar-test-support', 'dev')]),
     package('timetug-engine-protocol', [('timetug-engine', None), ('timetug-core', None), ('timetug-bridge', None),
                                         ('calendar-core', None), ('serde_json', None)]),
     package('timetug-engine-c', [('timetug-engine-protocol', None), ('timetug-engine', None), ('timetug-core', None)]
             + [(name, None) for name in CONNECTORS]),
     package('timetug-engine-ffi', [('timetug-engine-protocol', None), ('timetug-engine', None), ('timetug-core', None)]
             + [(name, None) for name in CONNECTORS]),
-    package('dedup-benchmark', [('timetug-core', None), ('calendar-core', None), ('jiff', None)]),
+    package('dedup-benchmark', [('timetug-core', None), ('calendar-core', None)]),
 ]
 
 
@@ -105,6 +105,18 @@ class CrateArchitectureTests(unittest.TestCase):
         code, output = run(other)
         self.assertEqual(code, 1, output)
         self.assertIn('timetug-engine-c -> uniffi', output)
+
+    def test_jiff_is_allowed_only_in_the_engine_crate(self):
+        # The connectors' Timestamp and Zone hide jiff; only the engine's host code names it (docs/bindings.md, tzdb features).
+        for name, deps in (('timetug-core', [('calendar-core', None)]), ('timetug-bridge', [('timetug-core', None)]),
+                           ('timetug-engine-protocol', [('timetug-engine', None)]),
+                           ('timetug-engine-c', [('timetug-engine', None)]),
+                           ('timetug-engine-ffi', [('timetug-engine', None)]),
+                           ('dedup-benchmark', [('timetug-core', None)])):
+            packages = replaced(name, dependencies=package('x', deps + [('jiff', None)])['dependencies'])
+            code, output = run(packages)
+            self.assertEqual(code, 1, f'{name}: {output}')
+            self.assertIn(f'{name} -> jiff', output)
 
     def test_test_support_is_allowed_only_as_a_dev_dependency(self):
         packages = replaced('timetug-core', dependencies=package('x', [('calendar-core', None), ('calendar-test-support', None)])['dependencies'])

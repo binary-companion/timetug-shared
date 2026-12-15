@@ -20,11 +20,13 @@ pub fn timestamp_to_millis(timestamp: Timestamp) -> i64 {
     i64::try_from(rounded).unwrap_or(if rounded < 0 { i64::MIN } else { i64::MAX })
 }
 
+/// The largest millisecond count that lifts to its exact instant: the start of `Timestamp::MAX`'s final second.
+/// Jiff 0.2 accepted milliseconds only up to here. Connector 3 accepts the rest of that second too, but UniFFI must
+/// still return the exact maximum for every input above this bound.
+pub(crate) const LEGACY_MAX_EXACT_MILLIS: i64 = 253_402_207_200_000;
+
 /// Lift host milliseconds without failing, preserving the legacy UniFFI clamping boundaries.
 pub fn timestamp_from_millis(millis: i64) -> Timestamp {
-    // Jiff 0.2 accepted milliseconds only up to the start of Timestamp::MAX's final second. Connector 3 accepts
-    // the rest of that second too, but UniFFI must still return the exact maximum for every input above this bound.
-    const LEGACY_MAX_EXACT_MILLIS: i64 = 253_402_207_200_000;
     if millis > LEGACY_MAX_EXACT_MILLIS {
         return Timestamp::MAX;
     }

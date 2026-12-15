@@ -243,7 +243,7 @@ impl TimeTugCalendarEvent {
 }
 
 /// Swift's `Int(date.timeIntervalSince1970)`: whole seconds, truncated toward zero (`Timestamp::as_second` truncates
-/// toward zero as well, because jiff gives the second and the sub-second part the same sign).
+/// toward zero as well: its documentation says so, and the fractional second keeps the sign of the whole seconds).
 fn unix_seconds(t: Timestamp) -> i64 {
     t.as_second()
 }

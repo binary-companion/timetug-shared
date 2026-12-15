@@ -22,5 +22,4 @@ async-trait = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
-jiff = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }

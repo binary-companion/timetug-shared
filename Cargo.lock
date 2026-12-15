@@ -339,7 +339,6 @@ name = "dedup-benchmark"
 version = "0.0.0"
 dependencies = [
  "calendar-core",
- "jiff",
  "serde_json",
  "timetug-core",
 ]
@@ -985,7 +984,6 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "calendar-core",
- "jiff",
  "serde",
  "serde_json",
  "thiserror",
@@ -999,7 +997,6 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "calendar-core",
- "jiff",
  "serde",
  "serde_json",
  "thiserror",
@@ -1041,7 +1038,6 @@ dependencies = [
  "calendar-ical-subscription",
  "calendar-microsoft",
  "calendar-oauth",
- "jiff",
  "serde",
  "serde_json",
  "timetug-core",
@@ -1063,7 +1059,6 @@ dependencies = [
  "calendar-ical-subscription",
  "calendar-microsoft",
  "calendar-oauth",
- "jiff",
  "thiserror",
  "timetug-bridge",
  "timetug-core",
@@ -1080,7 +1075,6 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "calendar-core",
- "jiff",
  "serde",
  "serde_json",
  "thiserror",

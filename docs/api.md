@@ -188,8 +188,8 @@ which is why the example does that first.
   zone or window changed while it was running discards its results instead of publishing them.
 - **Async.** Async methods are plain futures; a source hands out its changes as a Tokio unbounded-channel receiver.
   `ConnectedSource` and `Engine::new` spawn tasks and need a Tokio runtime to be current.
-- **Time.** `now: calendar_core::Timestamp` is always an argument. A time zone is a `calendar_core::time::Zone`; the engine uses
-  only the Gregorian calendar and a zone identifier from the host.
+- **Time.** `now: calendar_core::Timestamp` is always an argument. A time zone is a `calendar_core::time::Zone`;
+  the engine uses only the Gregorian calendar and a zone identifier from the host.
 
 ### 3.5 Embedding the engine from Rust
 

@@ -14,7 +14,6 @@ workspace = true
 [dependencies]
 calendar-core = { workspace = true }
 serde = { workspace = true }
-jiff = { workspace = true }
 thiserror = { workspace = true }
 async-trait = { workspace = true }
 # `sync` only: the store's change streams are channels. The clock rule (scripts/ci/check-no-clock.py) forbids

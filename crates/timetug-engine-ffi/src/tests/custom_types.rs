@@ -7,7 +7,9 @@ use calendar_core::url_string::UrlString;
 use uuid::Uuid;
 
 use crate::UniFfiTag;
-use crate::custom_types::{timestamp_from_millis, timestamp_to_millis, zone_from_identifier};
+use crate::custom_types::{
+    LEGACY_MAX_EXACT_MILLIS, timestamp_from_millis, timestamp_to_millis, zone_from_identifier,
+};
 use crate::errors::FfiError;
 
 /// Lowers `value` to its bridge type and lifts it back, as a host call and its reply do.
@@ -57,9 +59,12 @@ fn timestamp_beyond_the_calendar_range_is_clamped_not_rejected() {
     assert_eq!(timestamp_from_millis(i64::MIN), Timestamp::MIN);
 }
 
-// UniFFI historically lifted this whole millisecond exactly, but clamped every
-// larger input, including the fractional milliseconds in Timestamp::MAX's second.
-const LEGACY_MAX_EXACT_MILLIS: i64 = 253_402_207_200_000;
+/// The legacy boundary, worked out from `Timestamp::MAX` and not read from the implementation: UniFFI lifted
+/// milliseconds exactly only up to the start of MAX's final second (`Timestamp::as_second` truncates the fraction away)
+/// and clamped every larger input, including the fractional milliseconds inside that second.
+fn legacy_max_exact_millis() -> i64 {
+    Timestamp::MAX.as_second() * 1_000
+}
 
 fn lift_timestamp(millis: i64) -> Timestamp {
     <Timestamp as uniffi::FfiConverter<UniFfiTag>>::try_lift(millis).unwrap()
@@ -67,8 +72,9 @@ fn lift_timestamp(millis: i64) -> Timestamp {
 
 #[test]
 fn timestamp_lift_clamps_both_ends_of_the_legacy_upper_millisecond_band() {
+    let boundary = legacy_max_exact_millis();
     assert_eq!(
-        [LEGACY_MAX_EXACT_MILLIS + 1, LEGACY_MAX_EXACT_MILLIS + 999,].map(lift_timestamp),
+        [boundary + 1, boundary + 999].map(lift_timestamp),
         [Timestamp::MAX; 2],
     );
 }
@@ -76,12 +82,11 @@ fn timestamp_lift_clamps_both_ends_of_the_legacy_upper_millisecond_band() {
 #[test]
 fn timestamp_lift_keeps_the_legacy_threshold_and_lower_boundary_exact() {
     let min = Timestamp::MIN.as_millisecond();
-    for millis in [
-        min,
-        min + 1,
-        LEGACY_MAX_EXACT_MILLIS - 1,
-        LEGACY_MAX_EXACT_MILLIS,
-    ] {
+    let boundary = legacy_max_exact_millis();
+    // The implementation's constant is pinned to that derivation, and the band above it lies inside MAX's own second.
+    assert_eq!(LEGACY_MAX_EXACT_MILLIS, boundary);
+    assert_eq!(Timestamp::MAX.as_millisecond(), boundary + 999);
+    for millis in [min, min + 1, boundary - 1, boundary] {
         assert_eq!(
             lift_timestamp(millis).as_nanosecond(),
             i128::from(millis) * 1_000_000,
@@ -95,7 +100,7 @@ fn timestamp_lift_clamps_out_of_range_inputs_at_both_ends() {
     for millis in [i64::MIN, Timestamp::MIN.as_millisecond() - 1] {
         assert_eq!(lift_timestamp(millis), Timestamp::MIN, "{millis} ms");
     }
-    for millis in [LEGACY_MAX_EXACT_MILLIS + 1_000, i64::MAX] {
+    for millis in [legacy_max_exact_millis() + 1_000, i64::MAX] {
         assert_eq!(lift_timestamp(millis), Timestamp::MAX, "{millis} ms");
     }
 }

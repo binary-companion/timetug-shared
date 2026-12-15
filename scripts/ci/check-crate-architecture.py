@@ -37,11 +37,12 @@ ALLOWED = {
 TEST_SUPPORT = 'calendar-test-support'
 # External crates (conventions section 3).
 EXTERNAL = {
-    'serde', 'serde_json', 'jiff', 'quick-xml', 'sha2', 'getrandom', 'uuid', 'url', 'thiserror', 'async-trait',
+    'serde', 'serde_json', 'quick-xml', 'sha2', 'getrandom', 'uuid', 'url', 'thiserror', 'async-trait',
     'tokio', 'base64',
 }
 # External crates allowed in particular workspace crates only: uniffi is for the bindings crate (phase 5 adds it).
-EXTERNAL_ONLY_IN = {'uniffi': {'timetug-engine-ffi'}}
+# jiff is the engine's alone (its host zone lookup); every other crate reaches time through calendar-core's Timestamp and Zone.
+EXTERNAL_ONLY_IN = {'uniffi': {'timetug-engine-ffi'}, 'jiff': {'timetug-engine'}}
 
 
 def check(metadata):
