@@ -175,7 +175,10 @@ public final class Engine {
 - The engine uses the optional `textGenerator`, `externalTokens` and `systemCalendar` adapters when supplied. Presence
   does not imply model readiness, successful sign-in or calendar permission. The brokered Microsoft kind requires both
   `externalTokens` and a Microsoft client ID; browser Microsoft sign-in does not require `externalTokens`.
-  Hosts migrating from 2.x remove the three matching `EngineConfig` flags and rebuild bindings with the matching native library.
+  **Breaking change in the planned 3.0:** Swift and Kotlin hosts remove the three matching `EngineConfig` flags when
+  adopting 3.0. Hosts on 2.x keep supplying the flags as required by their version. Rebuild the generated bindings and
+  native library from the same revision; do not mix 2.x and 3.0 artifacts because the record layout changed. The separate
+  C and JSON wire contracts are unchanged by this migration; use their existing configuration and capability fields.
 - Tests of the host can build the library with the cargo feature `test-clock`, which adds `Engine.newForTesting(config:host:observer:clockStart:)`
   and `advanceClock(seconds:)`; it is off in every release build.
 
@@ -236,13 +239,13 @@ Every host interface is called from the engine's own thread, concurrently with t
 
 ## Foreign traits and the rules for later changes
 
-Decided 2026-11-15 (owner: nobody uses Kotlin yet, so make every change the future state needs now). Everything below is fixed
-before the first release that contains the bindings (2.1.0); after it, each rule is how a change stays non-breaking.
+These stability rules apply from the first bindings release (2.1.0). Minor and patch releases preserve the existing
+contract; removing fields or changing their requiredness is reserved for a major release.
 
 **Design for growth.** A foreign trait (host-implemented) is small and single-purpose, and each optional capability is its own
 trait in its own optional slot with a record-field default (`#[uniffi(default = None)]`): the four optional slots are on
 `EngineHostInterfaces` (`diagnostics`, `textGenerator`, `externalTokens`, `systemCalendar`; the engine skips a capability whose
-slot is empty), and the settings that go with them are on `EngineConfig`, whose optional fields all have defaults. A host builds
+slot is empty). `EngineConfig` holds engine settings, and its optional fields all have defaults. A host builds
 both from the required values alone (`kotlin/checks/OptionalSlots.kt`, compiled by `kotlin/compile-check.sh`, and the Swift
 `Host.interfaces` in the tests do exactly that). Required capabilities (credentials, authorization, sign-in, settings, HTTP) stay
 out of the optional set. A new capability is a new small trait plus a new defaulted slot; a new `EngineConfig` or
