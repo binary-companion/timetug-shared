@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::AllDay;
 use calendar_core::civil::{self, Unit};
 use calendar_core::time::{Zone, add_seconds, seconds_between};
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::model::calendar_info::CalendarInfo;
@@ -15,7 +15,7 @@ use crate::model::takeover_settings::TakeoverSettings;
 /// site, so this file is not family A): `2026-09-18T12:00:00Z`, UTC, whole seconds (a fraction is dropped by flooring,
 /// as `ISO8601DateFormatter` does). Reading accepts any offset and an optional fraction, as the Swift decoder does.
 mod iso8601 {
-    use jiff::Timestamp;
+    use calendar_core::Timestamp;
     use serde::{Deserialize, Deserializer, Serializer, de::Error};
 
     pub fn serialize<S: Serializer>(t: &Timestamp, serializer: S) -> Result<S::Ok, S::Error> {
@@ -23,17 +23,19 @@ mod iso8601 {
         if t.subsec_nanosecond() < 0 {
             seconds -= 1;
         }
-        let floored = Timestamp::from_second(seconds).map_err(serde::ser::Error::custom)?;
+        let floored = Timestamp::from_second(seconds)
+            .ok_or_else(|| serde::ser::Error::custom("widget timestamp out of range"))?;
         serializer.collect_str(&floored)
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Timestamp, D::Error> {
         let text = String::deserialize(deserializer)?;
-        // ISO 8601 as `ISO8601DateFormatter` reads it: the date and time are joined by `T` (jiff also accepts a space).
+        // ISO 8601 as `ISO8601DateFormatter` reads it: the date and time are joined by `T` (the parser also accepts a space).
         if text.as_bytes().get(10) != Some(&b'T') {
             return Err(D::Error::custom("not an ISO 8601 date-time"));
         }
-        text.parse::<Timestamp>().map_err(D::Error::custom)
+        Timestamp::parse(&text)
+            .ok_or_else(|| D::Error::custom("not an ISO 8601 timestamp in range"))
     }
 }
 

@@ -8,7 +8,7 @@ pub(crate) mod golden_messages;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use jiff::Timestamp;
+use calendar_core::Timestamp;
 
 /// A timestamp from whole Unix seconds.
 pub(crate) fn ts(seconds: i64) -> Timestamp {

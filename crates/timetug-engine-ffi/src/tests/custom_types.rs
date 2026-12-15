@@ -1,13 +1,15 @@
 //! Round trips of the custom types over the UniFFI bridge types (`i64`, `String`, `f64`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use calendar_core::Timestamp;
 use calendar_core::time::Zone;
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::UniFfiTag;
-use crate::custom_types::{timestamp_from_millis, timestamp_to_millis, zone_from_identifier};
+use crate::custom_types::{
+    LEGACY_MAX_EXACT_MILLIS, timestamp_from_millis, timestamp_to_millis, zone_from_identifier,
+};
 use crate::errors::FfiError;
 
 /// Lowers `value` to its bridge type and lifts it back, as a host call and its reply do.
@@ -55,6 +57,52 @@ fn timestamp_round_trips_at_millisecond_precision() {
 fn timestamp_beyond_the_calendar_range_is_clamped_not_rejected() {
     assert_eq!(timestamp_from_millis(i64::MAX), Timestamp::MAX);
     assert_eq!(timestamp_from_millis(i64::MIN), Timestamp::MIN);
+}
+
+/// The legacy boundary, worked out from `Timestamp::MAX` and not read from the implementation: UniFFI lifted
+/// milliseconds exactly only up to the start of MAX's final second (`Timestamp::as_second` truncates the fraction away)
+/// and clamped every larger input, including the fractional milliseconds inside that second.
+fn legacy_max_exact_millis() -> i64 {
+    Timestamp::MAX.as_second() * 1_000
+}
+
+fn lift_timestamp(millis: i64) -> Timestamp {
+    <Timestamp as uniffi::FfiConverter<UniFfiTag>>::try_lift(millis).unwrap()
+}
+
+#[test]
+fn timestamp_lift_clamps_both_ends_of_the_legacy_upper_millisecond_band() {
+    let boundary = legacy_max_exact_millis();
+    assert_eq!(
+        [boundary + 1, boundary + 999].map(lift_timestamp),
+        [Timestamp::MAX; 2],
+    );
+}
+
+#[test]
+fn timestamp_lift_keeps_the_legacy_threshold_and_lower_boundary_exact() {
+    let min = Timestamp::MIN.as_millisecond();
+    let boundary = legacy_max_exact_millis();
+    // The implementation's constant is pinned to that derivation, and the band above it lies inside MAX's own second.
+    assert_eq!(LEGACY_MAX_EXACT_MILLIS, boundary);
+    assert_eq!(Timestamp::MAX.as_millisecond(), boundary + 999);
+    for millis in [min, min + 1, boundary - 1, boundary] {
+        assert_eq!(
+            lift_timestamp(millis).as_nanosecond(),
+            i128::from(millis) * 1_000_000,
+            "{millis} ms",
+        );
+    }
+}
+
+#[test]
+fn timestamp_lift_clamps_out_of_range_inputs_at_both_ends() {
+    for millis in [i64::MIN, Timestamp::MIN.as_millisecond() - 1] {
+        assert_eq!(lift_timestamp(millis), Timestamp::MIN, "{millis} ms");
+    }
+    for millis in [legacy_max_exact_millis() + 1_000, i64::MAX] {
+        assert_eq!(lift_timestamp(millis), Timestamp::MAX, "{millis} ms");
+    }
 }
 
 #[test]
@@ -179,4 +227,11 @@ fn uuid_crosses_as_upper_case_text_and_is_read_in_either_case() {
     }
     let lowered = <String as uniffi::Lower<UniFfiTag>>::lower("not-a-uuid".to_string());
     assert!(<Uuid as uniffi::Lift<UniFfiTag>>::try_lift(lowered).is_err());
+}
+
+#[test]
+fn domain_timestamp_crosses_uniffi_with_negative_ties_rounded_up() {
+    let half = calendar_core::Timestamp::from_nanosecond(-500_000).unwrap();
+    assert_eq!(timestamp_to_millis(half), 0);
+    assert_eq!(over_the_bridge(half), calendar_core::Timestamp::UNIX_EPOCH);
 }

@@ -1,12 +1,12 @@
 //! Helpers for the duplicate-detection tests that Swift writes inline: a chainable form of `makeEvent(...)` (the Swift
 //! call with labelled arguments), `makeAllDay(...)` with its id, title and calendar, `Attendee(email:)` and `URL(string:)`.
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::{AllDay, CalendarDate};
 use calendar_core::model::{
     Attendee, AttendeeRole, CalendarEvent, ConferenceInfo, ResponseStatus, UidScope,
 };
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 
 use super::support::{EventSpec, make_event_with, zone};
 use crate::model::event::TimeTugCalendarEvent;

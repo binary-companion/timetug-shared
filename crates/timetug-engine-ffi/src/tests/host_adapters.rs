@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::connection::{
     AuthorizationInteraction as _, CredentialField as EngineField,
     CredentialSnapshot as EngineSnapshot, CredentialStore as _,
@@ -32,7 +33,6 @@ use calendar_core::write::types::{
     WriteError as EngineWriteError,
 };
 use calendar_core::write::writable_source::WritableCalendarSource as _;
-use jiff::Timestamp;
 use timetug_engine::host::SignInPrompting as _;
 use timetug_engine::inference::text_generator::{
     TextGenerator as _, TextGeneratorAvailability as EngineAvailability,
@@ -572,7 +572,7 @@ fn the_connector_log_forwards_each_event_with_its_privacy_flags_in_order() {
     use calendar_core::diagnostic_log::{DiagnosticField, DiagnosticLevel as Level};
     let host = Arc::new(CollectingSink::default());
     let log = connector_log(host.clone());
-    let at = jiff::Timestamp::from_second(1_794_650_400).unwrap();
+    let at = calendar_core::Timestamp::from_second(1_794_650_400).unwrap();
     log.record(
         Level::Notice,
         "icalsub",
@@ -703,6 +703,13 @@ async fn http_failures_are_network_errors_and_a_never_returning_send_is_dropped(
     assert_eq!(fake.probe.dropped.load(Ordering::SeqCst), 1);
 }
 
+pub(super) fn warming_text() -> Arc<dyn TextGenerator> {
+    Arc::new(FakeText {
+        behaviour: Behaviour::Succeed,
+        probe: Arc::default(),
+    })
+}
+
 struct FakeText {
     behaviour: Behaviour,
     probe: Arc<Probe>,
@@ -725,11 +732,7 @@ impl TextGenerator for FakeText {
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn the_text_adapter_forwards_availability_and_generation() {
-    let fake = Arc::new(FakeText {
-        behaviour: Behaviour::Succeed,
-        probe: Arc::default(),
-    });
-    let adapter = TextGeneratorAdapter::new(fake);
+    let adapter = TextGeneratorAdapter::new(warming_text());
     assert_eq!(
         adapter.availability().await,
         EngineAvailability::TemporarilyUnavailable {
@@ -758,6 +761,13 @@ async fn the_text_adapter_forwards_availability_and_generation() {
             .is_err()
     );
     assert_eq!(never.probe.dropped.load(Ordering::SeqCst), 1);
+}
+
+pub(super) fn denied_tokens() -> Arc<dyn ExternalTokenSource> {
+    Arc::new(FakeTokens {
+        behaviour: Behaviour::Fail(HostError::Denied),
+        probe: Arc::default(),
+    })
 }
 
 struct FakeTokens {
@@ -818,10 +828,7 @@ async fn the_token_adapter_forwards_and_maps_errors_as_the_token_service() {
     request.email = Some("ann@example.com".into());
     let result = adapter.sign_in(&request).await.unwrap();
     assert_eq!(result.account.email.as_deref(), Some("ann@example.com"));
-    let denied = ExternalTokenSourceAdapter::new(Arc::new(FakeTokens {
-        behaviour: Behaviour::Fail(HostError::Denied),
-        probe: Arc::default(),
-    }));
+    let denied = ExternalTokenSourceAdapter::new(denied_tokens());
     assert_eq!(
         denied
             .access_token(&EngineAccount::new("a"), &[], false)
@@ -846,20 +853,28 @@ async fn the_token_adapter_forwards_and_maps_errors_as_the_token_service() {
 
 // ---------- the system calendar source ----------
 
-struct FakeSystem {
+pub(super) struct FakeSystem {
     handler: Mutex<Option<Arc<SystemChangeHandler>>>,
     order: Mutex<Vec<String>>,
     error: Mutex<Option<FfiError>>,
 }
 
 impl FakeSystem {
-    fn new() -> Arc<FakeSystem> {
+    pub(super) fn new() -> Arc<FakeSystem> {
         Arc::new(FakeSystem {
             handler: Mutex::default(),
             order: Mutex::default(),
             error: Mutex::default(),
         })
     }
+    pub(super) fn requested_access(&self) -> bool {
+        self.order
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|call| call == "access")
+    }
+
     fn note(&self, text: &str) {
         self.order.lock().unwrap().push(text.to_string());
     }

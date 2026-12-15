@@ -1,9 +1,9 @@
 //! Builders for the vector files of the agenda and widget areas: the `EventSpec` event shape and the settings
 //! object of the Swift `VectorExporter` (`EventSpec.swift`), and the `WidgetEvent` shape of `Agenda.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::model::{CalendarEvent, ConferenceInfo, ConferenceOrigin, ConferenceProvider};
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::agenda::day_agenda::State;

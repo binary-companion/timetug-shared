@@ -13,7 +13,7 @@ use crate::model::calendar_info::CalendarInfo;
 use crate::model::merge_types::MergedMember;
 use crate::text::grapheme_count;
 
-fn t0() -> jiff::Timestamp {
+fn t0() -> calendar_core::Timestamp {
     date("2026-09-18T09:00:00Z")
 }
 

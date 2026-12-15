@@ -24,7 +24,7 @@ use crate::model::event::TimeTugCalendarEvent;
 use crate::model::merge_types::{MergeProvenance, MergedMember};
 use crate::store::calendar_store::{CalendarSnapshot, CalendarStore, DedupState, InferenceStatus};
 
-fn now() -> jiff::Timestamp {
+fn now() -> calendar_core::Timestamp {
     date("2026-09-18T09:00:00Z")
 }
 

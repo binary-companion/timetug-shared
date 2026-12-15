@@ -42,12 +42,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::connection::{Connection, SyncStateStore};
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::file_sync_state_store::FileSyncStateStore;
 use calendar_core::source_types::SourceError as LibrarySourceError;
 use calendar_core::time::{DateInterval, Now};
-use jiff::Timestamp;
 use timetug_bridge::connected_source::ConnectedSource;
 use timetug_core::agenda::day_agenda::DayAgenda;
 use timetug_core::dedup::adjudication::DuplicateAdjudicator;

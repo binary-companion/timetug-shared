@@ -175,7 +175,7 @@ impl SettingsStorage for LegacyFixtureSettingsStorage {
     }
 }
 
-fn meeting_start() -> jiff::Timestamp {
+fn meeting_start() -> calendar_core::Timestamp {
     ts(1_800_000_000)
 }
 

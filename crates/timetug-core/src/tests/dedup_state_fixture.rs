@@ -104,10 +104,10 @@ fn the_cache_key_writes_milliseconds_like_foundations_double_arithmetic() {
         1_789_725_600_123,
         1_789_736_400_999,
     ] {
-        let t = jiff::Timestamp::from_millisecond(ms).unwrap();
+        let t = calendar_core::Timestamp::from_millisecond(ms).unwrap();
         assert_eq!(json_millis(t), ms.to_string(), "{ms}");
     }
     // Date(timeIntervalSince1970: 1789736400.5004) encodes as 1789736400500.4001.
-    let t = jiff::Timestamp::new(1_789_736_400, 500_400_000).unwrap();
+    let t = calendar_core::Timestamp::from_parts(1_789_736_400, 500_400_000).unwrap();
     assert_eq!(json_millis(t), "1789736400500.4001");
 }

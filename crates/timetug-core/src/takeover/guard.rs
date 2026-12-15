@@ -1,4 +1,4 @@
-use jiff::Timestamp;
+use calendar_core::Timestamp;
 
 use crate::model::event::TimeTugCalendarEvent;
 use crate::model::takeover_settings::TakeoverSettings;

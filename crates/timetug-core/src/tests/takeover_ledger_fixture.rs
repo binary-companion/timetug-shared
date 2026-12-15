@@ -24,7 +24,7 @@ fn sample(id: &str) -> crate::model::event::TimeTugCalendarEvent {
     event
 }
 
-fn reference(seconds: f64) -> jiff::Timestamp {
+fn reference(seconds: f64) -> calendar_core::Timestamp {
     swift_reference_date::from_number(seconds).unwrap()
 }
 

@@ -6,9 +6,9 @@
 //! that does (`docs/bindings-spike.md`). So a lift here fails only for a value no host can produce by accident (an unknown
 //! zone identifier, text that is not a URL or a UUID), and `Timestamp` never fails: it is clamped.
 
+use calendar_core::Timestamp;
 use calendar_core::time::Zone;
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::errors::FfiError;
@@ -20,9 +20,16 @@ pub fn timestamp_to_millis(timestamp: Timestamp) -> i64 {
     i64::try_from(rounded).unwrap_or(if rounded < 0 { i64::MIN } else { i64::MAX })
 }
 
-/// Milliseconds since 1970 as a `Timestamp`; a value outside the calendar range (years -9999 to 9999) is clamped to the
-/// nearest end instead of failing, so no host value can make a lift fail.
+/// The largest millisecond count that lifts to its exact instant: the start of `Timestamp::MAX`'s final second.
+/// Jiff 0.2 accepted milliseconds only up to here. Connector 3 accepts the rest of that second too, but UniFFI must
+/// still return the exact maximum for every input above this bound.
+pub(crate) const LEGACY_MAX_EXACT_MILLIS: i64 = 253_402_207_200_000;
+
+/// Lift host milliseconds without failing, preserving the legacy UniFFI clamping boundaries.
 pub fn timestamp_from_millis(millis: i64) -> Timestamp {
+    if millis > LEGACY_MAX_EXACT_MILLIS {
+        return Timestamp::MAX;
+    }
     Timestamp::from_millisecond(millis).unwrap_or(if millis < 0 {
         Timestamp::MIN
     } else {

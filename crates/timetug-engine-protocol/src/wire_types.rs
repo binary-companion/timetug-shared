@@ -6,8 +6,8 @@
 
 use std::collections::BTreeMap;
 
+use calendar_core::Timestamp;
 use calendar_core::json::{f64_swift, f64_swift_option};
-use jiff::Timestamp;
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize, Serializer};
 
@@ -78,7 +78,7 @@ impl WireDates {
     /// Reads the format `string` writes (fraction optional). `None` for anything else, and for an instant a `Timestamp`
     /// cannot hold (the last 26 hours of year 9999; see [`WireDates::unix_nanoseconds`]).
     pub fn date(text: &str) -> Option<Timestamp> {
-        Timestamp::from_nanosecond(Self::unix_nanoseconds(text)?).ok()
+        Timestamp::from_nanosecond(Self::unix_nanoseconds(text)?)
     }
 
     /// The text as nanoseconds since 1970-01-01T00:00:00Z, or `None` when it is not what `string` writes. This is the

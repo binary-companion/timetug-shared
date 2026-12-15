@@ -42,6 +42,21 @@ Nothing in this document is implemented that is not listed as available above.
   notes name it). In Rust, use the same `calendar-connectors` tag as the `timetug-shared` tag you depend on;
   otherwise cargo builds two copies of `calendar-core` and their types do not match.
 
+### Upgrading to Connector 3: legacy timestamp reads
+
+Shared inherits the Connector 3 read-range change for legacy timestamp text it reads via `Timestamp` parsing or
+Serde deserialization. The approved major-train migration plan describes the change as follows:
+
+> **Timestamp reads:** Connector 3.0 rejects timestamps that resolve to an instant less than one second
+> below `Timestamp::MIN` (`-009999-01-02T01:59:59Z`). Jiff 0.2.42 accepted these inputs only in release
+> builds; debug parsing and named-zone queries could panic. Connector rejects them rather than clamping
+> or shifting them. In-range timestamp encoding and legacy fractional-offset rounding are unchanged.
+
+The newly rejected interval starts at `-009999-01-02T01:59:58.000000001Z` and excludes `Timestamp::MIN`
+itself. In-range serialized bytes are unchanged; no persisted-data rewrite is needed for those values.
+This does not change the C/JSON wire format or the existing clamping of numeric millisecond inputs at the UniFFI
+boundary.
+
 ## 3. Rust API
 
 ### 3.1 Install
@@ -89,9 +104,9 @@ no longer shows it as it is. It reads no clock and needs no network.
 
 #![allow(clippy::print_stdout, clippy::expect_used)]
 
+use calendar_core::Timestamp;
 use calendar_core::model::CalendarEvent;
 use calendar_core::time::Zone;
-use jiff::Timestamp;
 use timetug_core::TimeTugCalendarEvent;
 use timetug_core::agenda::day_agenda::{DayAgenda, State};
 use timetug_core::model::takeover_settings::TakeoverSettings;
@@ -100,7 +115,7 @@ use timetug_core::takeover::request::TakeoverRequest;
 use timetug_core::takeover::scheduler::Scheduler;
 
 fn at(text: &str) -> Timestamp {
-    text.parse().expect("a valid instant")
+    Timestamp::parse(text).expect("a valid instant")
 }
 
 /// A meeting with two attendees, as a connector would report it, wrapped for Core with the id of its source.
@@ -173,8 +188,8 @@ which is why the example does that first.
   zone or window changed while it was running discards its results instead of publishing them.
 - **Async.** Async methods are plain futures; a source hands out its changes as a Tokio unbounded-channel receiver.
   `ConnectedSource` and `Engine::new` spawn tasks and need a Tokio runtime to be current.
-- **Time.** `now: jiff::Timestamp` is always an argument. A time zone is a `calendar_core::time::Zone`; the engine uses
-  only the Gregorian calendar and a zone identifier from the host.
+- **Time.** `now: calendar_core::Timestamp` is always an argument. A time zone is a `calendar_core::time::Zone`;
+  the engine uses only the Gregorian calendar and a zone identifier from the host.
 
 ### 3.5 Embedding the engine from Rust
 

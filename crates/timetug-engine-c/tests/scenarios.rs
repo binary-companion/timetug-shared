@@ -52,6 +52,7 @@ use std::time::{Duration, Instant};
 use TimeTugEngineC::c_interface::rust_host::{self, Handle};
 use base64::Engine as _;
 use serde_json::{Map, Value, json};
+use timetug_engine::clock::{EngineClock, SystemClock};
 use uuid::Uuid;
 
 /// `TT_BASELINE_SCENARIOS=<dir>` runs an earlier release's scenarios (and their `data/`) instead: an old front end
@@ -215,8 +216,8 @@ impl ScenarioRunner {
         let clock_start = config
             .get("testClockStart")
             .and_then(Value::as_str)
-            .and_then(|start| start.parse::<jiff::Timestamp>().ok())
-            .unwrap_or_else(jiff::Timestamp::now);
+            .and_then(calendar_core::Timestamp::parse)
+            .unwrap_or_else(|| SystemClock.now());
         let script = self
             .scenario
             .get("host")
@@ -375,7 +376,7 @@ struct HostState {
 /// from the script, from inside the callback (which the ABI allows).
 struct ScriptedHost {
     script: Value,
-    clock_start: jiff::Timestamp,
+    clock_start: calendar_core::Timestamp,
     state: Mutex<HostState>,
 }
 
@@ -409,7 +410,7 @@ fn encode_query(value: &str) -> String {
 }
 
 impl ScriptedHost {
-    fn new(script: Value, clock_start: jiff::Timestamp) -> Arc<ScriptedHost> {
+    fn new(script: Value, clock_start: calendar_core::Timestamp) -> Arc<ScriptedHost> {
         let tokens = script
             .get("tokens")
             .and_then(Value::as_object)

@@ -2,8 +2,8 @@
 //! Swift code at the baseline. The cases pin `String.lowercased()` (no final-sigma rule, `İ` becomes `i` plus a
 //! combining dot) and `Int(timeIntervalSince1970)`.
 
+use calendar_core::Timestamp;
 use calendar_core::model::CalendarEvent;
-use jiff::Timestamp;
 use serde_json::Value;
 
 use crate::model::event::TimeTugCalendarEvent;

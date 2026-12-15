@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use jiff::Timestamp;
+use calendar_core::Timestamp;
 use timetug_core::takeover::ledger::TakeoverLedger;
 
 use super::json_file::{JsonFile, file_in};

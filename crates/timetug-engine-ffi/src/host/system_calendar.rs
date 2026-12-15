@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::failure::Outcome;
 use calendar_core::model::{
     CalendarDescriptor as EngineDescriptor, CalendarEvent as EngineEvent,
@@ -20,7 +21,6 @@ use calendar_core::write::types::{
     EventRef as EngineRef, NotifyPolicy as EngineNotify, RecurrenceScope as EngineScope,
 };
 use calendar_core::write::writable_source::WritableCalendarSource;
-use jiff::Timestamp;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::errors::{FfiError, SourceError};

@@ -6410,7 +6410,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## jiff 0.2.42
+## jiff 1.1.1
 
 License: Unlicense OR MIT
 
@@ -6479,7 +6479,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ```
 
-## jiff-core 0.1.4
+## jiff-core 1.1.1
 
 License: Unlicense OR MIT
 
@@ -6548,7 +6548,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ```
 
-## jiff-static 0.2.42
+## jiff-static 1.1.1
 
 License: Unlicense OR MIT
 
@@ -6617,7 +6617,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ```
 
-## jiff-tzdb 0.1.9
+## jiff-tzdb 1.0.0
 
 License: Unlicense OR MIT
 
@@ -6686,7 +6686,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ```
 
-## jiff-tzdb-platform 0.1.3
+## jiff-tzdb-platform 1.0.0
 
 License: Unlicense OR MIT
 

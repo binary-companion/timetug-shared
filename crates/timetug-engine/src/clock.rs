@@ -1,11 +1,11 @@
 //! Port of `EngineClock.swift`: the only place the engine reads time.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::failure::Outcome;
 use calendar_core::time::seconds_between;
-use jiff::Timestamp;
 
 /// The only place the engine reads time. Hosts normally do not supply one; tests supply a manual clock.
 #[async_trait]
@@ -31,12 +31,13 @@ pub struct SystemClock;
 
 #[async_trait]
 impl EngineClock for SystemClock {
+    #[allow(clippy::expect_used)] // The old wall clock also requires a representable system time.
     fn now(&self) -> Timestamp {
-        Timestamp::now()
+        Timestamp::from_system_time(SystemTime::now()).expect("system time is valid")
     }
 
     async fn sleep_until(&self, deadline: Timestamp) -> Outcome<()> {
-        sleep_in_chunks(Timestamp::now, deadline).await
+        sleep_in_chunks(|| self.now(), deadline).await
     }
 }
 

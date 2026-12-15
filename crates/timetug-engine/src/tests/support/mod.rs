@@ -12,8 +12,8 @@ pub(crate) mod timeline_recorder;
 pub(crate) use fakes::{Fixtures, LockedBox, TempDir, poll};
 pub(crate) use manual_clock::ManualClock;
 
+use calendar_core::Timestamp;
 use calendar_core::model::CalendarEvent;
-use jiff::Timestamp;
 use timetug_core::TimeTugCalendarEvent;
 
 /// `Date(timeIntervalSince1970: seconds)`.

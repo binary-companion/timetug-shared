@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
+use calendar_core::Timestamp;
 use calendar_core::model::{Attendee, CalendarEvent, ConferenceInfo, ResponseStatus, UidScope};
 use calendar_core::time::Zone;
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 
 use crate::model::calendar_info::CalendarInfo;
 use crate::model::merge_types::{MergeProvenance, MergedMember};
@@ -243,7 +243,7 @@ impl TimeTugCalendarEvent {
 }
 
 /// Swift's `Int(date.timeIntervalSince1970)`: whole seconds, truncated toward zero (`Timestamp::as_second` truncates
-/// toward zero as well, because jiff gives the second and the sub-second part the same sign).
+/// toward zero as well: its documentation says so, and the fractional second keeps the sign of the whole seconds).
 fn unix_seconds(t: Timestamp) -> i64 {
     t.as_second()
 }

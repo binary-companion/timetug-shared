@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
+use calendar_core::Timestamp;
 use calendar_core::time::seconds_between;
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::dedup::rules::DuplicateRules;

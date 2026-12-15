@@ -13,7 +13,7 @@ use calendar_core::failure::{Failure, Outcome};
 use calendar_core::time::Zone;
 
 use super::support::TempDir;
-use crate::host::{EngineHost, SignInPrompting, current_zone};
+use crate::host::{EngineHost, SignInPrompting, current_zone, zone_of};
 use crate::settings::InMemorySettingsStorage;
 
 struct NoInteraction;
@@ -72,7 +72,7 @@ fn a_host_builds_with_the_swift_defaults() {
         "m",
     ));
     let now = host.clock.now();
-    assert!(now > jiff::Timestamp::from_second(1_700_000_000).unwrap());
+    assert!(now > calendar_core::Timestamp::from_second(1_700_000_000).unwrap());
     let zone = (host.zone)();
     assert_eq!(Zone::named(zone.identifier()), Some(zone));
 }
@@ -81,4 +81,19 @@ fn a_host_builds_with_the_swift_defaults() {
 fn the_current_zone_is_a_known_zone() {
     let zone = current_zone();
     assert_eq!(Zone::named(zone.identifier()), Some(zone));
+}
+
+#[test]
+fn a_machine_zone_the_table_does_not_name_falls_back_to_utc() {
+    // `jiff::tz::TimeZone::system()` returns `Etc/Unknown` when it cannot detect a zone, and that has no IANA name.
+    assert_eq!(zone_of(&jiff::tz::TimeZone::unknown()), Zone::utc());
+    // A fixed offset has no IANA name either.
+    let offset = jiff::tz::TimeZone::fixed(jiff::tz::offset(5));
+    assert_eq!(zone_of(&offset), Zone::utc());
+}
+
+#[test]
+fn a_machine_zone_the_table_names_is_kept() {
+    let denver = jiff::tz::TimeZone::get("America/Denver").unwrap();
+    assert_eq!(zone_of(&denver), Zone::named("America/Denver").unwrap());
 }

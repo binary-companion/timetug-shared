@@ -17,12 +17,12 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::AllDay;
 use calendar_core::civil::{self, Unit};
 use calendar_core::failure::Outcome;
 use calendar_core::source_types::SourceNotice;
 use calendar_core::time::{DateInterval, Now, Zone, add_seconds, seconds_between};
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::dedup::adjudication::{

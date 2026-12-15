@@ -5,9 +5,9 @@
 
 #![allow(clippy::print_stdout, clippy::expect_used)]
 
+use calendar_core::Timestamp;
 use calendar_core::model::CalendarEvent;
 use calendar_core::time::Zone;
-use jiff::Timestamp;
 use timetug_core::TimeTugCalendarEvent;
 use timetug_core::agenda::day_agenda::{DayAgenda, State};
 use timetug_core::model::takeover_settings::TakeoverSettings;
@@ -16,7 +16,7 @@ use timetug_core::takeover::request::TakeoverRequest;
 use timetug_core::takeover::scheduler::Scheduler;
 
 fn at(text: &str) -> Timestamp {
-    text.parse().expect("a valid instant")
+    Timestamp::parse(text).expect("a valid instant")
 }
 
 /// A meeting with two attendees, as a connector would report it, wrapped for Core with the id of its source.

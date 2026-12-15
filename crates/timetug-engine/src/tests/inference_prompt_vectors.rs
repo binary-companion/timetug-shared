@@ -6,9 +6,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::failure::{Failure, Outcome};
 use calendar_core::time::Zone;
-use jiff::Timestamp;
 use serde_json::Value;
 use timetug_core::dedup::adjudication::{
     AdjudicationEvent, AdjudicationRequest, DuplicateAdjudicator, EngineInfo,

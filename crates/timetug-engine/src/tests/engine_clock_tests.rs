@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use calendar_core::Timestamp;
 use calendar_core::failure::Failure;
 use calendar_core::time::{add_seconds, seconds_between};
-use jiff::Timestamp;
 
 use super::support::{LockedBox, ManualClock, ts};
 use crate::clock::{EngineClock, SystemClock};
@@ -73,9 +73,9 @@ async fn an_aborted_sleep_removes_its_waiter() {
 #[tokio::test(flavor = "current_thread")]
 async fn system_clock_sleeps_until_deadline() {
     let clock = SystemClock;
-    let start = Timestamp::now();
+    let start = SystemClock.now();
     clock.sleep_until(add_seconds(start, 0.05)).await.unwrap();
-    assert!(seconds_between(start, Timestamp::now()) >= 0.04);
+    assert!(seconds_between(start, SystemClock.now()) >= 0.04);
 }
 
 /// Swift sleeps until `.distantFuture`; here `Timestamp::MAX` (the remaining time is about 2.5e11 s, and the sleep
@@ -120,7 +120,7 @@ impl FakeWall {
 /// then shows the deadline reached: the sleeper wakes once, late by nothing more than the step, without a second sleep,
 /// a trap or a loop.
 ///
-/// `SystemClock` itself reads `Timestamp::now()`, which a paused `tokio` clock does not move, so the test drives the
+/// `SystemClock` itself reads the wall clock, which a paused `tokio` clock does not move, so the test drives the
 /// same chunked loop (`sleep_in_chunks`) that `SystemClock::sleep_until` calls, over a wall clock that follows the
 /// paused clock.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -182,7 +182,7 @@ async fn a_long_wait_is_slept_in_chunks_of_at_most_a_day() {
 async fn a_past_deadline_returns_at_once() {
     let started = tokio::time::Instant::now();
     SystemClock
-        .sleep_until(add_seconds(Timestamp::now(), -5.0))
+        .sleep_until(add_seconds(SystemClock.now(), -5.0))
         .await
         .unwrap();
     assert_eq!(started.elapsed(), Duration::ZERO);

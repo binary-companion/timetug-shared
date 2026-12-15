@@ -1,8 +1,8 @@
 //! Port of `TimeTugEngineTests/Inference/PromptBuilderTests.swift`.
 
+use calendar_core::Timestamp;
 use calendar_core::model::{Attendee, AttendeeRole, CalendarEvent, ResponseStatus};
 use calendar_core::time::Zone;
-use jiff::Timestamp;
 use timetug_core::TimeTugCalendarEvent;
 use timetug_core::dedup::adjudication::{AdjudicationEvent, AdjudicationRequest};
 use timetug_core::dedup::lesson_book::{Lesson, LessonBook, LessonDecision};

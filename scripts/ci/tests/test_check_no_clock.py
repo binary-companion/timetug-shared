@@ -96,9 +96,9 @@ class NoClockTests(unittest.TestCase):
 
     def test_only_the_system_clock_file_of_the_engine_may_use_tokio_time_and_the_wall_clock(self):
         system_clock = (
-            'use std::time::Duration;\n'
-            'pub async fn sleep(deadline: jiff::Timestamp) {\n'
-            '    let _ = jiff::Timestamp::now();\n'
+            'use std::time::{Duration, SystemTime};\n'
+            'pub async fn sleep(deadline: calendar_core::Timestamp) {\n'
+            '    let _ = calendar_core::Timestamp::from_system_time(SystemTime::now());\n'
             '    tokio::time::sleep(Duration::from_secs(1)).await;\n'
             '    let _ = deadline;\n'
             '}\n'
@@ -109,7 +109,7 @@ class NoClockTests(unittest.TestCase):
         code, output = run({'crates/timetug-engine/src/engine/mod.rs': system_clock})
         self.assertEqual(code, 1, output)
         self.assertIn('`tokio::time`', output)
-        self.assertIn('`Timestamp::now`', output)
+        self.assertIn('`SystemTime`', output)
         # ... and so is the same file name in the pure crates.
         code, output = run({'crates/timetug-core/src/clock.rs': system_clock, 'crates/timetug-bridge/src/clock.rs': system_clock})
         self.assertEqual(code, 1, output)
@@ -120,14 +120,14 @@ class NoClockTests(unittest.TestCase):
         text = (
             'pub fn bad() {\n'
             '    let _ = std::env::var("X");\n'
-            '    let _ = std::time::SystemTime::UNIX_EPOCH;\n'
+            '    let _ = jiff::Timestamp::now();\n'
             '    let _ = std::time::Instant::now();\n'
             '    let _ = jiff::Zoned::now();\n'
             '}\n'
         )
         code, output = run({'crates/timetug-engine/src/clock.rs': text})
         self.assertEqual(code, 1, output)
-        for token in ['std::env', 'SystemTime', 'Instant::now', 'Zoned::now']:
+        for token in ['std::env', 'Timestamp::now', 'Instant::now', 'Zoned::now']:
             self.assertIn(f'`{token}`', output)
         self.assertNotIn('`tokio::time`', output)
 

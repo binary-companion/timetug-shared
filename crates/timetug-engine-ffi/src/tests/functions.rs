@@ -3,10 +3,10 @@
 
 use std::collections::HashSet;
 
+use calendar_core::Timestamp;
 use calendar_core::model::CalendarEvent as EngineEvent;
 use calendar_core::time::Zone;
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 
 use crate::errors::FfiError;
 use crate::functions::*;

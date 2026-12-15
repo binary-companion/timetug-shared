@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::connection::{AuthorizationMethod, Connection, ConnectorRegistry};
 use calendar_core::connection::{CredentialStore, InMemoryCredentialStore};
 use calendar_core::failure::{Failure, Outcome};
@@ -20,7 +21,6 @@ use calendar_core::file_connection_store::FileConnectionStore;
 use calendar_core::model::CalendarEvent;
 use calendar_core::source_types::{CalendarSource as LibrarySource, SourceError};
 use calendar_core::time::{Zone, add_seconds};
-use jiff::Timestamp;
 use timetug_core::dedup::adjudication::EngineInfo;
 use timetug_core::widget::snapshot::WidgetSnapshot;
 

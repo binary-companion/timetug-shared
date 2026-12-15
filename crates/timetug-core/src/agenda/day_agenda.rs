@@ -1,7 +1,7 @@
+use calendar_core::Timestamp;
 use calendar_core::all_day::AllDay;
 use calendar_core::civil::{self, Unit};
 use calendar_core::time::{Zone, add_seconds};
-use jiff::Timestamp;
 
 use crate::model::event::TimeTugCalendarEvent;
 use crate::model::takeover_settings::TakeoverSettings;

@@ -1,6 +1,7 @@
 //! Port of `TimeTugCoreTests/Support.swift`: the helpers the Swift tests share. `utcCalendar` and `calendar(in:)` are
 //! [`zone`] here (the store takes a `Zone`); `FakeSource` lives with `CalendarStoreTests`, as in Swift.
 
+use calendar_core::Timestamp;
 use calendar_core::all_day::{AllDay, CalendarDate};
 use calendar_core::conference_detector::ConferenceDetector;
 use calendar_core::model::{
@@ -9,7 +10,6 @@ use calendar_core::model::{
 };
 use calendar_core::time::{Now, Zone, add_seconds};
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use std::sync::Arc;
 
 use crate::model::event::TimeTugCalendarEvent;
@@ -17,7 +17,7 @@ use crate::model::takeover_settings::TakeoverSettings;
 
 /// `ISO8601DateFormatter().date(from:)` for the form "2026-09-18T09:00:00Z".
 pub(super) fn date(iso: &str) -> Timestamp {
-    iso.parse().unwrap()
+    Timestamp::parse(iso).unwrap()
 }
 
 /// `TimeZone(identifier:)!`.

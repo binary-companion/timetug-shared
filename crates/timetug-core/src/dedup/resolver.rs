@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use calendar_core::Timestamp;
 use calendar_core::model::{ConferenceInfo, ConferenceOrigin, ConferenceProvider, ResponseStatus};
 use calendar_core::time::seconds_between;
-use jiff::Timestamp;
 
 use crate::dedup::adjudication::{
     AdjudicationEvent, AdjudicationRequest, VerdictAnswer, VerdictCache,

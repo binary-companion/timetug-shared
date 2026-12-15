@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
+use calendar_core::Timestamp;
 use calendar_core::time::seconds_between;
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::dedup::lesson_book::{Lesson, LessonBook, LessonDecision};

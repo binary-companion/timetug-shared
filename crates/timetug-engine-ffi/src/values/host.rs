@@ -3,10 +3,10 @@
 
 use std::collections::HashMap;
 
+use calendar_core::Timestamp;
 use calendar_core::external_tokens as tokens;
 use calendar_core::http;
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use timetug_engine::inference::text_generator::TextGeneratorAvailability as EngineAvailability;
 
 use super::state::EngineInfo;

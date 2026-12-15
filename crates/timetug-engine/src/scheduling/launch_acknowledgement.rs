@@ -2,8 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use calendar_core::Timestamp;
 use calendar_core::time::add_seconds;
-use jiff::Timestamp;
 use timetug_core::{CalendarSnapshot, SourceStatus, TimeTugCalendarEvent};
 
 /// Keeps each source pending until its first successful read after launch or addition.

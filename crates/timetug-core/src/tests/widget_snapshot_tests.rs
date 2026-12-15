@@ -1,7 +1,7 @@
 //! Port of `TimeTugCoreTests/WidgetSnapshotTests.swift`, plus the JSON contract with the shipped widgets.
 
+use calendar_core::Timestamp;
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::model::calendar_info::CalendarInfo;
@@ -128,7 +128,7 @@ fn snapshot_round_trips_through_json() {
 #[test]
 fn snapshot_is_stale_after_max_age() {
     let snapshot = WidgetSnapshot::new(now(), vec![]);
-    let at = |seconds: i64| now() + jiff::SignedDuration::from_secs(seconds);
+    let at = |seconds: i64| calendar_core::time::add_seconds(now(), seconds as f64);
     assert!(!snapshot.is_stale(at(WidgetSnapshot::MAX_AGE as i64)));
     assert!(snapshot.is_stale(at(WidgetSnapshot::MAX_AGE as i64 + 1)));
 }
@@ -336,4 +336,17 @@ fn snapshot_json_ignores_unknown_fields() {
         serde_json::from_str(r#"{"generatedAt":"2026-09-18T12:00:00Z","events":[],"future":1}"#)
             .unwrap();
     assert!(decoded.events.is_empty());
+}
+
+#[test]
+fn widget_json_floors_negative_fractions_without_weakening_offset_reads() {
+    let input = r#"{"generatedAt":"1970-01-01T00:59:59.999999999+01:00","events":[]}"#;
+    let snapshot: WidgetSnapshot = serde_json::from_str(input).unwrap();
+    let exact = calendar_core::Timestamp::from_parts(0, -1).unwrap();
+    assert_eq!(snapshot.generated_at, exact);
+    assert_eq!(
+        serde_json::to_string(&snapshot).unwrap(),
+        r#"{"generatedAt":"1969-12-31T23:59:59Z","events":[]}"#
+    );
+    assert!(serde_json::from_str::<WidgetSnapshot>(&input.replace('T', " ")).is_err());
 }

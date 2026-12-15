@@ -1,9 +1,9 @@
 //! `Engine.swift` lines 356-522 (Takeover scheduling): the ledger, the fire guard and the scheduling loop.
 
+use calendar_core::Timestamp;
 use calendar_core::model::{CalendarEvent, ConferenceInfo, ConferenceOrigin, ConferenceProvider};
 use calendar_core::time::add_seconds;
 use calendar_core::url_string::UrlString;
-use jiff::Timestamp;
 use timetug_core::TimeTugCalendarEvent;
 use timetug_core::takeover::guard::{Decision, Reason, TakeoverGuard};
 use timetug_core::takeover::request::TakeoverRequest;

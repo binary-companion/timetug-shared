@@ -55,7 +55,7 @@ identity_mirror!(
     i64,
     f64,
     String,
-    jiff::Timestamp,
+    calendar_core::Timestamp,
     calendar_core::time::Zone,
     calendar_core::url_string::UrlString,
     uuid::Uuid,

@@ -1,6 +1,6 @@
 //! Port of `TimeTugCoreTests/DayAgendaTests.swift`.
 
-use jiff::Timestamp;
+use calendar_core::Timestamp;
 
 use crate::agenda::day_agenda::{DayAgenda, State};
 use crate::model::event::TimeTugCalendarEvent;

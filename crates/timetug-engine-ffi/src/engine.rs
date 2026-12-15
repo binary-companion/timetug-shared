@@ -58,9 +58,9 @@ use crate::values::summary::{
 };
 use crate::values::{ToEngine, ToMirror};
 
-/// The host objects the engine calls. The first five are required; the others are passed when the configuration says the
-/// host has them (`textGeneration`, `externalTokens`, `systemCalendar`); the others default to nil / null. A new optional
-/// interface is added as a new field with `#[uniffi(default = None)]`, which is additive for every host.
+/// The host objects the engine calls. The first five are required; the others default to nil / null.
+/// Supplying an optional adapter makes that service available to the engine, independent of readiness or permission.
+/// A new optional interface is added as a new field with `#[uniffi(default = None)]`, which is additive for every host.
 #[derive(uniffi::Record)]
 pub struct EngineHostInterfaces {
     /// Where secrets are kept.
@@ -76,13 +76,13 @@ pub struct EngineHostInterfaces {
     /// Receives the engine's log lines; without it they arrive as `EngineEvent.diagnostic`.
     #[uniffi(default = None)]
     pub diagnostics: Option<Arc<dyn DiagnosticSink>>,
-    /// The host's text model (`textGeneration`).
+    /// The host's text model.
     #[uniffi(default = None)]
     pub text_generator: Option<Arc<dyn TextGenerator>>,
-    /// The host's account broker (`externalTokens`).
+    /// The host's account broker; brokered Microsoft still requires a Microsoft client id.
     #[uniffi(default = None)]
     pub external_tokens: Option<Arc<dyn ExternalTokenSource>>,
-    /// The host's calendar store (`systemCalendar`).
+    /// The host's calendar store.
     #[uniffi(default = None)]
     pub system_calendar: Option<Arc<dyn SystemCalendarSource>>,
 }
@@ -200,19 +200,7 @@ pub struct Engine {
 pub(crate) enum ClockChoice {
     System,
     #[cfg_attr(not(any(test, feature = "test-clock")), allow(dead_code))]
-    Manual(jiff::Timestamp),
-}
-
-fn unconfigured(flag: bool, name: &str, given: bool, interface: &str) -> Result<(), FfiError> {
-    match (flag, given) {
-        (true, false) => Err(FfiError::InvalidConfig {
-            reason: format!("{name} is on but no {interface} was passed"),
-        }),
-        (false, true) => Err(FfiError::InvalidConfig {
-            reason: format!("a {interface} was passed but {name} is off"),
-        }),
-        _ => Ok(()),
-    }
+    Manual(calendar_core::Timestamp),
 }
 
 impl Engine {
@@ -224,24 +212,6 @@ impl Engine {
         clock_choice: ClockChoice,
     ) -> Result<Arc<Engine>, FfiError> {
         let valid: ValidConfig = config.validate()?;
-        unconfigured(
-            config.text_generation,
-            "textGeneration",
-            host.text_generator.is_some(),
-            "TextGenerator",
-        )?;
-        unconfigured(
-            config.external_tokens,
-            "externalTokens",
-            host.external_tokens.is_some(),
-            "ExternalTokenSource",
-        )?;
-        unconfigured(
-            config.system_calendar,
-            "systemCalendar",
-            host.system_calendar.is_some(),
-            "SystemCalendarSource",
-        )?;
         std::fs::create_dir_all(&valid.data_directory).map_err(|error| {
             FfiError::InvalidConfig {
                 reason: format!("cannot create the data directory: {error}"),
@@ -643,7 +613,7 @@ impl Engine {
         config: EngineConfig,
         host: EngineHostInterfaces,
         observer: Arc<dyn EngineObserver>,
-        clock_start: jiff::Timestamp,
+        clock_start: calendar_core::Timestamp,
     ) -> Result<Arc<Engine>, FfiError> {
         Engine::build(config, host, observer, ClockChoice::Manual(clock_start))
     }
