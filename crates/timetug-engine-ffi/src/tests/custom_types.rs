@@ -57,6 +57,49 @@ fn timestamp_beyond_the_calendar_range_is_clamped_not_rejected() {
     assert_eq!(timestamp_from_millis(i64::MIN), Timestamp::MIN);
 }
 
+// UniFFI historically lifted this whole millisecond exactly, but clamped every
+// larger input, including the fractional milliseconds in Timestamp::MAX's second.
+const LEGACY_MAX_EXACT_MILLIS: i64 = 253_402_207_200_000;
+
+fn lift_timestamp(millis: i64) -> Timestamp {
+    <Timestamp as uniffi::FfiConverter<UniFfiTag>>::try_lift(millis).unwrap()
+}
+
+#[test]
+fn timestamp_lift_clamps_both_ends_of_the_legacy_upper_millisecond_band() {
+    assert_eq!(
+        [LEGACY_MAX_EXACT_MILLIS + 1, LEGACY_MAX_EXACT_MILLIS + 999,].map(lift_timestamp),
+        [Timestamp::MAX; 2],
+    );
+}
+
+#[test]
+fn timestamp_lift_keeps_the_legacy_threshold_and_lower_boundary_exact() {
+    let min = Timestamp::MIN.as_millisecond();
+    for millis in [
+        min,
+        min + 1,
+        LEGACY_MAX_EXACT_MILLIS - 1,
+        LEGACY_MAX_EXACT_MILLIS,
+    ] {
+        assert_eq!(
+            lift_timestamp(millis).as_nanosecond(),
+            i128::from(millis) * 1_000_000,
+            "{millis} ms",
+        );
+    }
+}
+
+#[test]
+fn timestamp_lift_clamps_out_of_range_inputs_at_both_ends() {
+    for millis in [i64::MIN, Timestamp::MIN.as_millisecond() - 1] {
+        assert_eq!(lift_timestamp(millis), Timestamp::MIN, "{millis} ms");
+    }
+    for millis in [LEGACY_MAX_EXACT_MILLIS + 1_000, i64::MAX] {
+        assert_eq!(lift_timestamp(millis), Timestamp::MAX, "{millis} ms");
+    }
+}
+
 #[test]
 fn zone_round_trips_named_and_fixed_offset_zones() {
     for identifier in [

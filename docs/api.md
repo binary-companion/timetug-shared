@@ -42,6 +42,21 @@ Nothing in this document is implemented that is not listed as available above.
   notes name it). In Rust, use the same `calendar-connectors` tag as the `timetug-shared` tag you depend on;
   otherwise cargo builds two copies of `calendar-core` and their types do not match.
 
+### Upgrading to Connector 3: legacy timestamp reads
+
+Shared inherits the Connector 3 read-range change for legacy timestamp text it reads via `Timestamp` parsing or
+Serde deserialization. The approved major-train migration plan describes the change as follows:
+
+> **Timestamp reads:** Connector 3.0 rejects timestamps that resolve to an instant less than one second
+> below `Timestamp::MIN` (`-009999-01-02T01:59:59Z`). Jiff 0.2.42 accepted these inputs only in release
+> builds; debug parsing and named-zone queries could panic. Connector rejects them rather than clamping
+> or shifting them. In-range timestamp encoding and legacy fractional-offset rounding are unchanged.
+
+The newly rejected interval starts at `-009999-01-02T01:59:58.000000001Z` and excludes `Timestamp::MIN`
+itself. In-range serialized bytes are unchanged; no persisted-data rewrite is needed for those values.
+This does not change the C/JSON wire format or the existing clamping of numeric millisecond inputs at the UniFFI
+boundary.
+
 ## 3. Rust API
 
 ### 3.1 Install
