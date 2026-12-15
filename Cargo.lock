@@ -129,7 +129,7 @@ dependencies = [
  "base64",
  "calendar-core",
  "calendar-ical",
- "jiff",
+ "jiff 0.2.42",
  "quick-xml",
  "tokio",
  "uuid",
@@ -142,7 +142,7 @@ source = "git+https://github.com/binary-companion/calendar-connectors?tag=2.0.12
 dependencies = [
  "async-trait",
  "getrandom",
- "jiff",
+ "jiff 0.2.42",
  "serde",
  "serde_json",
  "thiserror",
@@ -160,7 +160,7 @@ dependencies = [
  "calendar-core",
  "calendar-oauth",
  "getrandom",
- "jiff",
+ "jiff 0.2.42",
  "serde",
  "serde_json",
  "tokio",
@@ -173,7 +173,7 @@ version = "0.0.0"
 source = "git+https://github.com/binary-companion/calendar-connectors?tag=2.0.12#06f13c1e88112d58a349d09a5f41e80ab83cdc3e"
 dependencies = [
  "calendar-core",
- "jiff",
+ "jiff 0.2.42",
  "thiserror",
 ]
 
@@ -185,7 +185,7 @@ dependencies = [
  "async-trait",
  "calendar-core",
  "calendar-ical",
- "jiff",
+ "jiff 0.2.42",
  "tokio",
  "url",
  "uuid",
@@ -200,7 +200,7 @@ dependencies = [
  "calendar-core",
  "calendar-oauth",
  "getrandom",
- "jiff",
+ "jiff 0.2.42",
  "serde",
  "serde_json",
  "tokio",
@@ -216,7 +216,7 @@ dependencies = [
  "base64",
  "calendar-core",
  "getrandom",
- "jiff",
+ "jiff 0.2.42",
  "serde",
  "serde_json",
  "sha2",
@@ -233,7 +233,7 @@ source = "git+https://github.com/binary-companion/calendar-connectors?tag=2.0.12
 dependencies = [
  "async-trait",
  "calendar-core",
- "jiff",
+ "jiff 0.2.42",
  "serde_json",
  "tokio",
 ]
@@ -581,9 +581,25 @@ version = "0.2.42"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fefca06093eeaed707a905795e68206da0edca4edef23d2a3997a3ddbee462aa"
 dependencies = [
- "jiff-core",
- "jiff-static",
- "jiff-tzdb-platform",
+ "jiff-core 0.1.4",
+ "jiff-static 0.2.42",
+ "jiff-tzdb-platform 0.1.3",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+ "windows-link",
+]
+
+[[package]]
+name = "jiff"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
+dependencies = [
+ "jiff-core 1.1.1",
+ "jiff-static 1.1.1",
+ "jiff-tzdb-platform 1.0.0",
  "log",
  "portable-atomic",
  "portable-atomic-util",
@@ -601,15 +617,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "jiff-core"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "jiff-static"
 version = "0.2.42"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41d3213549742662eea1a18e6c5af9be5dfbabeb7611ab71356a54928ec398f0"
 dependencies = [
- "jiff-core",
+ "jiff-core 0.1.4",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
+dependencies = [
+ "jiff-core 1.1.1",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -619,12 +656,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fa8377070c6bae868759445e5a77f66d84f0b72f3a054bfb00e6d038b8282da7"
 
 [[package]]
+name = "jiff-tzdb"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc"
+
+[[package]]
 name = "jiff-tzdb-platform"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "875a5a69ac2bab1a891711cf5eccbec1ce0341ea805560dcd90b7a2e925132e8"
 dependencies = [
- "jiff-tzdb",
+ "jiff-tzdb 0.1.9",
+]
+
+[[package]]
+name = "jiff-tzdb-platform"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e"
+dependencies = [
+ "jiff-tzdb 1.0.0",
 ]
 
 [[package]]
@@ -1014,7 +1066,7 @@ dependencies = [
  "calendar-ical-subscription",
  "calendar-microsoft",
  "calendar-test-support",
- "jiff",
+ "jiff 1.1.1",
  "serde",
  "serde_json",
  "thiserror",

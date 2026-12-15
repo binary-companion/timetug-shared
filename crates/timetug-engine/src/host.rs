@@ -118,8 +118,13 @@ impl EngineHost {
 /// `Calendar.current.timeZone`: the machine's zone as `jiff` reports it, or UTC when the machine names none that
 /// the zone table knows.
 pub fn current_zone() -> Zone {
-    jiff::tz::TimeZone::system()
-        .iana_name()
+    zone_of(&jiff::tz::TimeZone::system())
+}
+
+/// The zone table's name for a `jiff` zone, or UTC when it has no IANA name (`Etc/Unknown`, a fixed offset) or the
+/// table does not know it.
+pub(crate) fn zone_of(zone: &jiff::tz::TimeZone) -> Zone {
+    zone.iana_name()
         .and_then(Zone::named)
         .unwrap_or_else(Zone::utc)
 }
