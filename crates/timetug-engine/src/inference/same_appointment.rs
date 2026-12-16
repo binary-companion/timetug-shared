@@ -17,7 +17,7 @@ pub(crate) enum Mode<'a> {
 pub(crate) type BuildRequest =
     fn(&AdjudicationRequest, RequestPolicy) -> Result<DecisionRequest, RequestError>;
 
-fn request(
+pub(crate) fn request(
     pair: &AdjudicationRequest,
     policy: RequestPolicy,
 ) -> Result<DecisionRequest, RequestError> {

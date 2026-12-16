@@ -548,3 +548,315 @@ async fn at_most_one_host_request_is_outstanding() {
     assert_eq!(fake.max_in_flight.get(), 1);
     assert_eq!(fake.in_flight.get(), 0);
 }
+
+fn set_inference(enabled: bool) -> EngineCommand {
+    EngineCommand::ApplySettings(Box::new(move |s| s.inference_enabled = enabled))
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn off_then_on_before_the_cancelled_round_ends_starts_a_fresh_typed_round() {
+    let (fake, gate, h) = suspended(true).await;
+    assert_eq!(fake.requests.get(), 1);
+    // Both commands land before the cancelled round has run again (one thread, no await between them). They join the
+    // fresh round, which waits at the gate, so the checks and the release run alongside.
+    tokio::join!(
+        h.engine.send(set_inference(false)),
+        h.engine.send(set_inference(true)),
+        async {
+            h.wait_until("a fresh round asks the host again", || {
+                fake.requests.get() == 2
+            })
+            .await;
+            assert_eq!(fake.max_in_flight.get(), 1, "never two rounds at once");
+            gate.open().await;
+        }
+    );
+    h.wait_for_state(|s| s.events.len() == 1).await;
+    h.wait_until("idle", || h.engine.activity().is_idle()).await;
+    assert_eq!(fake.max_in_flight.get(), 1);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn off_then_on_before_the_cancelled_round_ends_starts_a_fresh_legacy_round() {
+    let gate = Arc::new(Gate::new());
+    let legacy = FakeEngineGenerator::new(Some("same"));
+    legacy.generate_gate.set(Some(gate.clone()));
+    let h = EngineHarness::with(HarnessOptions {
+        accounts: look_alikes(2),
+        text_generator: Some(legacy.clone() as Arc<dyn TextGenerator>),
+        inference_enabled: true,
+        ..HarnessOptions::default()
+    })
+    .await;
+    h.engine.send(EngineCommand::Start).await;
+    h.wait_until("the suspended legacy call", || legacy.calls.get() == 1)
+        .await;
+    // The commands join the round, which waits at the gate: release it alongside.
+    tokio::join!(
+        h.engine.send(set_inference(false)),
+        h.engine.send(set_inference(true)),
+        gate.open()
+    );
+    // The first answer belongs to a discarded generation; the fresh round asks again and merges.
+    h.wait_for_state(|s| s.events.len() == 1).await;
+    h.wait_until("idle", || h.engine.activity().is_idle()).await;
+    assert_eq!(legacy.calls.get(), 2);
+}
+
+// --- The adjudicator's own guards, through the dispatch seam -------------------------------------------------------
+//
+// The registry never hands back an answer that raced a cancellation, so the guards in `judge` cannot be reached
+// through it. These tests dispatch through a stand-in that does (as a cancel from another thread landing just after
+// the registry's last check would).
+
+mod judge_guards {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use async_trait::async_trait;
+    use inference_connectors::{DecisionOutcome, DecisionRequest, RequestError};
+    use timetug_core::dedup::adjudication::{
+        AdjudicationEvent, AdjudicationRequest, DuplicateAdjudicator, VerdictAnswer,
+    };
+
+    use super::{Fake, chose, descriptor};
+    use crate::accounts::cancellation::{CancelToken, current_token, run_in_task};
+    use crate::inference::same_appointment::request;
+    use crate::inference::same_appointment::worker::{Dispatch, TypedAdjudicator};
+    use crate::tests::support::engine_harness::EngineHarness;
+    use crate::tests::support::{LockedBox, ManualClock};
+
+    /// Answers `same` to every request; cancels the running task during its `cancel_on`th request (1-based).
+    struct LateAnswer {
+        cancel_on: usize,
+        seen: LockedBox<usize>,
+        deadlines: LockedBox<Vec<std::time::Instant>>,
+        wall_pause: Duration,
+    }
+
+    impl LateAnswer {
+        fn new(cancel_on: usize) -> Arc<LateAnswer> {
+            Arc::new(LateAnswer {
+                cancel_on,
+                seen: LockedBox::new(0),
+                deadlines: LockedBox::new(Vec::new()),
+                wall_pause: Duration::ZERO,
+            })
+        }
+    }
+
+    #[async_trait]
+    impl Dispatch for Arc<LateAnswer> {
+        async fn decide(
+            &self,
+            _provider_id: &str,
+            request: &DecisionRequest,
+        ) -> Result<DecisionOutcome, RequestError> {
+            let number = self.seen.mutate(|n| {
+                *n += 1;
+                *n
+            });
+            self.deadlines
+                .mutate(|all| all.push(request.policy.deadline));
+            std::thread::sleep(self.wall_pause);
+            if number == self.cancel_on {
+                current_token().expect("judged inside a task").cancel();
+            }
+            Ok(chose("same"))
+        }
+    }
+
+    fn pair(id: &str) -> AdjudicationRequest {
+        let event = |title: &str| AdjudicationEvent {
+            title: title.into(),
+            start: EngineHarness::epoch(),
+            end: EngineHarness::epoch(),
+            location: None,
+            notes: None,
+            attendee_names: Vec::new(),
+            calendar_title: None,
+        };
+        AdjudicationRequest::new(id, event("one"), event("two"), Vec::new())
+    }
+
+    fn pairs(count: usize) -> Vec<AdjudicationRequest> {
+        (1..=count).map(|n| pair(&format!("p{n}"))).collect()
+    }
+
+    fn adjudicator(dispatch: &Arc<LateAnswer>, clock: &Arc<ManualClock>) -> TypedAdjudicator {
+        let provider = Fake::new(descriptor(), chose("same"));
+        TypedAdjudicator::with_dispatch(
+            Box::new(dispatch.clone()),
+            provider,
+            request,
+            clock.clone(),
+        )
+    }
+
+    fn clock() -> Arc<ManualClock> {
+        Arc::new(ManualClock::new(EngineHarness::epoch()))
+    }
+
+    #[tokio::test]
+    async fn without_a_cancellation_every_answer_is_a_verdict() {
+        let late = LateAnswer::new(usize::MAX);
+        let verdicts = run_in_task(
+            CancelToken::new(),
+            adjudicator(&late, &clock()).judge(&pairs(3)),
+        )
+        .await;
+        assert_eq!(late.seen.get(), 3);
+        assert_eq!(verdicts.len(), 3);
+        assert!(verdicts.iter().all(|v| v.answer == VerdictAnswer::Same));
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_lands_after_the_task_was_cancelled_is_discarded() {
+        let late = LateAnswer::new(1);
+        let verdicts = run_in_task(
+            CancelToken::new(),
+            adjudicator(&late, &clock()).judge(&pairs(1)),
+        )
+        .await;
+        assert_eq!(late.seen.get(), 1, "the answer did arrive");
+        assert!(verdicts.is_empty(), "but it counts for nothing");
+    }
+
+    #[tokio::test]
+    async fn after_a_cancellation_no_further_request_is_sent_and_earlier_verdicts_are_dropped() {
+        let late = LateAnswer::new(2);
+        let verdicts = run_in_task(
+            CancelToken::new(),
+            adjudicator(&late, &clock()).judge(&pairs(4)),
+        )
+        .await;
+        assert_eq!(late.seen.get(), 2, "the third and fourth are never sent");
+        assert!(verdicts.is_empty(), "the whole pass is invalidated");
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_task_sends_nothing() {
+        let late = LateAnswer::new(usize::MAX);
+        let token = CancelToken::new();
+        token.cancel();
+        let verdicts = run_in_task(token, adjudicator(&late, &clock()).judge(&pairs(2))).await;
+        assert_eq!(late.seen.get(), 0);
+        assert!(verdicts.is_empty());
+    }
+
+    #[tokio::test]
+    async fn real_time_passing_while_the_engine_clock_is_still_does_not_move_the_budget() {
+        // Each request really takes 40 ms; the engine clock never moves. The budget is the engine clock's, so every
+        // request is sent, all under one and the same deadline (fixed when the pass began, never re-read).
+        let mut late = Arc::try_unwrap(LateAnswer::new(usize::MAX)).ok().unwrap();
+        late.wall_pause = Duration::from_millis(40);
+        let late = Arc::new(late);
+        let verdicts = adjudicator(&late, &clock()).judge(&pairs(4)).await;
+        assert_eq!(
+            verdicts.len(),
+            4,
+            "no request was refused for real elapsed time"
+        );
+        let deadlines = late.deadlines.get();
+        assert_eq!(deadlines.len(), 4);
+        assert!(
+            deadlines.windows(2).all(|w| w[0] == w[1]),
+            "the deadline did not follow real time: {deadlines:?}"
+        );
+    }
+}
+
+// --- Legacy rounds: what protects the engine from an answer that arrives after stop or after switching off ----------
+//
+// The legacy generator is not told about cancellation, so its answer can arrive late. Nothing in `run_resolution`
+// filters it by the task's token: the store drops it (switched off bumps its generation) or the engine does (`apply`
+// and `persist_dedup` do nothing after `stop`).
+
+async fn gated_legacy_round() -> (Arc<FakeEngineGenerator>, Arc<Gate>, EngineHarness) {
+    let gate = Arc::new(Gate::new());
+    let legacy = FakeEngineGenerator::new(Some("same"));
+    legacy.generate_gate.set(Some(gate.clone()));
+    let h = EngineHarness::with(HarnessOptions {
+        accounts: look_alikes(2),
+        text_generator: Some(legacy.clone() as Arc<dyn TextGenerator>),
+        inference_enabled: true,
+        ..HarnessOptions::default()
+    })
+    .await;
+    h.engine.send(EngineCommand::Start).await;
+    h.wait_until("the suspended legacy call", || legacy.calls.get() == 1)
+        .await;
+    (legacy, gate, h)
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_legacy_answer_that_arrives_after_stop_is_not_applied_or_saved() {
+    let (legacy, gate, h) = gated_legacy_round().await;
+    h.engine.send(EngineCommand::Stop).await;
+    let revision = h.engine.current_state().revision;
+    gate.open().await;
+    // `stop` already marks the activity idle, so wait for the generator's answer and let the round run on.
+    h.wait_until("the late answer", || legacy.answered.get() == 1)
+        .await;
+    for _ in 0..16 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(h.engine.current_state().revision, revision);
+    assert_eq!(h.engine.current_state().events.len(), 2);
+    assert!(!h.dedup_file().exists());
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_legacy_answer_that_arrives_after_inference_was_switched_off_is_discarded() {
+    let (legacy, gate, h) = gated_legacy_round().await;
+    // Off joins the round, which waits at the gate: release it alongside.
+    tokio::join!(h.engine.send(set_inference(false)), gate.open());
+    h.wait_until("idle", || h.engine.activity().is_idle()).await;
+    assert_eq!(legacy.calls.get(), 1);
+    assert_eq!(h.engine.current_state().events.len(), 2);
+    assert!(!h.dedup_file().exists());
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn dropping_the_engine_in_the_middle_of_a_legacy_round_ends_it_and_saves_nothing() {
+    // Documented change: a legacy round no longer keeps the engine alive until it finishes (see `resolve_pending`).
+    let (legacy, gate, h) = gated_legacy_round().await;
+    let file = h.dedup_file();
+    assert_eq!(Arc::strong_count(&h.engine), 1);
+    drop(h);
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    gate.open().await;
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(legacy.calls.get(), 1);
+    assert!(!file.exists());
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_refresh_during_a_replacement_round_joins_it_instead_of_starting_another() {
+    let (fake, gate, h) = suspended(true).await;
+    // Round two replaces the cancelled round one and waits at the gate; the retiring round ends meanwhile and must
+    // not clear round two's slot.
+    let engine = h.engine.clone();
+    let toggle = tokio::spawn(async move {
+        engine.send(set_inference(false)).await;
+    });
+    let engine = h.engine.clone();
+    let back_on = tokio::spawn(async move {
+        engine.send(set_inference(true)).await;
+    });
+    h.wait_until("round two asks the host", || fake.requests.get() == 2)
+        .await;
+    h.engine.send(EngineCommand::Refresh).await;
+    assert!(
+        h.engine.activity().summary().contains("resolution=1"),
+        "one resolution task: {}",
+        h.engine.activity().summary()
+    );
+    gate.open().await;
+    toggle.await.unwrap();
+    back_on.await.unwrap();
+}

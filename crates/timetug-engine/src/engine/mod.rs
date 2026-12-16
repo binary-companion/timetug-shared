@@ -145,6 +145,8 @@ pub(crate) struct EngineInner {
     resolve_task: Option<TaskSlot>,
     /// Set when resolution is asked for; a running resolution runs once more when it is set again.
     resolve_requested: bool,
+    /// Counts the resolution tasks started; a task that ends clears `resolve_task` only while it is still the latest.
+    resolve_generation: u64,
     /// UI tick for countdowns and agenda boundaries.
     tick_task: Option<TaskSlot>,
     /// Bumped on every tick arming; a sleep from an older arming that still wakes does nothing.
@@ -216,6 +218,11 @@ impl TaskSlot {
     /// `Task.cancel()`.
     pub(crate) fn cancel(&self) {
         self.token.cancel();
+    }
+
+    /// `Task.isCancelled` for the task this slot holds.
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.token.is_cancelled()
     }
 
     /// For `Drop for Engine` (Swift's `deinit` cancels, and a dropped actor's tasks end).
@@ -561,6 +568,7 @@ impl Engine {
             periodic_task: None,
             resolve_task: None,
             resolve_requested: false,
+            resolve_generation: 0,
             tick_task: None,
             tick_generation: 0,
             countdown_visible: false,

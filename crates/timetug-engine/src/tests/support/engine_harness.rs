@@ -385,6 +385,10 @@ pub(crate) struct FakeEngineGenerator {
     availability_reads: LockedBox<usize>,
     /// When set, the availability read with this 1-based number waits at the gate first.
     pub(crate) availability_gate: LockedBox<Option<(usize, Arc<Gate>)>>,
+    /// When set, every `generate` call waits at the gate before it answers (a host that is still working).
+    pub(crate) generate_gate: LockedBox<Option<Arc<Gate>>>,
+    /// Calls that got past the gate and answered.
+    pub(crate) answered: LockedBox<usize>,
 }
 
 impl FakeEngineGenerator {
@@ -415,6 +419,8 @@ impl FakeEngineGenerator {
             on_call: LockedBox::new(None),
             availability_reads: LockedBox::new(0),
             availability_gate: LockedBox::new(None),
+            generate_gate: LockedBox::new(None),
+            answered: LockedBox::new(0),
         })
     }
 }
@@ -442,6 +448,10 @@ impl TextGenerator for FakeEngineGenerator {
         if let Some(hook) = self.on_call.get() {
             hook(number);
         }
+        if let Some(gate) = self.generate_gate.get() {
+            gate.wait().await;
+        }
+        self.answered.mutate(|n| *n += 1);
         match self.answer.get() {
             Some(answer) => Ok(answer),
             None => Err(Failure::Host("FakeEngineGenerator.Failure".to_string())),

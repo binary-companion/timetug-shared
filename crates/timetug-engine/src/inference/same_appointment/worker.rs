@@ -14,8 +14,8 @@ use std::time::Instant;
 use async_trait::async_trait;
 use calendar_core::time::add_seconds;
 use inference_connectors::{
-    BoxFuture, DecisionOutcome, DecisionProvider, ProviderDescriptor, RequestControl,
-    RequestPolicy, SendRegistry,
+    BoxFuture, DecisionOutcome, DecisionProvider, DecisionRequest, ProviderDescriptor,
+    RequestControl, RequestError, RequestPolicy, SendRegistry,
 };
 use timetug_core::dedup::adjudication::{
     AdjudicationRequest, AdjudicationVerdict, AdjudicatorAvailability, DuplicateAdjudicator,
@@ -47,7 +47,7 @@ impl Registration {
             .register(Box::new(Shared(self.provider.clone())))
             .ok()?;
         Some(Arc::new(TypedAdjudicator {
-            registry,
+            dispatch: Box::new(registry),
             provider: self.provider,
             provider_id,
             build,
@@ -120,8 +120,30 @@ impl Drop for EndRequest {
     }
 }
 
-struct TypedAdjudicator {
-    registry: SendRegistry,
+/// Where one request goes. Production is the registry (which races the provider against cancellation and the
+/// deadline, and drops the provider's future); the seam lets a test deliver an answer the registry would not.
+#[async_trait]
+pub(crate) trait Dispatch: Send + Sync {
+    async fn decide(
+        &self,
+        provider_id: &str,
+        request: &DecisionRequest,
+    ) -> Result<DecisionOutcome, RequestError>;
+}
+
+#[async_trait]
+impl Dispatch for SendRegistry {
+    async fn decide(
+        &self,
+        provider_id: &str,
+        request: &DecisionRequest,
+    ) -> Result<DecisionOutcome, RequestError> {
+        SendRegistry::decide(self, provider_id, request).await
+    }
+}
+
+pub(crate) struct TypedAdjudicator {
+    dispatch: Box<dyn Dispatch>,
     provider: Arc<dyn DecisionProvider + Send + Sync>,
     provider_id: String,
     build: BuildRequest,
@@ -130,6 +152,23 @@ struct TypedAdjudicator {
 }
 
 impl TypedAdjudicator {
+    #[cfg(test)]
+    pub(crate) fn with_dispatch(
+        dispatch: Box<dyn Dispatch>,
+        provider: Arc<dyn DecisionProvider + Send + Sync>,
+        build: BuildRequest,
+        clock: Arc<dyn EngineClock>,
+    ) -> TypedAdjudicator {
+        TypedAdjudicator {
+            dispatch,
+            provider_id: provider.descriptor().identity.provider_id,
+            provider,
+            build,
+            anchor: MonotonicAnchor::capture(clock.as_ref()),
+            clock,
+        }
+    }
+
     /// Seconds one `judge` call may take in total, as for the legacy adjudicator.
     const DEADLINE: u64 = 30;
     /// Most requests one `judge` call sends, as for the legacy adjudicator.
@@ -197,16 +236,15 @@ impl DuplicateAdjudicator for TypedAdjudicator {
             let Ok(request) = (self.build)(pair, policy) else {
                 continue;
             };
-            let Ok(outcome) = self.registry.decide(&self.provider_id, &request).await else {
+            let Ok(outcome) = self.dispatch.decide(&self.provider_id, &request).await else {
                 continue;
             };
-            if invalidated() {
-                break;
-            }
             if let Some(answer) = vote(&outcome) {
                 verdicts.push(AdjudicationVerdict::new(pair.id.clone(), answer));
             }
         }
+        // Checked once more after the last answer, so no verdict of a pass whose task was cancelled (stopped, switched
+        // off) escapes, however late it landed. The check before each request keeps a cancelled pass from sending more.
         if invalidated() {
             // Stopped or switched off while the host worked: nothing it answered counts.
             return Vec::new();
