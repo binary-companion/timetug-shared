@@ -1,0 +1,13 @@
+name: macOS allocation probe
+on:
+  push:
+    branches: [diagnostic/macos-26-allocation-20261216233946]
+    paths: [.github/workflows/macos-allocation-probe.yml]
+permissions: {}
+jobs:
+  allocation:
+    runs-on: macos-26
+    timeout-minutes: 3
+    steps:
+      - name: Print Xcode version
+        run: xcodebuild -version
