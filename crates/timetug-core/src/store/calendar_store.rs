@@ -182,6 +182,8 @@ struct State {
     lessons: LessonBook,
     verdicts: VerdictCache,
     pending: Vec<AdjudicationRequest>,
+    /// The engine id the pending requests' cache keys were made with (the live one when the snapshot was made).
+    pending_engine_id: String,
     inference_generation: u64,
     /// Request id -> (attempts, retry after).
     failures: BTreeMap<String, (i64, Timestamp)>,
@@ -296,6 +298,7 @@ impl State {
                 .retain(|key, _| resolution.pending.iter().any(|r| &r.id == key));
         }
         self.pending = resolution.pending;
+        self.pending_engine_id = engine_id.to_string();
         // `Dictionary(uniqueKeysWithValues:)` traps on a repeated id in Swift; the first one wins here.
         let mut source_names: BTreeMap<String, String> = BTreeMap::new();
         for source in &self.sources {
@@ -386,6 +389,7 @@ impl CalendarStore {
                 lessons: LessonBook::default(),
                 verdicts: VerdictCache::default(),
                 pending: Vec::new(),
+                pending_engine_id: String::new(),
                 inference_generation: 0,
                 failures: BTreeMap::new(),
                 last_window: None,
@@ -615,6 +619,12 @@ impl CalendarStore {
             let adjudicator = state.adjudicator.clone()?;
             let engine = state.active_engine()?;
             if state.pending.is_empty() || state.is_resolving {
+                return None;
+            }
+            // The pending requests are keyed with the engine id of the snapshot that made them. A provider whose
+            // availability is read live can name another model by now; a verdict from it must not be recorded under
+            // the old model's key, so the pass does not start (the next snapshot makes new requests).
+            if state.pending_engine_id != engine.id {
                 return None;
             }
             state.is_resolving = true;

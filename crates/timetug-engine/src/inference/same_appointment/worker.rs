@@ -28,17 +28,21 @@ use timetug_core::dedup::adjudication::{
     EngineInfo, VerdictAnswer,
 };
 
-use super::{BuildRequest, DECISION, eligible};
+use super::{BuildRequest, DECISION, current_fingerprint, eligible};
 use crate::accounts::cancellation::{CancelToken, current_token};
 use crate::clock::{EngineClock, MonotonicAnchor};
 
-/// Revision of what a typed verdict answers (the question, the choices, how the evidence is shaped). It is part of
-/// every typed cache identity, so changing any of those means bumping it.
+/// Revision for a change a fingerprint cannot see (what an evidence value means, how a choice is read). The question,
+/// the choices and the evidence field names are covered without it: their fingerprint is part of every typed cache
+/// identity, so editing any of those misses the cache by itself. Bump this by hand only for the former kind of change.
 pub(crate) const REVISION: u32 = 1;
 
 /// A provider handed to the engine under test.
 pub(crate) struct Registration {
     pub(crate) provider: Arc<dyn DecisionProvider + Send + Sync>,
+    /// A stand-in for the registry, for tests that need an answer or a delay the registry would not produce.
+    #[cfg(test)]
+    pub(crate) dispatch: Option<Box<dyn Dispatch>>,
 }
 
 impl Registration {
@@ -56,8 +60,11 @@ impl Registration {
         registry
             .register(Box::new(Shared(self.provider.clone())))
             .ok()?;
+        let dispatch: Box<dyn Dispatch> = Box::new(registry);
+        #[cfg(test)]
+        let dispatch = self.dispatch.unwrap_or(dispatch);
         Some(Arc::new(TypedAdjudicator {
-            dispatch: Box::new(registry),
+            dispatch,
             provider: self.provider,
             provider_id,
             build,
@@ -207,14 +214,14 @@ fn vote(outcome: &DecisionOutcome, expected: &ProviderIdentity) -> Option<Verdic
 /// exact provider and model, each length-prefixed so no two different tuples read the same. Legacy engine ids are
 /// whatever a host names its model; this one starts with `typed:` and the cache key hashes it whole, so a typed
 /// verdict is never a legacy hit (and the reverse) unless a legacy host named its engine with this exact string.
-fn engine_id(identity: &ProviderIdentity) -> String {
-    engine_id_at(identity, REVISION)
+pub(crate) fn engine_id(identity: &ProviderIdentity) -> String {
+    engine_id_at(identity, REVISION, current_fingerprint())
 }
 
-fn engine_id_at(identity: &ProviderIdentity, revision: u32) -> String {
+fn engine_id_at(identity: &ProviderIdentity, revision: u32, fingerprint: u64) -> String {
     let part = |text: &str| format!("{}:{text}", text.len());
     format!(
-        "typed:{}:r{revision}:{}:{}",
+        "typed:{}:r{revision}:f{fingerprint:016x}:{}:{}",
         part(DECISION),
         part(&identity.provider_id),
         part(&identity.model_id)
@@ -302,6 +309,13 @@ mod tests {
         }
     }
 
+    fn identity_of(provider: &str, model: &str) -> ProviderIdentity {
+        ProviderIdentity {
+            provider_id: provider.into(),
+            model_id: model.into(),
+        }
+    }
+
     fn vote_of(outcome: &DecisionOutcome) -> Option<VerdictAnswer> {
         vote(outcome, &identity())
     }
@@ -322,6 +336,7 @@ mod tests {
                     model_id: model.into(),
                 },
                 revision,
+                7,
             )
         };
         let base = at("p", "m", 1);
@@ -333,7 +348,11 @@ mod tests {
             base.contains(DECISION),
             "the decision name and version are in it"
         );
-        assert_eq!(engine_id(&identity()), at("fixture", "synthetic", REVISION));
+        assert_eq!(
+            engine_id(&identity()),
+            engine_id_at(&identity(), REVISION, current_fingerprint())
+        );
+        assert_ne!(base, engine_id_at(&identity_of("p", "m"), 1, 8));
     }
 
     #[test]
