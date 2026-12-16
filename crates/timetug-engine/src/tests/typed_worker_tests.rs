@@ -1456,6 +1456,90 @@ mod isolation {
         }
     }
 
+    /// A provider that is `model-b` for a window of descriptor reads (those numbered `after + 1 ..= after + width`)
+    /// and `model-a` otherwise, so the model flips away and back. It answers `same` under the identity it has when
+    /// asked, and records who answered.
+    struct WindowFlipper {
+        reads: LockedBox<usize>,
+        after: usize,
+        width: usize,
+        answered_by: LockedBox<Vec<String>>,
+    }
+
+    impl WindowFlipper {
+        fn model(&self) -> &'static str {
+            let reads = self.reads.get();
+            if reads > self.after && reads <= self.after + self.width {
+                "model-b"
+            } else {
+                "model-a"
+            }
+        }
+    }
+
+    impl DecisionProvider for WindowFlipper {
+        fn descriptor(&self) -> ProviderDescriptor {
+            self.reads.mutate(|n| *n += 1);
+            descriptor_for("fixture", self.model())
+        }
+
+        fn decide<'a>(&'a self, _request: &'a DecisionRequest) -> BoxFuture<'a, DecisionOutcome> {
+            let model = self.model();
+            self.answered_by.mutate(|all| all.push(model.into()));
+            Box::pin(std::future::ready(DecisionOutcome::Chosen {
+                choice: inference_connectors::ChoiceId("same".into()),
+                provider: descriptor_for("fixture", model).identity,
+            }))
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_model_that_is_b_for_a_window_of_reads_and_a_again_never_gets_its_answers_recorded_under_as_key()
+     {
+        // Width 4 after read 9 is the reviewer's reproduction; the sweep keeps the window hitting every read the pass
+        // makes however many it takes.
+        for (after, width) in (0..=24).flat_map(|after| (1..=6).map(move |width| (after, width))) {
+            let flipper = Arc::new(WindowFlipper {
+                reads: LockedBox::new(0),
+                after,
+                width,
+                answered_by: LockedBox::new(Vec::new()),
+            });
+            let h = start(
+                None,
+                Some(Registration {
+                    provider: flipper.clone(),
+                    dispatch: None,
+                }),
+                None,
+                2,
+            )
+            .await;
+            h.settle().await;
+            finish(&h).await;
+            let answered = flipper.answered_by.get();
+
+            // A later engine on model-a may reuse a verdict only if model-a itself gave it.
+            let again = Switch::new("fixture", "model-a");
+            let second = start(
+                Some(h.directory.clone()),
+                Some(again.registration()),
+                None,
+                2,
+            )
+            .await;
+            second.wait_for_state(|s| s.events.len() == 1).await;
+            second.settle().await;
+            if again.requests.get() == 0 {
+                assert!(
+                    answered.iter().any(|m| m == "model-a"),
+                    "window of {width} after {after} reads: model-a merged from an entry only {answered:?} produced"
+                );
+            }
+            finish(&second).await;
+        }
+    }
+
     #[test]
     fn the_cache_identity_is_derived_from_the_question_choices_and_evidence_fields_the_request_really_carries()
      {

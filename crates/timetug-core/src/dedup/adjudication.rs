@@ -471,6 +471,17 @@ pub trait DuplicateAdjudicator: Send + Sync {
     fn availability(&self) -> AdjudicatorAvailability;
     /// Verdicts for the requests it could judge; omit a request on failure so it is retried later.
     async fn judge(&self, requests: &[AdjudicationRequest]) -> Vec<AdjudicationVerdict>;
+    /// Like [`judge`](Self::judge), for a caller that keyed `requests` with `keyed`, the engine it read from
+    /// [`availability`](Self::availability). An implementation whose availability is read live can use it to judge
+    /// only as that very engine, and return nothing if it is no longer the one. The default ignores `keyed`.
+    async fn judge_as(
+        &self,
+        keyed: &EngineInfo,
+        requests: &[AdjudicationRequest],
+    ) -> Vec<AdjudicationVerdict> {
+        let _ = keyed;
+        self.judge(requests).await
+    }
 }
 
 /// One cached verdict (Swift's `VerdictCache.Entry`).

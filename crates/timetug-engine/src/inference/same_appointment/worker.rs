@@ -228,30 +228,57 @@ fn engine_id_at(identity: &ProviderIdentity, revision: u32, fingerprint: u64) ->
     )
 }
 
+impl TypedAdjudicator {
+    /// One read of the provider: its engine and identity, or why it is unavailable.
+    fn live(&self) -> Result<(EngineInfo, ProviderIdentity), AdjudicatorAvailability> {
+        let descriptor = self.provider.descriptor();
+        if !eligible(&descriptor) {
+            return Err(AdjudicatorAvailability::Unavailable {
+                reason: "the provider is not eligible".into(),
+            });
+        }
+        let engine = EngineInfo::new(
+            engine_id(&descriptor.identity),
+            descriptor.identity.model_id.clone(),
+            true,
+        );
+        Ok((engine, descriptor.identity))
+    }
+}
+
 #[async_trait]
 impl DuplicateAdjudicator for TypedAdjudicator {
     /// Read from the provider each time, and keyed apart from every legacy engine id so a typed verdict never shares a
     /// cache entry with a text-generator verdict.
     fn availability(&self) -> AdjudicatorAvailability {
-        let descriptor = self.provider.descriptor();
-        if !eligible(&descriptor) {
-            return AdjudicatorAvailability::Unavailable {
-                reason: "the provider is not eligible".into(),
-            };
+        match self.live() {
+            Ok((engine, _)) => AdjudicatorAvailability::Available(engine),
+            Err(unavailable) => unavailable,
         }
-        AdjudicatorAvailability::Available(EngineInfo::new(
-            engine_id(&descriptor.identity),
-            descriptor.identity.model_id,
-            true,
-        ))
     }
 
     async fn judge(&self, requests: &[AdjudicationRequest]) -> Vec<AdjudicationVerdict> {
-        // What this pass is: one provider and model, eligible when it started. Every request re-reads it.
-        let AdjudicatorAvailability::Available(started) = self.availability() else {
+        match self.live() {
+            Ok((started, _)) => self.judge_as(&started, requests).await,
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// The pass is the engine the store keyed the requests with, not whatever the provider names now: if the live
+    /// identity is not exactly `keyed` (even if it changed back since), nothing is sent and nothing is returned.
+    async fn judge_as(
+        &self,
+        keyed: &EngineInfo,
+        requests: &[AdjudicationRequest],
+    ) -> Vec<AdjudicationVerdict> {
+        // What this pass is: the keyed provider and model, eligible. One read gives both the engine and the identity
+        // the answers are checked against, so they cannot disagree.
+        let Ok((started, expected)) = self.live() else {
             return Vec::new();
         };
-        let expected = self.provider.descriptor().identity;
+        if started != *keyed {
+            return Vec::new();
+        }
         // The budget is kept on the engine clock, like the legacy adjudicator's.
         let budget_end = add_seconds(self.clock.now(), Self::DEADLINE as f64);
         let deadline = self.anchor.instant_at(budget_end);

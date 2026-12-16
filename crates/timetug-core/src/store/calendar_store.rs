@@ -654,7 +654,7 @@ impl CalendarStore {
         if seconds_between(started_at, (self.pass_clock)()) >= 30.0 {
             return None; // the guard clears `is_resolving`
         }
-        let returned = adjudicator.judge(&batch).await;
+        let returned = adjudicator.judge_as(&engine, &batch).await;
 
         // Second turn, after the engine answered: everything is read again.
         let mut state = self.lock();
