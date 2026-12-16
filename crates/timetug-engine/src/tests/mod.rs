@@ -33,4 +33,5 @@ mod prompt_builder_tests;
 mod source_reconciler_tests;
 mod source_refresh_coordinator_tests;
 mod text_generator_adjudicator_tests;
+mod typed_worker_tests;
 mod ui_tick_policy_tests;

@@ -1,10 +1,14 @@
 //! Port of `EngineClock.swift`: the only place the engine reads time.
 
+#[cfg(test)]
+use std::time::Instant;
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use calendar_core::Timestamp;
 use calendar_core::failure::Outcome;
+#[cfg(test)]
+use calendar_core::time::add_seconds;
 use calendar_core::time::seconds_between;
 
 /// The only place the engine reads time. Hosts normally do not supply one; tests supply a manual clock.
@@ -54,5 +58,54 @@ pub(crate) async fn sleep_in_chunks(
         }
         let chunk = seconds.min(MAX_CHUNK_SECONDS);
         tokio::time::sleep(Duration::from_secs_f64(chunk)).await;
+    }
+}
+
+/// Ties one monotonic `Instant` to one engine time, so a deadline kept on the engine clock can be handed to an API that
+/// wants an `Instant` (`RequestPolicy`) and read back. Every later value is the anchor plus an engine-clock offset: the
+/// wall clock is never read again, so a paused or manual engine clock stays authoritative.
+///
+/// Test-only for now, like the typed worker that uses it: the one `Instant::now` it needs is outside what
+/// `scripts/ci/check-no-clock.py` allows for production code, and that is an owner decision for the change that makes
+/// the worker production code.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MonotonicAnchor {
+    instant: Instant,
+    at: Timestamp,
+}
+
+#[cfg(test)]
+impl MonotonicAnchor {
+    /// Longest offset converted to an `Instant`, so no date arithmetic overflows (about 31 years).
+    const MAX_OFFSET_SECONDS: f64 = 1.0e9;
+
+    pub(crate) fn capture(clock: &dyn EngineClock) -> MonotonicAnchor {
+        MonotonicAnchor {
+            instant: Instant::now(),
+            at: clock.now(),
+        }
+    }
+
+    /// The `Instant` that stands for engine time `at`.
+    pub(crate) fn instant_at(&self, at: Timestamp) -> Instant {
+        let offset = seconds_between(self.at, at);
+        let span = Duration::from_secs_f64(offset.abs().min(Self::MAX_OFFSET_SECONDS));
+        let moved = if offset >= 0.0 {
+            self.instant.checked_add(span)
+        } else {
+            self.instant.checked_sub(span)
+        };
+        moved.unwrap_or(self.instant)
+    }
+
+    /// The engine time `instant` stands for.
+    pub(crate) fn timestamp_at(&self, instant: Instant) -> Timestamp {
+        let offset = if instant >= self.instant {
+            instant.duration_since(self.instant).as_secs_f64()
+        } else {
+            -self.instant.duration_since(instant).as_secs_f64()
+        };
+        add_seconds(self.at, offset)
     }
 }

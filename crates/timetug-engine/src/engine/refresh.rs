@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use calendar_core::time::add_seconds;
 use timetug_core::dedup::adjudication::DuplicateAdjudicator;
@@ -14,6 +14,15 @@ use crate::accounts::cancellation::is_task_cancelled;
 use crate::activity::Kind;
 use crate::command::SystemEvent;
 use crate::diagnostic::Level;
+
+/// Aborts the task it holds when dropped.
+struct AbortOnDrop(TaskSlot);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 
 impl Engine {
     // MARK: - Refresh and apply
@@ -137,37 +146,58 @@ impl Engine {
     // MARK: - Inference
 
     /// Starts inference resolution in `resolve_task` without blocking the caller (inference never blocks a refresh).
-    /// While one runs, it runs once more instead of a second one starting.
+    /// While one runs, it runs once more instead of a second one starting. A round that was cancelled (inference
+    /// switched off) is not joined: it is ending and will not look at the request again, so a fresh round replaces it
+    /// in the slot. The fresh round first waits for the cancelled one to end, so two rounds never overlap.
     pub(super) fn start_inference_resolution(&self, inner: &mut EngineInner) {
         inner.resolve_requested = true;
-        if inner.resolve_task.is_some() || inner.stopped {
+        if inner.stopped {
             return;
         }
+        let retiring = match &inner.resolve_task {
+            Some(slot) if !slot.is_cancelled() => return,
+            _ => inner.resolve_task.take(),
+        };
+        inner.resolve_generation += 1;
+        let generation = inner.resolve_generation;
         self.activity.begin(Kind::Resolution);
         let end = ActivityEnd::for_begun(&self.activity, Kind::Resolution);
         let weak = self.weak.clone();
         inner.resolve_task = Some(TaskSlot::spawn(async move {
             let _end = end;
-            if let Some(engine) = weak.upgrade() {
-                // await point (Engine.swift:534)
-                engine.run_resolution().await;
+            if let Some(retiring) = retiring {
+                let ended = retiring.finished();
+                // Aborts the retiring round if this one is dropped first (an engine drop).
+                let _abort = AbortOnDrop(retiring);
+                ended.wait().await;
             }
+            // await point (Engine.swift:534)
+            Engine::run_resolution(weak, generation).await;
         }));
     }
 
-    async fn run_resolution(&self) {
+    /// The resolution task's body. It holds the engine only between awaits: while a host works on a request the task
+    /// owns the store, not the engine, so dropping the last `Arc<Engine>` is never blocked by a suspended host (the
+    /// drop aborts this task, which drops the request and tells the host).
+    async fn run_resolution(weak: Weak<Engine>, generation: u64) {
         loop {
             {
-                let mut inner = self.lock();
-                // The check and the `resolveTask = nil` of Swift's loop exit are one actor turn.
+                let Some(engine) = weak.upgrade() else {
+                    return;
+                };
+                let mut inner = engine.lock();
+                // The check and the `resolveTask = nil` of Swift's loop exit are one actor turn. A round that was
+                // replaced while it ended must not clear its replacement's slot.
                 if !(inner.resolve_requested && !is_task_cancelled()) {
-                    inner.resolve_task = None;
+                    if inner.resolve_generation == generation {
+                        inner.resolve_task = None;
+                    }
                     return;
                 }
                 inner.resolve_requested = false;
             }
             // await point (Engine.swift:541)
-            self.resolve_pending().await;
+            Engine::resolve_pending(&weak).await;
         }
     }
 
@@ -186,43 +216,66 @@ impl Engine {
 
     /// Port of the Mac `resolvePending`: asks the text model about look-alike pairs, at most `MAX_RESOLVE_PASSES` passes;
     /// each verdict republishes. Dedup state is persisted once, at the end, when it changed. A model that is temporarily
-    /// unavailable leaves the pairs pending for a later refresh (no retry loop).
-    async fn resolve_pending(&self) {
-        if let Some(adjudicator) = &self.adjudicator {
+    /// unavailable leaves the pairs pending for a later refresh (no retry loop). A task whose engine is gone or whose
+    /// result arrives after `stop` applies and persists nothing.
+    ///
+    /// Deliberate change for legacy engines (owner-visible, tested in `typed_worker_tests`): the round holds the
+    /// engine only between awaits. Dropping the last `Arc<Engine>` in the middle of a legacy resolution therefore ends
+    /// the round at once and persists nothing, where it used to keep the engine alive until the round finished and
+    /// then save its verdicts. The engine's own `Drop` aborts its tasks (Swift's `deinit` cancels them), and the typed
+    /// route needs the same behaviour to release a suspended host.
+    async fn resolve_pending(weak: &Weak<Engine>) {
+        let Some(mut engine) = weak.upgrade() else {
+            return;
+        };
+        if let Some(adjudicator) = &engine.adjudicator {
             let before = adjudicator.availability();
             // The availability is cached: the store's pending pairs were computed with the old value, so a change
             // re-snapshots (a model that came back has pairs to judge; one that left falls back to the rules).
             // await point (Engine.swift:561)
             let after = adjudicator.refresh_availability().await;
             if after != before {
-                let mut inner = self.lock();
+                let mut inner = engine.lock();
                 // await points (Engine.swift:562, 563): the store is synchronous in Rust.
-                inner.inference_status = self.store.inference_status();
-                let snapshot = self
-                    .store
-                    .set_inference_enabled(inner.settings.inference_enabled, self.host.clock.now());
-                self.apply(&mut inner, snapshot);
+                inner.inference_status = engine.store.inference_status();
+                let snapshot = engine.store.set_inference_enabled(
+                    inner.settings.inference_enabled,
+                    engine.host.clock.now(),
+                );
+                engine.apply(&mut inner, snapshot);
             }
         }
         // await point (Engine.swift:566)
-        self.update_inference_status();
+        engine.update_inference_status();
         let mut passes = 0;
         while passes < Engine::MAX_RESOLVE_PASSES && !is_task_cancelled() {
-            let now = self.host.clock.now();
-            // await point (Engine.swift:569): no lock is held while the model is asked.
-            let Some(updated) = self.store.resolve_pending(now).await else {
+            let now = engine.host.clock.now();
+            let store = engine.store.clone();
+            drop(engine);
+            // await point (Engine.swift:569): no lock is held, and no strong reference to the engine, while the
+            // model is asked.
+            let updated = store.resolve_pending(now).await;
+            let Some(back) = weak.upgrade() else {
+                return;
+            };
+            engine = back;
+            // No check of this task's token here: an answer that arrives after `stop` is dropped by `apply` and
+            // `persist_dedup` (both do nothing once stopped), and one that arrives after inference was switched off
+            // is dropped by the store, whose generation `set_inference_enabled` bumped. The loop condition ends
+            // the round on the next pass.
+            let Some(updated) = updated else {
                 break;
             };
             {
-                let mut inner = self.lock();
-                self.apply(&mut inner, updated);
+                let mut inner = engine.lock();
+                engine.apply(&mut inner, updated);
             }
             passes += 1;
         }
         // await points (Engine.swift:573, 574)
-        self.update_inference_status();
-        let mut inner = self.lock();
-        self.persist_dedup(&mut inner);
+        engine.update_inference_status();
+        let mut inner = engine.lock();
+        engine.persist_dedup(&mut inner);
     }
 
     fn update_inference_status(&self) {
@@ -244,6 +297,14 @@ impl Engine {
                 .store
                 .set_inference_enabled(enabled, self.host.clock.now());
             self.apply(&mut inner, snapshot);
+            // Switching inference off ends the round in flight, typed or legacy: its host is told (typed), and what
+            // it still answers is discarded by the store's generation (cancelling is cooperative, so the round ends
+            // at its next check and a fresh one replaces it, see `start_inference_resolution`). Before the typed
+            // route existed a legacy round was not cancelled here and ran on to its end; it still finishes its
+            // current model call, but starts no further pass.
+            if !enabled && let Some(task) = &inner.resolve_task {
+                task.cancel();
+            }
         }
         // await point (Engine.swift:586)
         self.resolve_now().await;

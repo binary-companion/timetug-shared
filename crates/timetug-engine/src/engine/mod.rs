@@ -73,6 +73,7 @@ use crate::command::EngineCommand;
 use crate::diagnostic::{EngineDiagnostic, Level};
 use crate::event::EngineEvent;
 use crate::host::EngineHost;
+use crate::inference::same_appointment::{BuildRequest, Mode};
 use crate::inference::text_generator_adjudicator::TextGeneratorAdjudicator;
 use crate::persistence::dedup_state_store::DedupStateStore;
 use crate::persistence::ledger_store::LedgerStore;
@@ -95,7 +96,8 @@ mod takeover;
 /// dropped and the published `EngineState::revision` only ever increases.
 pub struct Engine {
     host: EngineHost,
-    store: CalendarStore,
+    /// Shared so a resolution can keep only the store (not the engine) while a host works; see `run_resolution`.
+    store: Arc<CalendarStore>,
     adjudicator: Option<Arc<TextGeneratorAdjudicator>>,
     ledger_store: LedgerStore,
     dedup_store: DedupStateStore,
@@ -143,6 +145,8 @@ pub(crate) struct EngineInner {
     resolve_task: Option<TaskSlot>,
     /// Set when resolution is asked for; a running resolution runs once more when it is set again.
     resolve_requested: bool,
+    /// Counts the resolution tasks started; a task that ends clears `resolve_task` only while it is still the latest.
+    resolve_generation: u64,
     /// UI tick for countdowns and agenda boundaries.
     tick_task: Option<TaskSlot>,
     /// Bumped on every tick arming; a sleep from an older arming that still wakes does nothing.
@@ -214,6 +218,11 @@ impl TaskSlot {
     /// `Task.cancel()`.
     pub(crate) fn cancel(&self) {
         self.token.cancel();
+    }
+
+    /// `Task.isCancelled` for the task this slot holds.
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.token.is_cancelled()
     }
 
     /// For `Drop for Engine` (Swift's `deinit` cancels, and a dropped actor's tasks end).
@@ -352,11 +361,52 @@ impl Engine {
     /// Builds the engine and starts the task that delivers the account manager's status changes, so it must be called
     /// from within a `tokio` runtime (Swift's `init` made a `Task` too). Nothing else runs until `start`.
     pub fn new(host: EngineHost) -> Arc<Engine> {
-        Arc::new_cyclic(|weak| Engine::build(host, weak.clone()))
+        Arc::new_cyclic(|weak| Engine::build(host, weak.clone(), Mode::Legacy))
     }
 
-    fn build(host: EngineHost, weak: Weak<Engine>) -> Engine {
+    /// The construction probe has no provider metadata and therefore stays rules-only.
+    pub fn new_for_typed_probe(host: EngineHost) -> Arc<Engine> {
+        Arc::new_cyclic(|weak| Engine::build(host, weak.clone(), Mode::Typed(None)))
+    }
+
+    fn build(host: EngineHost, weak: Weak<Engine>, mode: Mode<'_>) -> Engine {
+        Self::build_with_route(host, weak, mode, |_| None)
+    }
+
+    /// Test-only staging of a typed provider. B4 (host lifetime) and B5 (generation and cache isolation) are covered
+    /// (see the `worker.rs` module docs), but the open B5 follow-ups listed there (a typed-aware cache policy and a
+    /// production revision fingerprint) must land before any production path can register one.
+    #[cfg(test)]
+    pub(crate) fn with_test_provider(
+        host: EngineHost,
+        registration: crate::inference::same_appointment::worker::Registration,
+    ) -> Arc<Engine> {
+        let descriptor = registration.descriptor();
+        let clock = host.clock.clone();
+        Arc::new_cyclic(|weak| {
+            Self::build_with_route(
+                host,
+                weak.clone(),
+                Mode::Typed(Some(&descriptor)),
+                |build| registration.adjudicator(build, clock),
+            )
+        })
+    }
+
+    fn build_with_route(
+        mut host: EngineHost,
+        weak: Weak<Engine>,
+        mode: Mode<'_>,
+        typed: impl FnOnce(BuildRequest) -> Option<Arc<dyn DuplicateAdjudicator>>,
+    ) -> Engine {
         let settings = host.settings.load();
+        let generator = host.text_generator.take();
+        let mut typed_adjudicator = None;
+        mode.route(
+            settings.inference_enabled,
+            || host.text_generator = generator,
+            |build| typed_adjudicator = typed(build),
+        );
         let launch_acknowledgement = LaunchAcknowledgement::new(host.clock.now());
         let ledger_store = LedgerStore::new(&host.data_directory, host.diagnostics.clone());
         let dedup_store = DedupStateStore::new(&host.data_directory, host.diagnostics.clone());
@@ -373,9 +423,11 @@ impl Engine {
         let store = CalendarStore::new(
             Vec::new(),
             (host.zone)(),
-            adjudicator
-                .clone()
-                .map(|adjudicator| adjudicator as Arc<dyn DuplicateAdjudicator>),
+            typed_adjudicator.or_else(|| {
+                adjudicator
+                    .clone()
+                    .map(|adjudicator| adjudicator as Arc<dyn DuplicateAdjudicator>)
+            }),
             pass_clock,
         );
 
@@ -517,6 +569,7 @@ impl Engine {
             periodic_task: None,
             resolve_task: None,
             resolve_requested: false,
+            resolve_generation: 0,
             tick_task: None,
             tick_generation: 0,
             countdown_visible: false,
@@ -529,7 +582,7 @@ impl Engine {
         };
         Engine {
             host,
-            store,
+            store: Arc::new(store),
             adjudicator,
             ledger_store,
             dedup_store,

@@ -29,6 +29,9 @@ calendar-caldav = { git = "https://github.com/binary-companion/calendar-connecto
 calendar-ical-subscription = { git = "https://github.com/binary-companion/calendar-connectors", tag = "3.0.0" }
 calendar-test-support = { git = "https://github.com/binary-companion/calendar-connectors", tag = "3.0.0" }
 
+# #135: engine-only typed decisions; no provider, fake or runtime features.
+inference-connectors = { git = "https://github.com/binary-companion/inference-connectors", tag = "0.1.0", version = "=0.1.0", default-features = false }
+
 serde = { version = "=1.0.230", default-features = false, features = ["derive", "std"] }
 serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 # The zone database: the system one on macOS and Linux, a bundled one on Windows, iOS and Android (jiff-tzdb-platform).

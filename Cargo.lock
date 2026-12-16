@@ -564,6 +564,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "inference-connectors"
+version = "0.1.0"
+source = "git+https://github.com/binary-companion/inference-connectors?tag=0.1.0#66c49ff5de3c3244948e5665105fce6ce46ae5bf"
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1008,6 +1013,7 @@ dependencies = [
  "calendar-ical-subscription",
  "calendar-microsoft",
  "calendar-test-support",
+ "inference-connectors",
  "jiff",
  "serde",
  "serde_json",

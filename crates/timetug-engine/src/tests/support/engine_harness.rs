@@ -61,6 +61,7 @@ pub(crate) fn sample_for(id: &str, starts_in: f64, duration: f64) -> CalendarEve
 /// starts; `host_settings` replaces the in-memory settings the host hands the engine (`settings` is then unused).
 #[derive(Default)]
 pub(crate) struct HarnessOptions {
+    pub(crate) typed: Option<crate::inference::same_appointment::worker::Registration>,
     pub(crate) events: Vec<CalendarEvent>,
     pub(crate) accounts: BTreeMap<String, Vec<CalendarEvent>>,
     pub(crate) failures: BTreeMap<String, SourceError>,
@@ -230,7 +231,10 @@ impl EngineHarness {
         host.clock = clock.clone() as Arc<dyn EngineClock>;
         let zone = host_zone.clone();
         host.zone = Arc::new(move || zone.get());
-        let engine = Engine::new(host);
+        let engine = match options.typed {
+            Some(registration) => Engine::with_test_provider(host, registration),
+            None => Engine::new(host),
+        };
         let mut stream = engine.events();
         let captured = emitted.clone();
         tokio::spawn(async move {
@@ -381,6 +385,10 @@ pub(crate) struct FakeEngineGenerator {
     availability_reads: LockedBox<usize>,
     /// When set, the availability read with this 1-based number waits at the gate first.
     pub(crate) availability_gate: LockedBox<Option<(usize, Arc<Gate>)>>,
+    /// When set, every `generate` call waits at the gate before it answers (a host that is still working).
+    pub(crate) generate_gate: LockedBox<Option<Arc<Gate>>>,
+    /// Calls that got past the gate and answered.
+    pub(crate) answered: LockedBox<usize>,
 }
 
 impl FakeEngineGenerator {
@@ -411,6 +419,8 @@ impl FakeEngineGenerator {
             on_call: LockedBox::new(None),
             availability_reads: LockedBox::new(0),
             availability_gate: LockedBox::new(None),
+            generate_gate: LockedBox::new(None),
+            answered: LockedBox::new(0),
         })
     }
 }
@@ -438,6 +448,10 @@ impl TextGenerator for FakeEngineGenerator {
         if let Some(hook) = self.on_call.get() {
             hook(number);
         }
+        if let Some(gate) = self.generate_gate.get() {
+            gate.wait().await;
+        }
+        self.answered.mutate(|n| *n += 1);
         match self.answer.get() {
             Some(answer) => Ok(answer),
             None => Err(Failure::Host("FakeEngineGenerator.Failure".to_string())),

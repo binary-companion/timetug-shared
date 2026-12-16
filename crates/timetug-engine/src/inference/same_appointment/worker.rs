@@ -1,0 +1,417 @@
+//! Typed same-appointment judging for the existing resolution worker (staged, test-only).
+//!
+//! This is a `DuplicateAdjudicator`, so it runs inside `CalendarStore::resolve_pending` on the engine's one bounded
+//! resolution task: the store picks the batch (at most 20 pairs per pass), the engine caps the passes, and the store
+//! discards results of a stale generation. Nothing here spawns a task or keeps a queue.
+//!
+//! Host lifetime (B4) is covered here and in `Engine::run_resolution`: stop, timeout, an engine drop and switching
+//! inference off end the wait and tell the host, and late answers are discarded.
+//!
+//! Generation and cache isolation (B5): a verdict is cached under the store's request id, which hashes the engine id
+//! (`engine_id`: decision name and version, the revision of what it answers, exact provider and model). So a typed
+//! verdict never answers a legacy engine, another model, another provider or another revision, and the persisted
+//! format is unchanged. Each request re-reads the provider: one that is no longer the eligible provider the pass
+//! started with (another model, gone remote, unavailable, even if it changed back) ends the pass with no verdicts, and
+//! an answer given under another identity is no vote. Still not production wiring (registration stays test-only).
+//!
+//! Open B5 follow-ups (not done; both must be resolved before a production registration path exists):
+//! - Typed verdicts share the existing `VerdictCache` 1000-entry cap and 7-day retention with legacy entries, and
+//!   that policy is not typed-aware, so many distinct model/revision keys can crowd out legacy entries.
+//! - The revision fingerprint (`definition_fingerprint`, `current_fingerprint`) is `#[cfg(test)]` only, so production
+//!   has no automatic cache miss when the question, choices or evidence fields change; until that becomes production
+//!   code, `REVISION` must be bumped by hand.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use async_trait::async_trait;
+use calendar_core::time::add_seconds;
+use inference_connectors::{
+    BoxFuture, DecisionOutcome, DecisionProvider, DecisionRequest, ProviderDescriptor,
+    ProviderIdentity, RequestControl, RequestError, RequestPolicy, SendRegistry,
+};
+use timetug_core::dedup::adjudication::{
+    AdjudicationRequest, AdjudicationVerdict, AdjudicatorAvailability, DuplicateAdjudicator,
+    EngineInfo, VerdictAnswer,
+};
+
+use super::{BuildRequest, DECISION, current_fingerprint, eligible};
+use crate::accounts::cancellation::{CancelToken, current_token};
+use crate::clock::{EngineClock, MonotonicAnchor};
+
+/// Revision for a change a fingerprint cannot see (what an evidence value means, how a choice is read). The question,
+/// the choices and the evidence field names are covered without it: their fingerprint is part of every typed cache
+/// identity, so editing any of those misses the cache by itself. Bump this by hand only for the former kind of change.
+pub(crate) const REVISION: u32 = 1;
+
+/// A provider handed to the engine under test.
+pub(crate) struct Registration {
+    pub(crate) provider: Arc<dyn DecisionProvider + Send + Sync>,
+    /// A stand-in for the registry, for tests that need an answer or a delay the registry would not produce.
+    #[cfg(test)]
+    pub(crate) dispatch: Option<Box<dyn Dispatch>>,
+}
+
+impl Registration {
+    pub(crate) fn descriptor(&self) -> ProviderDescriptor {
+        self.provider.descriptor()
+    }
+
+    pub(crate) fn adjudicator(
+        self,
+        build: BuildRequest,
+        clock: Arc<dyn EngineClock>,
+    ) -> Option<Arc<dyn DuplicateAdjudicator>> {
+        let provider_id = self.provider.descriptor().identity.provider_id;
+        let mut registry = SendRegistry::default();
+        registry
+            .register(Box::new(Shared(self.provider.clone())))
+            .ok()?;
+        let dispatch: Box<dyn Dispatch> = Box::new(registry);
+        #[cfg(test)]
+        let dispatch = self.dispatch.unwrap_or(dispatch);
+        Some(Arc::new(TypedAdjudicator {
+            dispatch,
+            provider: self.provider,
+            provider_id,
+            build,
+            anchor: MonotonicAnchor::capture(clock.as_ref()),
+            clock,
+        }))
+    }
+}
+
+struct Shared(Arc<dyn DecisionProvider + Send + Sync>);
+
+impl DecisionProvider for Shared {
+    fn descriptor(&self) -> ProviderDescriptor {
+        self.0.descriptor()
+    }
+
+    fn decide<'a>(
+        &'a self,
+        request: &'a inference_connectors::DecisionRequest,
+    ) -> BoxFuture<'a, DecisionOutcome> {
+        self.0.decide(request)
+    }
+}
+
+/// What a host is told for one request, and the one place it can observe it.
+///
+/// Two separate things happen when a request must not count. *Signalling* is this type: `cancelled()` completes (and
+/// stays complete) when the request ended for any reason (answered, timed out, dropped with the engine) or when the
+/// resolution task it runs in was cancelled (`stop`, or inference switched off), so a host that kept the control can
+/// stop its own work. *Invalidating* is `judge`: whatever a request returns after its task was cancelled is thrown
+/// away before the store sees it. The deadline is slept on the engine clock, the only place the engine reads time.
+struct Control {
+    clock: Arc<dyn EngineClock>,
+    anchor: MonotonicAnchor,
+    /// Cancelled when this request ends, however it ends.
+    request: CancelToken,
+    /// The resolution task's token (`stop`, a settings change), when judging runs inside one.
+    task: Option<CancelToken>,
+}
+
+impl RequestControl for Control {
+    fn cancelled(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            match &self.task {
+                Some(task) => tokio::select! {
+                    () = self.request.cancelled() => {}
+                    () = task.cancelled() => {}
+                },
+                None => self.request.cancelled().await,
+            }
+        })
+    }
+
+    fn sleep_until(&self, deadline: Instant) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            let at = self.anchor.timestamp_at(deadline);
+            if self.clock.sleep_until(at).await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        })
+    }
+}
+
+/// Tells the host its request is over when the judging future ends or is dropped (an aborted task, an engine drop).
+struct EndRequest(CancelToken);
+
+impl Drop for EndRequest {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
+/// Where one request goes. Production is the registry (which races the provider against cancellation and the
+/// deadline, and drops the provider's future); the seam lets a test deliver an answer the registry would not.
+#[async_trait]
+pub(crate) trait Dispatch: Send + Sync {
+    async fn decide(
+        &self,
+        provider_id: &str,
+        request: &DecisionRequest,
+    ) -> Result<DecisionOutcome, RequestError>;
+}
+
+#[async_trait]
+impl Dispatch for SendRegistry {
+    async fn decide(
+        &self,
+        provider_id: &str,
+        request: &DecisionRequest,
+    ) -> Result<DecisionOutcome, RequestError> {
+        SendRegistry::decide(self, provider_id, request).await
+    }
+}
+
+pub(crate) struct TypedAdjudicator {
+    dispatch: Box<dyn Dispatch>,
+    provider: Arc<dyn DecisionProvider + Send + Sync>,
+    provider_id: String,
+    build: BuildRequest,
+    clock: Arc<dyn EngineClock>,
+    anchor: MonotonicAnchor,
+}
+
+impl TypedAdjudicator {
+    #[cfg(test)]
+    pub(crate) fn with_dispatch(
+        dispatch: Box<dyn Dispatch>,
+        provider: Arc<dyn DecisionProvider + Send + Sync>,
+        build: BuildRequest,
+        clock: Arc<dyn EngineClock>,
+    ) -> TypedAdjudicator {
+        TypedAdjudicator {
+            dispatch,
+            provider_id: provider.descriptor().identity.provider_id,
+            provider,
+            build,
+            anchor: MonotonicAnchor::capture(clock.as_ref()),
+            clock,
+        }
+    }
+
+    /// Seconds one `judge` call may take in total, as for the legacy adjudicator.
+    const DEADLINE: u64 = 30;
+    /// Most requests one `judge` call sends, as for the legacy adjudicator.
+    const MAX_REQUESTS: usize = 20;
+}
+
+/// Only an exact `same`, `different` or `unsure`, answered under the identity the pass started with, is a vote.
+/// Anything else (failure, abstention, timeout, cancellation, an invalid or unknown choice, an answer from another
+/// provider or model) is a non-vote, so no verdict is cached and the pair stays pending.
+fn vote(outcome: &DecisionOutcome, expected: &ProviderIdentity) -> Option<VerdictAnswer> {
+    let DecisionOutcome::Chosen { choice, provider } = outcome else {
+        return None;
+    };
+    if provider != expected {
+        return None;
+    }
+    match choice.0.as_str() {
+        "same" => Some(VerdictAnswer::Same),
+        "different" => Some(VerdictAnswer::Different),
+        "unsure" => Some(VerdictAnswer::Unsure),
+        _ => None,
+    }
+}
+
+/// The cache identity of a typed verdict: the decision (name and version), the revision of what it answers, and the
+/// exact provider and model, each length-prefixed so no two different tuples read the same. Legacy engine ids are
+/// whatever a host names its model; this one starts with `typed:` and the cache key hashes it whole, so a typed
+/// verdict is never a legacy hit (and the reverse) unless a legacy host named its engine with this exact string.
+pub(crate) fn engine_id(identity: &ProviderIdentity) -> String {
+    engine_id_at(identity, REVISION, current_fingerprint())
+}
+
+fn engine_id_at(identity: &ProviderIdentity, revision: u32, fingerprint: u64) -> String {
+    let part = |text: &str| format!("{}:{text}", text.len());
+    format!(
+        "typed:{}:r{revision}:f{fingerprint:016x}:{}:{}",
+        part(DECISION),
+        part(&identity.provider_id),
+        part(&identity.model_id)
+    )
+}
+
+impl TypedAdjudicator {
+    /// One read of the provider: its engine and identity, or why it is unavailable.
+    fn live(&self) -> Result<(EngineInfo, ProviderIdentity), AdjudicatorAvailability> {
+        let descriptor = self.provider.descriptor();
+        if !eligible(&descriptor) {
+            return Err(AdjudicatorAvailability::Unavailable {
+                reason: "the provider is not eligible".into(),
+            });
+        }
+        let engine = EngineInfo::new(
+            engine_id(&descriptor.identity),
+            descriptor.identity.model_id.clone(),
+            true,
+        );
+        Ok((engine, descriptor.identity))
+    }
+}
+
+#[async_trait]
+impl DuplicateAdjudicator for TypedAdjudicator {
+    /// Read from the provider each time, and keyed apart from every legacy engine id so a typed verdict never shares a
+    /// cache entry with a text-generator verdict.
+    fn availability(&self) -> AdjudicatorAvailability {
+        match self.live() {
+            Ok((engine, _)) => AdjudicatorAvailability::Available(engine),
+            Err(unavailable) => unavailable,
+        }
+    }
+
+    async fn judge(&self, requests: &[AdjudicationRequest]) -> Vec<AdjudicationVerdict> {
+        match self.live() {
+            Ok((started, _)) => self.judge_as(&started, requests).await,
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// The pass is the engine the store keyed the requests with, not whatever the provider names now: if the live
+    /// identity is not exactly `keyed` (even if it changed back since), nothing is sent and nothing is returned.
+    async fn judge_as(
+        &self,
+        keyed: &EngineInfo,
+        requests: &[AdjudicationRequest],
+    ) -> Vec<AdjudicationVerdict> {
+        // What this pass is: the keyed provider and model, eligible. One read gives both the engine and the identity
+        // the answers are checked against, so they cannot disagree.
+        let Ok((started, expected)) = self.live() else {
+            return Vec::new();
+        };
+        if started != *keyed {
+            return Vec::new();
+        }
+        // The budget is kept on the engine clock, like the legacy adjudicator's.
+        let budget_end = add_seconds(self.clock.now(), Self::DEADLINE as f64);
+        let deadline = self.anchor.instant_at(budget_end);
+        let task = current_token();
+        let invalidated = || task.as_ref().is_some_and(CancelToken::is_cancelled);
+        let mut verdicts = Vec::new();
+        for pair in requests.iter().take(Self::MAX_REQUESTS) {
+            if invalidated() || self.clock.now() >= budget_end {
+                break;
+            }
+            // Evidence goes only to the provider this pass started with, still eligible. If it changed (another
+            // model, gone remote, unavailable, even if it changed back since), the pass is stale: no more evidence is
+            // sent and none of its answers count.
+            if self.availability() != AdjudicatorAvailability::Available(started.clone()) {
+                return Vec::new();
+            }
+            let request_token = CancelToken::new();
+            let _end = EndRequest(request_token.clone());
+            let control = Arc::new(Control {
+                clock: self.clock.clone(),
+                anchor: self.anchor,
+                request: request_token,
+                task: task.clone(),
+            });
+            let policy = RequestPolicy::new(deadline, control);
+            let Ok(request) = (self.build)(pair, policy) else {
+                continue;
+            };
+            let Ok(outcome) = self.dispatch.decide(&self.provider_id, &request).await else {
+                continue;
+            };
+            if let Some(answer) = vote(&outcome, &expected) {
+                verdicts.push(AdjudicationVerdict::new(pair.id.clone(), answer));
+            }
+        }
+        // Checked once more after the last answer, so no verdict of a pass whose task was cancelled (stopped, switched
+        // off) escapes, however late it landed. The check before each request keeps a cancelled pass from sending more.
+        if invalidated() {
+            // Stopped or switched off while the host worked: nothing it answered counts.
+            return Vec::new();
+        }
+        verdicts
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use inference_connectors::{ChoiceId, FailureReason, ProviderIdentity};
+
+    fn identity() -> ProviderIdentity {
+        ProviderIdentity {
+            provider_id: "fixture".into(),
+            model_id: "synthetic".into(),
+        }
+    }
+
+    fn identity_of(provider: &str, model: &str) -> ProviderIdentity {
+        ProviderIdentity {
+            provider_id: provider.into(),
+            model_id: model.into(),
+        }
+    }
+
+    fn vote_of(outcome: &DecisionOutcome) -> Option<VerdictAnswer> {
+        vote(outcome, &identity())
+    }
+
+    fn chose(id: &str) -> DecisionOutcome {
+        DecisionOutcome::Chosen {
+            choice: ChoiceId(id.into()),
+            provider: identity(),
+        }
+    }
+
+    #[test]
+    fn the_revision_and_every_part_of_the_identity_change_the_cache_identity() {
+        let at = |provider: &str, model: &str, revision| {
+            engine_id_at(
+                &ProviderIdentity {
+                    provider_id: provider.into(),
+                    model_id: model.into(),
+                },
+                revision,
+                7,
+            )
+        };
+        let base = at("p", "m", 1);
+        assert_ne!(base, at("p", "m", 2));
+        assert_ne!(base, at("q", "m", 1));
+        assert_ne!(base, at("p", "n", 1));
+        assert_ne!(at("a:b", "c", 1), at("a", "b:c", 1));
+        assert!(
+            base.contains(DECISION),
+            "the decision name and version are in it"
+        );
+        assert_eq!(
+            engine_id(&identity()),
+            engine_id_at(&identity(), REVISION, current_fingerprint())
+        );
+        assert_ne!(base, engine_id_at(&identity_of("p", "m"), 1, 8));
+    }
+
+    #[test]
+    fn each_exact_choice_maps_to_its_own_answer() {
+        assert_eq!(vote_of(&chose("same")), Some(VerdictAnswer::Same));
+        assert_eq!(vote_of(&chose("different")), Some(VerdictAnswer::Different));
+        assert_eq!(vote_of(&chose("unsure")), Some(VerdictAnswer::Unsure));
+    }
+
+    #[test]
+    fn anything_else_is_not_a_vote() {
+        for id in ["", "SAME", "same ", "Unsure", "merge", "different\n"] {
+            assert_eq!(vote_of(&chose(id)), None, "{id:?}");
+        }
+        let non_choices = [
+            DecisionOutcome::Abstained {
+                provider: identity(),
+            },
+            DecisionOutcome::Failed {
+                reason: FailureReason::TimedOut,
+                provider: Some(identity()),
+            },
+        ];
+        for outcome in non_choices {
+            assert_eq!(vote_of(&outcome), None, "{outcome:?}");
+        }
+    }
+}

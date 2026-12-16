@@ -14,6 +14,10 @@ This page records which licences apply to the code in the artifacts of this repo
 
 `cargo deny list` and `cargo metadata` (checked 2026-11-15, Cargo.lock at UniFFI 0.32.2) show no other licence than these. The one crate that offers a copyleft option, `r-efi` (`MIT OR Apache-2.0 OR LGPL-2.1-or-later`), is used under MIT or Apache-2.0, and links on no platform the engine ships on. Nothing in the tree is GPL, LGPL or AGPL only. The C interface library `timetug-engine-c`, and so the .NET package and the Windows app, link no UniFFI crate (`cargo tree -p timetug-engine-c` has none); the Windows package still carries the full notices file, which lists them, because it is one file for both libraries.
 
+## Typed decision dependency (#135)
+
+Use `inference-connectors` 0.1.0 in `timetug-engine` only, for its validated decision and choice types rather than duplicating the protocol in TimeTug. TimeTug defines the appointment question and choices. The [released source](https://github.com/binary-companion/inference-connectors/tree/66c49ff5de3c3244948e5665105fce6ce46ae5bf) is MIT; the generated notices include its `LICENSE` for both library trees. No optional features are enabled and the crate adds no transitive dependencies.
+
 ## The owner's decision
 
 On 2026-11-15 the owner accepted UniFFI's MPL-2.0 licence for the shipped apps ("Yes, I accept [uniffi's MPL-2.0] license. Make sure that if the license needs to be referenced in my source somewhere, it's properly referenced"). `deny.toml` records it next to the per-crate exceptions. Any other crate under MPL-2.0 or another copyleft licence is a new decision.

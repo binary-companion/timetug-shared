@@ -42,7 +42,8 @@ EXTERNAL = {
 }
 # External crates allowed in particular workspace crates only: uniffi is for the bindings crate (phase 5 adds it).
 # jiff is the engine's alone (its host zone lookup); every other crate reaches time through calendar-core's Timestamp and Zone.
-EXTERNAL_ONLY_IN = {'uniffi': {'timetug-engine-ffi'}, 'jiff': {'timetug-engine'}}
+EXTERNAL_ONLY_IN = {'uniffi': {'timetug-engine-ffi'}, 'jiff': {'timetug-engine'},
+                    'inference-connectors': {'timetug-engine'}}
 
 
 def check(metadata):

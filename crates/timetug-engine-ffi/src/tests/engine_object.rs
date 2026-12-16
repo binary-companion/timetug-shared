@@ -861,3 +861,76 @@ fn dropping_the_engine_without_shutdown_stops_it() {
     std::thread::sleep(Duration::from_millis(150));
     assert_eq!(observed.calls.load(Ordering::SeqCst), calls);
 }
+
+struct CountingText(AtomicUsize);
+
+#[async_trait]
+impl crate::host::text_generator::TextGenerator for CountingText {
+    async fn availability(&self) -> crate::values::host::TextGeneratorAvailability {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        crate::values::host::TextGeneratorAvailability::TemporarilyUnavailable {
+            reason: "probe".into(),
+        }
+    }
+
+    async fn generate(&self, _: String, _: String) -> Result<String, HostError> {
+        panic!("unexpected generation")
+    }
+}
+
+fn counting_host(generator: &Arc<CountingText>) -> EngineHostInterfaces {
+    let mut settings = MemorySettings::default().load();
+    settings.inference_enabled = true;
+    let mut host = interfaces(Arc::new(MemorySettings(Mutex::new(Some(settings)))));
+    host.text_generator = Some(generator.clone());
+    host
+}
+
+#[test]
+fn legacy_construction_calls_the_original_generator() {
+    let dir = TempDir::new("legacy-construction");
+    let generator = Arc::new(CountingText(AtomicUsize::new(0)));
+    let engine = Engine::new(
+        config(&dir.0),
+        counting_host(&generator),
+        Arc::new(Recorder(Arc::new(Observed::default()))),
+    )
+    .unwrap();
+    block_on(engine.start());
+    assert!(generator.0.load(Ordering::SeqCst) > 0);
+    engine.shutdown();
+}
+
+#[test]
+fn typed_construction_owns_the_callback_and_never_calls_legacy() {
+    struct Fake(Arc<AtomicUsize>);
+    impl crate::engine::TypedAdjudicator for Fake {
+        fn probe(&self) -> bool {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            true
+        }
+    }
+    let dir = TempDir::new("typed-construction");
+    let generator = Arc::new(CountingText(AtomicUsize::new(0)));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let typed = Arc::new(Fake(calls.clone()));
+    let weak = Arc::downgrade(&typed);
+    let engine = Engine::new_with_typed_adjudicator(
+        config(&dir.0),
+        counting_host(&generator),
+        Arc::new(Recorder(Arc::new(Observed::default()))),
+        typed,
+    )
+    .unwrap();
+    assert!(weak.upgrade().is_some());
+    block_on(engine.start());
+    assert_eq!(
+        engine.current_summary().inference_status,
+        InferenceStatus::NoEngine
+    );
+    engine.shutdown();
+    drop(engine);
+    assert!(weak.upgrade().is_none());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(generator.0.load(Ordering::SeqCst), 0);
+}
