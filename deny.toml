@@ -110,6 +110,7 @@ allow = [
     "idna",
     "idna_adapter",
     "indexmap",
+    "inference-connectors@0.1.0",
     "itoa",
     "jiff",
     "jiff-core",
@@ -187,7 +188,7 @@ allow = [
 ]
 
 [sources]
-# The connector library is the only git dependency (pinned by revision in Cargo.toml).
+# Only the two connector repositories, pinned by tag and locked to a commit.
 unknown-registry = "deny"
 unknown-git = "deny"
-allow-git = ["https://github.com/binary-companion/calendar-connectors"]
+allow-git = ["https://github.com/binary-companion/calendar-connectors", "https://github.com/binary-companion/inference-connectors"]

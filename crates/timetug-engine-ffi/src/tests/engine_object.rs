@@ -903,15 +903,17 @@ fn legacy_construction_calls_the_original_generator() {
 
 #[test]
 fn typed_construction_owns_the_callback_and_never_calls_legacy() {
-    struct Fake;
+    struct Fake(Arc<AtomicUsize>);
     impl crate::engine::TypedAdjudicator for Fake {
         fn probe(&self) -> bool {
+            self.0.fetch_add(1, Ordering::SeqCst);
             true
         }
     }
     let dir = TempDir::new("typed-construction");
     let generator = Arc::new(CountingText(AtomicUsize::new(0)));
-    let typed = Arc::new(Fake);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let typed = Arc::new(Fake(calls.clone()));
     let weak = Arc::downgrade(&typed);
     let engine = Engine::new_with_typed_adjudicator(
         config(&dir.0),
@@ -929,5 +931,6 @@ fn typed_construction_owns_the_callback_and_never_calls_legacy() {
     engine.shutdown();
     drop(engine);
     assert!(weak.upgrade().is_none());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
     assert_eq!(generator.0.load(Ordering::SeqCst), 0);
 }
