@@ -73,6 +73,7 @@ use crate::command::EngineCommand;
 use crate::diagnostic::{EngineDiagnostic, Level};
 use crate::event::EngineEvent;
 use crate::host::EngineHost;
+use crate::inference::same_appointment::Mode;
 use crate::inference::text_generator_adjudicator::TextGeneratorAdjudicator;
 use crate::persistence::dedup_state_store::DedupStateStore;
 use crate::persistence::ledger_store::LedgerStore;
@@ -352,17 +353,22 @@ impl Engine {
     /// Builds the engine and starts the task that delivers the account manager's status changes, so it must be called
     /// from within a `tokio` runtime (Swift's `init` made a `Task` too). Nothing else runs until `start`.
     pub fn new(host: EngineHost) -> Arc<Engine> {
-        Arc::new_cyclic(|weak| Engine::build(host, weak.clone()))
+        Arc::new_cyclic(|weak| Engine::build(host, weak.clone(), Mode::Legacy))
     }
 
-    /// Construction-only probe. Exclude legacy inference before any engine tasks exist.
-    pub fn new_for_typed_probe(mut host: EngineHost) -> Arc<Engine> {
-        host.text_generator = None;
-        Self::new(host)
+    /// The construction probe has no provider metadata and therefore stays rules-only.
+    pub fn new_for_typed_probe(host: EngineHost) -> Arc<Engine> {
+        Arc::new_cyclic(|weak| Engine::build(host, weak.clone(), Mode::Typed(None)))
     }
 
-    fn build(host: EngineHost, weak: Weak<Engine>) -> Engine {
+    fn build(mut host: EngineHost, weak: Weak<Engine>, mode: Mode<'_>) -> Engine {
         let settings = host.settings.load();
+        let generator = host.text_generator.take();
+        mode.route(
+            settings.inference_enabled,
+            || host.text_generator = generator,
+            |_| {},
+        );
         let launch_acknowledgement = LaunchAcknowledgement::new(host.clock.now());
         let ledger_store = LedgerStore::new(&host.data_directory, host.diagnostics.clone());
         let dedup_store = DedupStateStore::new(&host.data_directory, host.diagnostics.clone());
