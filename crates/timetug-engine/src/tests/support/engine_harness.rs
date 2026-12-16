@@ -61,6 +61,7 @@ pub(crate) fn sample_for(id: &str, starts_in: f64, duration: f64) -> CalendarEve
 /// starts; `host_settings` replaces the in-memory settings the host hands the engine (`settings` is then unused).
 #[derive(Default)]
 pub(crate) struct HarnessOptions {
+    pub(crate) typed: Option<crate::inference::same_appointment::worker::Registration>,
     pub(crate) events: Vec<CalendarEvent>,
     pub(crate) accounts: BTreeMap<String, Vec<CalendarEvent>>,
     pub(crate) failures: BTreeMap<String, SourceError>,
@@ -230,7 +231,10 @@ impl EngineHarness {
         host.clock = clock.clone() as Arc<dyn EngineClock>;
         let zone = host_zone.clone();
         host.zone = Arc::new(move || zone.get());
-        let engine = Engine::new(host);
+        let engine = match options.typed {
+            Some(registration) => Engine::with_test_provider(host, registration),
+            None => Engine::new(host),
+        };
         let mut stream = engine.events();
         let captured = emitted.clone();
         tokio::spawn(async move {

@@ -14,7 +14,7 @@ pub(crate) enum Mode<'a> {
 
 /// Only the eligible continuation gets a request builder. It can check the cache
 /// first without constructing any evidence on a hit.
-type BuildRequest =
+pub(crate) type BuildRequest =
     fn(&AdjudicationRequest, RequestPolicy) -> Result<DecisionRequest, RequestError>;
 
 fn request(
@@ -40,6 +40,14 @@ fn request(
     Ok(request)
 }
 
+/// Only an available on-device provider that supports this decision (or declares no restriction) may see evidence.
+pub(crate) fn eligible(provider: &ProviderDescriptor) -> bool {
+    matches!(provider.availability, Availability::Available)
+        && matches!(provider.execution, ExecutionLocation::OnDevice)
+        && (provider.supported.is_empty()
+            || provider.supported.iter().any(|id| id.as_str() == DECISION))
+}
+
 impl Mode<'_> {
     pub(crate) fn route(
         self,
@@ -49,15 +57,7 @@ impl Mode<'_> {
     ) {
         match self {
             Self::Legacy => legacy(),
-            Self::Typed(Some(provider))
-                if enabled
-                    && matches!(provider.availability, Availability::Available)
-                    && matches!(provider.execution, ExecutionLocation::OnDevice)
-                    && (provider.supported.is_empty()
-                        || provider.supported.iter().any(|id| id.as_str() == DECISION)) =>
-            {
-                typed(request)
-            }
+            Self::Typed(Some(provider)) if enabled && eligible(provider) => typed(request),
             Self::Typed(_) => (),
         }
     }
@@ -140,3 +140,7 @@ mod tests {
 
 #[cfg(test)]
 mod routing_tests;
+
+// Test-only until host lifetime (B4) and generation/cache isolation (B5) exist.
+#[cfg(test)]
+pub(crate) mod worker;

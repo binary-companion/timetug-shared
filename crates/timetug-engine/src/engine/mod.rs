@@ -73,7 +73,7 @@ use crate::command::EngineCommand;
 use crate::diagnostic::{EngineDiagnostic, Level};
 use crate::event::EngineEvent;
 use crate::host::EngineHost;
-use crate::inference::same_appointment::Mode;
+use crate::inference::same_appointment::{BuildRequest, Mode};
 use crate::inference::text_generator_adjudicator::TextGeneratorAdjudicator;
 use crate::persistence::dedup_state_store::DedupStateStore;
 use crate::persistence::ledger_store::LedgerStore;
@@ -361,13 +361,42 @@ impl Engine {
         Arc::new_cyclic(|weak| Engine::build(host, weak.clone(), Mode::Typed(None)))
     }
 
-    fn build(mut host: EngineHost, weak: Weak<Engine>, mode: Mode<'_>) -> Engine {
+    fn build(host: EngineHost, weak: Weak<Engine>, mode: Mode<'_>) -> Engine {
+        Self::build_with_route(host, weak, mode, |_| None)
+    }
+
+    /// Test-only staging of a typed provider: B4 (host lifetime) and B5 (generation and cache isolation) must land
+    /// before any production path can register one.
+    #[cfg(test)]
+    pub(crate) fn with_test_provider(
+        host: EngineHost,
+        registration: crate::inference::same_appointment::worker::Registration,
+    ) -> Arc<Engine> {
+        let descriptor = registration.descriptor();
+        let clock = host.clock.clone();
+        Arc::new_cyclic(|weak| {
+            Self::build_with_route(
+                host,
+                weak.clone(),
+                Mode::Typed(Some(&descriptor)),
+                |build| registration.adjudicator(build, clock),
+            )
+        })
+    }
+
+    fn build_with_route(
+        mut host: EngineHost,
+        weak: Weak<Engine>,
+        mode: Mode<'_>,
+        typed: impl FnOnce(BuildRequest) -> Option<Arc<dyn DuplicateAdjudicator>>,
+    ) -> Engine {
         let settings = host.settings.load();
         let generator = host.text_generator.take();
+        let mut typed_adjudicator = None;
         mode.route(
             settings.inference_enabled,
             || host.text_generator = generator,
-            |_| {},
+            |build| typed_adjudicator = typed(build),
         );
         let launch_acknowledgement = LaunchAcknowledgement::new(host.clock.now());
         let ledger_store = LedgerStore::new(&host.data_directory, host.diagnostics.clone());
@@ -385,9 +414,11 @@ impl Engine {
         let store = CalendarStore::new(
             Vec::new(),
             (host.zone)(),
-            adjudicator
-                .clone()
-                .map(|adjudicator| adjudicator as Arc<dyn DuplicateAdjudicator>),
+            typed_adjudicator.or_else(|| {
+                adjudicator
+                    .clone()
+                    .map(|adjudicator| adjudicator as Arc<dyn DuplicateAdjudicator>)
+            }),
             pass_clock,
         );
 
