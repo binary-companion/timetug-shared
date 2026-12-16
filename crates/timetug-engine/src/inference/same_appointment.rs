@@ -53,7 +53,8 @@ impl Mode<'_> {
                 if enabled
                     && matches!(provider.availability, Availability::Available)
                     && matches!(provider.execution, ExecutionLocation::OnDevice)
-                    && provider.supported.iter().any(|id| id.as_str() == DECISION) =>
+                    && (provider.supported.is_empty()
+                        || provider.supported.iter().any(|id| id.as_str() == DECISION)) =>
             {
                 typed(request)
             }

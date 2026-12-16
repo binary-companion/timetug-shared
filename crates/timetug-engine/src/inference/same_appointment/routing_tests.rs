@@ -56,8 +56,8 @@ fn local() -> ProviderDescriptor {
 #[derive(Default)]
 struct Calls {
     legacy: usize,
-    cache: usize,
-    sent: Vec<DecisionRequest>,
+    continuations: usize,
+    built: Vec<DecisionRequest>,
 }
 
 fn exercise(mode: Mode<'_>, enabled: bool, pair: &AdjudicationRequest) -> Calls {
@@ -66,16 +66,27 @@ fn exercise(mode: Mode<'_>, enabled: bool, pair: &AdjudicationRequest) -> Calls 
         enabled,
         || calls.legacy += 1,
         |build| {
-            calls.cache += 1;
+            calls.continuations += 1;
             let policy = RequestPolicy::new(Instant::now(), Arc::new(super::tests::Idle));
-            calls.sent.push(build(pair, policy).unwrap());
+            calls.built.push(build(pair, policy).unwrap());
         },
     );
     calls
 }
 
 #[test]
-fn opt_in_never_falls_back_or_touches_cache_when_ineligible() {
+fn unrestricted_on_device_provider_builds_typed_request() {
+    let mut unrestricted = local();
+    unrestricted.supported.clear();
+    let calls = exercise(Mode::Typed(Some(&unrestricted)), true, &pair("synthetic A"));
+    assert_eq!(
+        (calls.legacy, calls.continuations, calls.built.len()),
+        (0, 1, 1)
+    );
+}
+
+#[test]
+fn opt_in_never_falls_back_or_builds_when_ineligible() {
     let pair = pair("synthetic A");
     let local = local();
     let mut unavailable = local.clone();
@@ -87,7 +98,7 @@ fn opt_in_never_falls_back_or_touches_cache_when_ineligible() {
         provider_hostname: "remote.invalid".into(),
     };
     let mut unsupported = local.clone();
-    unsupported.supported.clear();
+    unsupported.supported = vec![DecisionId::parse("timetug.unrelated.v1").unwrap()];
     for (enabled, descriptor) in [
         (false, Some(&local)),
         (true, None),
@@ -96,17 +107,26 @@ fn opt_in_never_falls_back_or_touches_cache_when_ineligible() {
         (true, Some(&unsupported)),
     ] {
         let calls = exercise(Mode::Typed(descriptor), enabled, &pair);
-        assert_eq!((calls.legacy, calls.cache, calls.sent.len()), (0, 0, 0));
+        assert_eq!(
+            (calls.legacy, calls.continuations, calls.built.len()),
+            (0, 0, 0)
+        );
     }
     let legacy = exercise(Mode::Legacy, true, &pair);
-    assert_eq!((legacy.legacy, legacy.cache, legacy.sent.len()), (1, 0, 0));
+    assert_eq!(
+        (legacy.legacy, legacy.continuations, legacy.built.len()),
+        (1, 0, 0)
+    );
     let typed = exercise(Mode::Typed(Some(&local)), true, &pair);
-    assert_eq!((typed.legacy, typed.cache, typed.sent.len()), (0, 1, 1));
+    assert_eq!(
+        (typed.legacy, typed.continuations, typed.built.len()),
+        (0, 1, 1)
+    );
 }
 
 fn capture(pair: &AdjudicationRequest) -> DecisionRequest {
     exercise(Mode::Typed(Some(&local())), true, pair)
-        .sent
+        .built
         .pop()
         .unwrap()
 }
