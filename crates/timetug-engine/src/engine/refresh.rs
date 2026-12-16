@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use calendar_core::time::add_seconds;
 use timetug_core::dedup::adjudication::DuplicateAdjudicator;
@@ -148,17 +148,21 @@ impl Engine {
         let weak = self.weak.clone();
         inner.resolve_task = Some(TaskSlot::spawn(async move {
             let _end = end;
-            if let Some(engine) = weak.upgrade() {
-                // await point (Engine.swift:534)
-                engine.run_resolution().await;
-            }
+            // await point (Engine.swift:534)
+            Engine::run_resolution(weak).await;
         }));
     }
 
-    async fn run_resolution(&self) {
+    /// The resolution task's body. It holds the engine only between awaits: while a host works on a request the task
+    /// owns the store, not the engine, so dropping the last `Arc<Engine>` is never blocked by a suspended host (the
+    /// drop aborts this task, which drops the request and tells the host).
+    async fn run_resolution(weak: Weak<Engine>) {
         loop {
             {
-                let mut inner = self.lock();
+                let Some(engine) = weak.upgrade() else {
+                    return;
+                };
+                let mut inner = engine.lock();
                 // The check and the `resolveTask = nil` of Swift's loop exit are one actor turn.
                 if !(inner.resolve_requested && !is_task_cancelled()) {
                     inner.resolve_task = None;
@@ -167,7 +171,7 @@ impl Engine {
                 inner.resolve_requested = false;
             }
             // await point (Engine.swift:541)
-            self.resolve_pending().await;
+            Engine::resolve_pending(&weak).await;
         }
     }
 
@@ -186,43 +190,57 @@ impl Engine {
 
     /// Port of the Mac `resolvePending`: asks the text model about look-alike pairs, at most `MAX_RESOLVE_PASSES` passes;
     /// each verdict republishes. Dedup state is persisted once, at the end, when it changed. A model that is temporarily
-    /// unavailable leaves the pairs pending for a later refresh (no retry loop).
-    async fn resolve_pending(&self) {
-        if let Some(adjudicator) = &self.adjudicator {
+    /// unavailable leaves the pairs pending for a later refresh (no retry loop). A task whose engine is gone or whose
+    /// result arrives after `stop` applies and persists nothing.
+    async fn resolve_pending(weak: &Weak<Engine>) {
+        let Some(mut engine) = weak.upgrade() else {
+            return;
+        };
+        if let Some(adjudicator) = &engine.adjudicator {
             let before = adjudicator.availability();
             // The availability is cached: the store's pending pairs were computed with the old value, so a change
             // re-snapshots (a model that came back has pairs to judge; one that left falls back to the rules).
             // await point (Engine.swift:561)
             let after = adjudicator.refresh_availability().await;
             if after != before {
-                let mut inner = self.lock();
+                let mut inner = engine.lock();
                 // await points (Engine.swift:562, 563): the store is synchronous in Rust.
-                inner.inference_status = self.store.inference_status();
-                let snapshot = self
-                    .store
-                    .set_inference_enabled(inner.settings.inference_enabled, self.host.clock.now());
-                self.apply(&mut inner, snapshot);
+                inner.inference_status = engine.store.inference_status();
+                let snapshot = engine.store.set_inference_enabled(
+                    inner.settings.inference_enabled,
+                    engine.host.clock.now(),
+                );
+                engine.apply(&mut inner, snapshot);
             }
         }
         // await point (Engine.swift:566)
-        self.update_inference_status();
+        engine.update_inference_status();
         let mut passes = 0;
         while passes < Engine::MAX_RESOLVE_PASSES && !is_task_cancelled() {
-            let now = self.host.clock.now();
-            // await point (Engine.swift:569): no lock is held while the model is asked.
-            let Some(updated) = self.store.resolve_pending(now).await else {
+            let now = engine.host.clock.now();
+            let store = engine.store.clone();
+            drop(engine);
+            // await point (Engine.swift:569): no lock is held, and no strong reference to the engine, while the
+            // model is asked.
+            let updated = store.resolve_pending(now).await;
+            let Some(back) = weak.upgrade() else {
+                return;
+            };
+            engine = back;
+            // Stopped (or switched off) while the host worked: the answer is not applied.
+            let Some(updated) = updated.filter(|_| !is_task_cancelled()) else {
                 break;
             };
             {
-                let mut inner = self.lock();
-                self.apply(&mut inner, updated);
+                let mut inner = engine.lock();
+                engine.apply(&mut inner, updated);
             }
             passes += 1;
         }
         // await points (Engine.swift:573, 574)
-        self.update_inference_status();
-        let mut inner = self.lock();
-        self.persist_dedup(&mut inner);
+        engine.update_inference_status();
+        let mut inner = engine.lock();
+        engine.persist_dedup(&mut inner);
     }
 
     fn update_inference_status(&self) {
@@ -244,6 +262,12 @@ impl Engine {
                 .store
                 .set_inference_enabled(enabled, self.host.clock.now());
             self.apply(&mut inner, snapshot);
+            // Switching inference off ends the round in flight: its host is told, and what it still answers is
+            // already discarded by the store's generation (cancelling is cooperative, so the round ends at its
+            // next check and the join below returns).
+            if !enabled && let Some(task) = &inner.resolve_task {
+                task.cancel();
+            }
         }
         // await point (Engine.swift:586)
         self.resolve_now().await;

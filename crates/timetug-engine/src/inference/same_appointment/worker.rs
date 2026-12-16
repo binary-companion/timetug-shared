@@ -4,8 +4,9 @@
 //! resolution task: the store picks the batch (at most 20 pairs per pass), the engine caps the passes, and the store
 //! discards results of a stale generation. Nothing here spawns a task or keeps a queue.
 //!
-//! Not production wiring: host lifetime (B4) and generation/cache isolation (B5) must exist before a provider can be
-//! registered outside tests.
+//! Host lifetime (B4) is covered here and in `Engine::run_resolution`: stop, timeout, an engine drop and switching
+//! inference off end the wait and tell the host, and late answers are discarded. Still not production wiring: generation
+//! and cache isolation across configurations (B5) must exist before a provider can be registered outside tests.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -22,6 +23,7 @@ use timetug_core::dedup::adjudication::{
 };
 
 use super::{BuildRequest, DECISION, eligible};
+use crate::accounts::cancellation::{CancelToken, current_token};
 use crate::clock::{EngineClock, MonotonicAnchor};
 
 /// A provider handed to the engine under test.
@@ -70,16 +72,33 @@ impl DecisionProvider for Shared {
     }
 }
 
-/// Cancellation is by dropping the judging future (the engine aborts its resolution task); the deadline is slept on
-/// the engine clock, the only place the engine reads time.
+/// What a host is told for one request, and the one place it can observe it.
+///
+/// Two separate things happen when a request must not count. *Signalling* is this type: `cancelled()` completes (and
+/// stays complete) when the request ended for any reason (answered, timed out, dropped with the engine) or when the
+/// resolution task it runs in was cancelled (`stop`, or inference switched off), so a host that kept the control can
+/// stop its own work. *Invalidating* is `judge`: whatever a request returns after its task was cancelled is thrown
+/// away before the store sees it. The deadline is slept on the engine clock, the only place the engine reads time.
 struct Control {
     clock: Arc<dyn EngineClock>,
     anchor: MonotonicAnchor,
+    /// Cancelled when this request ends, however it ends.
+    request: CancelToken,
+    /// The resolution task's token (`stop`, a settings change), when judging runs inside one.
+    task: Option<CancelToken>,
 }
 
 impl RequestControl for Control {
     fn cancelled(&self) -> BoxFuture<'_, ()> {
-        Box::pin(std::future::pending())
+        Box::pin(async move {
+            match &self.task {
+                Some(task) => tokio::select! {
+                    () = self.request.cancelled() => {}
+                    () = task.cancelled() => {}
+                },
+                None => self.request.cancelled().await,
+            }
+        })
     }
 
     fn sleep_until(&self, deadline: Instant) -> BoxFuture<'_, ()> {
@@ -89,6 +108,15 @@ impl RequestControl for Control {
                 std::future::pending::<()>().await;
             }
         })
+    }
+}
+
+/// Tells the host its request is over when the judging future ends or is dropped (an aborted task, an engine drop).
+struct EndRequest(CancelToken);
+
+impl Drop for EndRequest {
+    fn drop(&mut self) {
+        self.0.cancel();
     }
 }
 
@@ -150,25 +178,38 @@ impl DuplicateAdjudicator for TypedAdjudicator {
         // The budget is kept on the engine clock, like the legacy adjudicator's.
         let budget_end = add_seconds(self.clock.now(), Self::DEADLINE as f64);
         let deadline = self.anchor.instant_at(budget_end);
-        let control = Arc::new(Control {
-            clock: self.clock.clone(),
-            anchor: self.anchor,
-        });
+        let task = current_token();
+        let invalidated = || task.as_ref().is_some_and(CancelToken::is_cancelled);
         let mut verdicts = Vec::new();
         for pair in requests.iter().take(Self::MAX_REQUESTS) {
-            if self.clock.now() >= budget_end {
+            if invalidated() || self.clock.now() >= budget_end {
                 break;
             }
-            let policy = RequestPolicy::new(deadline, control.clone());
+            let request_token = CancelToken::new();
+            let _end = EndRequest(request_token.clone());
+            let control = Arc::new(Control {
+                clock: self.clock.clone(),
+                anchor: self.anchor,
+                request: request_token,
+                task: task.clone(),
+            });
+            let policy = RequestPolicy::new(deadline, control);
             let Ok(request) = (self.build)(pair, policy) else {
                 continue;
             };
             let Ok(outcome) = self.registry.decide(&self.provider_id, &request).await else {
                 continue;
             };
+            if invalidated() {
+                break;
+            }
             if let Some(answer) = vote(&outcome) {
                 verdicts.push(AdjudicationVerdict::new(pair.id.clone(), answer));
             }
+        }
+        if invalidated() {
+            // Stopped or switched off while the host worked: nothing it answered counts.
+            return Vec::new();
         }
         verdicts
     }

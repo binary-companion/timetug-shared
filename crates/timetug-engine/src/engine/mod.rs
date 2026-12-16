@@ -96,7 +96,8 @@ mod takeover;
 /// dropped and the published `EngineState::revision` only ever increases.
 pub struct Engine {
     host: EngineHost,
-    store: CalendarStore,
+    /// Shared so a resolution can keep only the store (not the engine) while a host works; see `run_resolution`.
+    store: Arc<CalendarStore>,
     adjudicator: Option<Arc<TextGeneratorAdjudicator>>,
     ledger_store: LedgerStore,
     dedup_store: DedupStateStore,
@@ -572,7 +573,7 @@ impl Engine {
         };
         Engine {
             host,
-            store,
+            store: Arc::new(store),
             adjudicator,
             ledger_store,
             dedup_store,

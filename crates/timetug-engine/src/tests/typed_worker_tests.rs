@@ -8,6 +8,7 @@ use calendar_core::model::CalendarEvent;
 use inference_connectors::{
     Availability, BoxFuture, ChoiceId, DecisionId, DecisionOutcome, DecisionProvider,
     DecisionRequest, ExecutionLocation, FailureReason, ProviderDescriptor, ProviderIdentity,
+    RequestControl,
 };
 use timetug_core::InferenceStatus;
 
@@ -43,6 +44,33 @@ struct Fake {
     evidence: LockedBox<Vec<String>>,
     /// The engine clock a request advances (by the seconds) while it is being answered, once.
     advance_once: LockedBox<Option<(Arc<ManualClock>, f64)>>,
+    /// A cooperative host keeps the control for its own background work and stops that work when told; a
+    /// non-cooperative one never looks. (The registry drops the provider future on cancellation, so a signal inside
+    /// that future is never seen: only a kept control can observe it.)
+    cooperative: LockedBox<bool>,
+    saw_cancel: Arc<LockedBox<bool>>,
+    in_flight: LockedBox<usize>,
+    max_in_flight: LockedBox<usize>,
+    /// The control of the latest request, which a host that kept it could still observe after the request ended.
+    control: LockedBox<Option<Arc<dyn RequestControl>>>,
+}
+
+/// Counts a request as outstanding until its future is dropped or finished.
+struct InFlight<'a>(&'a Fake);
+
+impl<'a> InFlight<'a> {
+    fn begin(fake: &'a Fake) -> Self {
+        fake.in_flight.mutate(|n| *n += 1);
+        let now = fake.in_flight.get();
+        fake.max_in_flight.mutate(|max| *max = (*max).max(now));
+        InFlight(fake)
+    }
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.0.in_flight.mutate(|n| *n -= 1);
+    }
 }
 
 impl Fake {
@@ -54,6 +82,11 @@ impl Fake {
             requests: LockedBox::new(0),
             evidence: LockedBox::new(Vec::new()),
             advance_once: LockedBox::new(None),
+            cooperative: LockedBox::new(false),
+            saw_cancel: Arc::new(LockedBox::new(false)),
+            in_flight: LockedBox::new(0),
+            max_in_flight: LockedBox::new(0),
+            control: LockedBox::new(None),
         })
     }
 
@@ -65,6 +98,11 @@ impl Fake {
             requests: LockedBox::new(0),
             evidence: LockedBox::new(Vec::new()),
             advance_once: LockedBox::new(None),
+            cooperative: LockedBox::new(false),
+            saw_cancel: Arc::new(LockedBox::new(false)),
+            in_flight: LockedBox::new(0),
+            max_in_flight: LockedBox::new(0),
+            control: LockedBox::new(None),
         })
     }
 
@@ -85,7 +123,19 @@ impl DecisionProvider for Fake {
         let texts: Vec<String> = request.evidence.iter().map(|e| e.0.clone()).collect();
         self.evidence.mutate(|all| all.extend(texts));
         let advance = self.advance_once.mutate(Option::take);
+        let control = request.policy.control.clone();
+        self.control.set(Some(control.clone()));
+        if self.cooperative.get() {
+            let seen = self.saw_cancel.clone();
+            let kept = control.clone();
+            tokio::spawn(async move {
+                kept.cancelled().await;
+                seen.set(true);
+            });
+        }
+        let in_flight = InFlight::begin(self);
         Box::pin(async move {
+            let _in_flight = in_flight;
             if let Some((clock, seconds)) = advance {
                 clock.advance_now(seconds);
             }
@@ -374,4 +424,127 @@ async fn paused_runtime_time_alone_does_not_spend_the_budget() {
     assert!(!h.engine.activity().is_idle(), "still waiting on the host");
     gate.open().await;
     h.wait_for_state(|s| s.events.len() == 1).await;
+}
+
+/// Drives a future once without waiting: whether it is already complete.
+fn is_ready(future: BoxFuture<'_, ()>) -> bool {
+    use std::task::{Context, Poll, Waker};
+    let mut future = future;
+    matches!(
+        future
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Ready(())
+    )
+}
+
+async fn suspended(cooperative: bool) -> (Arc<Fake>, Arc<Gate>, EngineHarness) {
+    let gate = Arc::new(Gate::new());
+    let fake = Fake::gated(chose("same"), &gate);
+    fake.cooperative.set(cooperative);
+    let h = run(&fake, 2, None, true).await;
+    h.wait_until("the suspended request", || gate.is_waiting_now())
+        .await;
+    (fake, gate, h)
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn stop_signals_a_cooperative_host_and_discards_its_late_answer() {
+    let (fake, gate, h) = suspended(true).await;
+    h.engine.send(EngineCommand::Stop).await;
+    h.wait_until("the host to be told", || fake.saw_cancel.get())
+        .await;
+    h.wait_until("no request outstanding", || fake.in_flight.get() == 0)
+        .await;
+    let revision = h.engine.current_state().revision;
+    gate.open().await;
+    gate.open().await; // repeated completion is harmless
+    h.wait_until("idle", || h.engine.activity().is_idle()).await;
+    assert_eq!(h.engine.current_state().revision, revision);
+    assert_eq!(h.engine.current_state().events.len(), 2);
+    assert!(!h.dedup_file().exists());
+    assert_eq!(fake.requests.get(), 1);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn stop_does_not_wait_for_a_host_that_ignores_cancellation() {
+    let (fake, gate, h) = suspended(false).await;
+    h.engine.send(EngineCommand::Stop).await;
+    // The gate is never opened: the wait ends because the engine stopped waiting, not because the host answered.
+    h.wait_until("no request outstanding", || fake.in_flight.get() == 0)
+        .await;
+    assert!(gate.is_waiting_now());
+    assert!(!h.dedup_file().exists());
+    assert_eq!(h.engine.current_state().events.len(), 2);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn dropping_the_engine_ends_the_wait_and_signals_the_host() {
+    let (fake, gate, h) = suspended(false).await;
+    let control = fake.control.get().unwrap();
+    assert!(!is_ready(control.cancelled()));
+    let directory = h.dedup_file();
+    // Nothing else (the suspended resolution task above all) keeps the engine alive.
+    assert_eq!(Arc::strong_count(&h.engine), 1);
+    drop(h);
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(fake.in_flight.get(), 0, "the request was dropped");
+    assert!(
+        is_ready(control.cancelled()),
+        "the host that kept the control is told"
+    );
+    gate.open().await; // completion after the engine is gone
+    gate.open().await;
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    assert!(!directory.exists());
+    assert_eq!(fake.requests.get(), 1);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_timeout_signals_the_host_and_ignores_its_late_answer() {
+    let (fake, gate, h) = suspended(true).await;
+    h.clock.advance(31.0).await;
+    h.wait_until("the host to be told", || fake.saw_cancel.get())
+        .await;
+    h.wait_until("no request outstanding", || fake.in_flight.get() == 0)
+        .await;
+    gate.open().await;
+    h.wait_until("idle", || h.engine.activity().is_idle()).await;
+    assert_eq!(h.engine.current_state().events.len(), 2);
+    assert!(!h.dedup_file().exists());
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn turning_inference_off_signals_the_host_and_discards_its_late_answer() {
+    let (fake, gate, h) = suspended(true).await;
+    let engine = h.engine.clone();
+    let turn_off = tokio::spawn(async move {
+        engine
+            .send(EngineCommand::ApplySettings(Box::new(|s| {
+                s.inference_enabled = false;
+            })))
+            .await;
+    });
+    h.wait_until("the host to be told", || fake.saw_cancel.get())
+        .await;
+    turn_off.await.unwrap();
+    gate.open().await;
+    h.wait_until("idle", || h.engine.activity().is_idle()).await;
+    assert_eq!(h.engine.current_state().events.len(), 2);
+    assert!(!h.dedup_file().exists());
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn at_most_one_host_request_is_outstanding() {
+    let fake = Fake::new(descriptor(), chose("different"));
+    let h = run(&fake, 25, None, true).await;
+    h.wait_until("a full round", || fake.requests.get() >= 200)
+        .await;
+    h.settle().await;
+    assert_eq!(fake.max_in_flight.get(), 1);
+    assert_eq!(fake.in_flight.get(), 0);
 }

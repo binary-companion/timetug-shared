@@ -7,7 +7,9 @@ use std::time::{Duration, SystemTime};
 use async_trait::async_trait;
 use calendar_core::Timestamp;
 use calendar_core::failure::Outcome;
-use calendar_core::time::{add_seconds, seconds_between};
+#[cfg(test)]
+use calendar_core::time::add_seconds;
+use calendar_core::time::seconds_between;
 
 /// The only place the engine reads time. Hosts normally do not supply one; tests supply a manual clock.
 #[async_trait]
