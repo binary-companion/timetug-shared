@@ -11,9 +11,9 @@ use inference_connectors::{
 };
 use timetug_core::InferenceStatus;
 
-use super::support::LockedBox;
 use super::support::account_fakes::Gate;
 use super::support::engine_harness::{EngineHarness, FakeEngineGenerator, HarnessOptions, sample};
+use super::support::{LockedBox, ManualClock};
 use crate::command::EngineCommand;
 use crate::inference::same_appointment::worker::Registration;
 use crate::inference::text_generator::TextGenerator;
@@ -41,6 +41,8 @@ struct Fake {
     gate: Option<Arc<Gate>>,
     requests: LockedBox<usize>,
     evidence: LockedBox<Vec<String>>,
+    /// The engine clock a request advances (by the seconds) while it is being answered, once.
+    advance_once: LockedBox<Option<(Arc<ManualClock>, f64)>>,
 }
 
 impl Fake {
@@ -51,6 +53,7 @@ impl Fake {
             gate: None,
             requests: LockedBox::new(0),
             evidence: LockedBox::new(Vec::new()),
+            advance_once: LockedBox::new(None),
         })
     }
 
@@ -61,6 +64,7 @@ impl Fake {
             gate: Some(gate.clone()),
             requests: LockedBox::new(0),
             evidence: LockedBox::new(Vec::new()),
+            advance_once: LockedBox::new(None),
         })
     }
 
@@ -80,7 +84,11 @@ impl DecisionProvider for Fake {
         self.requests.mutate(|n| *n += 1);
         let texts: Vec<String> = request.evidence.iter().map(|e| e.0.clone()).collect();
         self.evidence.mutate(|all| all.extend(texts));
+        let advance = self.advance_once.mutate(Option::take);
         Box::pin(async move {
+            if let Some((clock, seconds)) = advance {
+                clock.advance_now(seconds);
+            }
             if let Some(gate) = &self.gate {
                 gate.wait().await;
             }
@@ -336,4 +344,34 @@ async fn a_suspended_provider_times_out_on_the_engine_clock_as_a_non_vote() {
     h.wait_until("idle", || h.engine.activity().is_idle()).await;
     assert_eq!(h.engine.current_state().events.len(), 2);
     assert!(!h.dedup_file().exists());
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn the_thirty_second_budget_follows_the_engine_clock_across_requests() {
+    // Three look-alikes make three pairs in one pass. The first answer takes 31 engine seconds, so the pass's budget
+    // is spent: the other two pairs must not be sent under it (no wall time passes in this test at all).
+    let fake = Fake::new(descriptor(), chose("different"));
+    let h = run(&fake, 3, None, true).await;
+    fake.advance_once.set(Some((h.clock.clone(), 31.0)));
+    h.engine.send(EngineCommand::Refresh).await;
+    h.wait_until("the first request", || fake.requests.get() >= 1)
+        .await;
+    h.wait_until("the resolution ends", || h.engine.activity().is_idle())
+        .await;
+    assert_eq!(fake.requests.get(), 1, "the expired budget stops the pass");
+    assert!(!h.dedup_file().exists());
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn paused_runtime_time_alone_does_not_spend_the_budget() {
+    // Regression guard: only the engine clock moves the budget, not the tokio clock the tests pause.
+    let gate = Arc::new(Gate::new());
+    let fake = Fake::gated(chose("same"), &gate);
+    let h = run(&fake, 2, None, true).await;
+    h.wait_until("the suspended request", || gate.is_waiting_now())
+        .await;
+    tokio::time::advance(std::time::Duration::from_secs(120)).await;
+    assert!(!h.engine.activity().is_idle(), "still waiting on the host");
+    gate.open().await;
+    h.wait_for_state(|s| s.events.len() == 1).await;
 }

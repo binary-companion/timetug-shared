@@ -8,7 +8,7 @@
 //! registered outside tests.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use async_trait::async_trait;
 use calendar_core::time::add_seconds;
@@ -22,7 +22,7 @@ use timetug_core::dedup::adjudication::{
 };
 
 use super::{BuildRequest, DECISION, eligible};
-use crate::clock::EngineClock;
+use crate::clock::{EngineClock, MonotonicAnchor};
 
 /// A provider handed to the engine under test.
 pub(crate) struct Registration {
@@ -49,6 +49,7 @@ impl Registration {
             provider: self.provider,
             provider_id,
             build,
+            anchor: MonotonicAnchor::capture(clock.as_ref()),
             clock,
         }))
     }
@@ -73,6 +74,7 @@ impl DecisionProvider for Shared {
 /// the engine clock, the only place the engine reads time.
 struct Control {
     clock: Arc<dyn EngineClock>,
+    anchor: MonotonicAnchor,
 }
 
 impl RequestControl for Control {
@@ -82,8 +84,7 @@ impl RequestControl for Control {
 
     fn sleep_until(&self, deadline: Instant) -> BoxFuture<'_, ()> {
         Box::pin(async move {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            let at = add_seconds(self.clock.now(), remaining.as_secs_f64());
+            let at = self.anchor.timestamp_at(deadline);
             if self.clock.sleep_until(at).await.is_err() {
                 std::future::pending::<()>().await;
             }
@@ -97,6 +98,7 @@ struct TypedAdjudicator {
     provider_id: String,
     build: BuildRequest,
     clock: Arc<dyn EngineClock>,
+    anchor: MonotonicAnchor,
 }
 
 impl TypedAdjudicator {
@@ -145,13 +147,16 @@ impl DuplicateAdjudicator for TypedAdjudicator {
         if !matches!(self.availability(), AdjudicatorAvailability::Available(_)) {
             return Vec::new();
         }
-        let deadline = Instant::now() + Duration::from_secs(Self::DEADLINE);
+        // The budget is kept on the engine clock, like the legacy adjudicator's.
+        let budget_end = add_seconds(self.clock.now(), Self::DEADLINE as f64);
+        let deadline = self.anchor.instant_at(budget_end);
         let control = Arc::new(Control {
             clock: self.clock.clone(),
+            anchor: self.anchor,
         });
         let mut verdicts = Vec::new();
         for pair in requests.iter().take(Self::MAX_REQUESTS) {
-            if Instant::now() >= deadline {
+            if self.clock.now() >= budget_end {
                 break;
             }
             let policy = RequestPolicy::new(deadline, control.clone());
