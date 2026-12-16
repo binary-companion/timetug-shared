@@ -964,7 +964,7 @@ mod isolation {
         ExecutionLocation, ProviderDescriptor, ProviderIdentity,
     };
 
-    use super::{chose, descriptor, look_alikes};
+    use super::{descriptor, look_alikes};
     use crate::command::EngineCommand;
     use crate::inference::same_appointment::worker::Registration;
     use crate::inference::text_generator::TextGenerator;
@@ -1496,8 +1496,9 @@ mod isolation {
     #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn a_model_that_is_b_for_a_window_of_reads_and_a_again_never_gets_its_answers_recorded_under_as_key()
      {
-        // Width 4 after read 9 is the reviewer's reproduction; the sweep keeps the window hitting every read the pass
-        // makes however many it takes.
+        // The discriminating cell is width 3 after read 9. That depends on the exact number of descriptor reads the
+        // pass makes, so changing that count can silently move the cell; the sweep keeps the window hitting every read
+        // the pass makes however many it takes.
         for (after, width) in (0..=24).flat_map(|after| (1..=6).map(move |width| (after, width))) {
             let flipper = Arc::new(WindowFlipper {
                 reads: LockedBox::new(0),
@@ -1605,10 +1606,5 @@ mod isolation {
 
     fn pair_for_pin() -> timetug_core::dedup::adjudication::AdjudicationRequest {
         super::judge_guards::pair("pin")
-    }
-
-    #[allow(dead_code)]
-    fn unused(_: &DecisionOutcome) -> DecisionOutcome {
-        chose("same")
     }
 }

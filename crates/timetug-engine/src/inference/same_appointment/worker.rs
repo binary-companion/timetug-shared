@@ -13,6 +13,13 @@
 //! format is unchanged. Each request re-reads the provider: one that is no longer the eligible provider the pass
 //! started with (another model, gone remote, unavailable, even if it changed back) ends the pass with no verdicts, and
 //! an answer given under another identity is no vote. Still not production wiring (registration stays test-only).
+//!
+//! Open B5 follow-ups (not done; both must be resolved before a production registration path exists):
+//! - Typed verdicts share the existing `VerdictCache` 1000-entry cap and 7-day retention with legacy entries, and
+//!   that policy is not typed-aware, so many distinct model/revision keys can crowd out legacy entries.
+//! - The revision fingerprint (`definition_fingerprint`, `current_fingerprint`) is `#[cfg(test)]` only, so production
+//!   has no automatic cache miss when the question, choices or evidence fields change; until that becomes production
+//!   code, `REVISION` must be bumped by hand.
 
 use std::sync::Arc;
 use std::time::Instant;

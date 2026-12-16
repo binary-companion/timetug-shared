@@ -373,8 +373,9 @@ impl Engine {
         Self::build_with_route(host, weak, mode, |_| None)
     }
 
-    /// Test-only staging of a typed provider: B4 (host lifetime) and B5 (generation and cache isolation) must land
-    /// before any production path can register one.
+    /// Test-only staging of a typed provider. B4 (host lifetime) and B5 (generation and cache isolation) are covered
+    /// (see the `worker.rs` module docs), but the open B5 follow-ups listed there (a typed-aware cache policy and a
+    /// production revision fingerprint) must land before any production path can register one.
     #[cfg(test)]
     pub(crate) fn with_test_provider(
         host: EngineHost,
