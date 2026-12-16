@@ -168,3 +168,49 @@ impl DuplicateAdjudicator for TypedAdjudicator {
         verdicts
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use inference_connectors::{ChoiceId, FailureReason, ProviderIdentity};
+
+    fn identity() -> ProviderIdentity {
+        ProviderIdentity {
+            provider_id: "fixture".into(),
+            model_id: "synthetic".into(),
+        }
+    }
+
+    fn chose(id: &str) -> DecisionOutcome {
+        DecisionOutcome::Chosen {
+            choice: ChoiceId(id.into()),
+            provider: identity(),
+        }
+    }
+
+    #[test]
+    fn each_exact_choice_maps_to_its_own_answer() {
+        assert_eq!(vote(&chose("same")), Some(VerdictAnswer::Same));
+        assert_eq!(vote(&chose("different")), Some(VerdictAnswer::Different));
+        assert_eq!(vote(&chose("unsure")), Some(VerdictAnswer::Unsure));
+    }
+
+    #[test]
+    fn anything_else_is_not_a_vote() {
+        for id in ["", "SAME", "same ", "Unsure", "merge", "different\n"] {
+            assert_eq!(vote(&chose(id)), None, "{id:?}");
+        }
+        let non_choices = [
+            DecisionOutcome::Abstained {
+                provider: identity(),
+            },
+            DecisionOutcome::Failed {
+                reason: FailureReason::TimedOut,
+                provider: Some(identity()),
+            },
+        ];
+        for outcome in non_choices {
+            assert_eq!(vote(&outcome), None, "{outcome:?}");
+        }
+    }
+}

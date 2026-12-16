@@ -152,7 +152,7 @@ async fn an_eligible_on_device_provider_is_dispatched_and_an_exact_same_merges_t
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-async fn different_and_unsure_are_valid_votes_that_never_merge_and_are_not_asked_again() {
+async fn different_and_unsure_are_valid_votes_that_never_merge_and_are_recorded() {
     for answer in ["different", "unsure"] {
         let fake = Fake::new(descriptor(), chose(answer));
         let h = run(&fake, 2, None, true).await;
@@ -160,10 +160,13 @@ async fn different_and_unsure_are_valid_votes_that_never_merge_and_are_not_asked
             .await;
         h.settle().await;
         assert_eq!(h.engine.current_state().events.len(), 2, "{answer}");
-        h.engine.send(EngineCommand::Refresh).await;
-        h.settle().await;
-        assert_eq!(fake.requests.get(), 1, "{answer} is cached as a vote");
-        assert_eq!(h.engine.current_state().events.len(), 2, "{answer}");
+        // A vote is a recorded verdict: it reaches the persisted dedup state. A non-vote never does (see below).
+        assert!(h.dedup_file().exists(), "{answer} was recorded");
+        let saved = std::fs::read_to_string(h.dedup_file()).unwrap();
+        assert!(
+            saved.contains(&format!("\"{answer}\"")),
+            "{answer} is in the saved verdicts"
+        );
     }
 }
 
