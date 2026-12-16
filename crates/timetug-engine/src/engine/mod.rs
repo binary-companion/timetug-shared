@@ -355,6 +355,12 @@ impl Engine {
         Arc::new_cyclic(|weak| Engine::build(host, weak.clone()))
     }
 
+    /// Construction-only probe. Exclude legacy inference before any engine tasks exist.
+    pub fn new_for_typed_probe(mut host: EngineHost) -> Arc<Engine> {
+        host.text_generator = None;
+        Self::new(host)
+    }
+
     fn build(host: EngineHost, weak: Weak<Engine>) -> Engine {
         let settings = host.settings.load();
         let launch_acknowledgement = LaunchAcknowledgement::new(host.clock.now());

@@ -193,6 +193,19 @@ struct Session {
 #[derive(uniffi::Object)]
 pub struct Engine {
     session: Arc<Session>,
+    _typed: Option<Arc<dyn TypedAdjudicator>>,
+}
+
+enum BuildMode {
+    Legacy,
+    Typed(Arc<dyn TypedAdjudicator>),
+}
+
+/// Inert callback for the typed-construction compatibility probe only.
+#[uniffi::export(foreign)]
+pub trait TypedAdjudicator: Send + Sync {
+    /// Synthetic slot; no inference is performed by the probe.
+    fn probe(&self) -> bool;
 }
 
 /// Which clock an engine reads: the system's, or a manual one that starts at the given time (tests).
@@ -210,6 +223,16 @@ impl Engine {
         host: EngineHostInterfaces,
         observer: Arc<dyn EngineObserver>,
         clock_choice: ClockChoice,
+    ) -> Result<Arc<Engine>, FfiError> {
+        Self::build_with_mode(config, host, observer, clock_choice, BuildMode::Legacy)
+    }
+
+    fn build_with_mode(
+        config: EngineConfig,
+        host: EngineHostInterfaces,
+        observer: Arc<dyn EngineObserver>,
+        clock_choice: ClockChoice,
+        mode: BuildMode,
     ) -> Result<Arc<Engine>, FfiError> {
         let valid: ValidConfig = config.validate()?;
         std::fs::create_dir_all(&valid.data_directory).map_err(|error| {
@@ -303,9 +326,14 @@ impl Engine {
 
         // `Engine::new` spawns its status task, so it needs the runtime; the engine thread runs it below.
         let handle = runtime.handle().clone();
-        let engine = {
+        let (engine, typed) = {
             let _enter = runtime.enter();
-            CoreEngine::new(engine_host)
+            match mode {
+                BuildMode::Legacy => (CoreEngine::new(engine_host), None),
+                BuildMode::Typed(callback) => {
+                    (CoreEngine::new_for_typed_probe(engine_host), Some(callback))
+                }
+            }
         };
         let (stop_tx, stop_rx) = oneshot::channel::<()>();
         let stopped_signal = Arc::new(Signal::new());
@@ -350,7 +378,10 @@ impl Engine {
                 detail: format!("cannot start the engine thread: {error}"),
             });
         }
-        Ok(Arc::new(Engine { session }))
+        Ok(Arc::new(Engine {
+            session,
+            _typed: typed,
+        }))
     }
 }
 
@@ -537,6 +568,23 @@ impl Engine {
         observer: Arc<dyn EngineObserver>,
     ) -> Result<Arc<Engine>, FfiError> {
         Engine::build(config, host, observer, ClockChoice::System)
+    }
+
+    /// Construction-only probe: retains the separate callback but performs no inference.
+    #[uniffi::constructor]
+    pub fn new_with_typed_adjudicator(
+        config: EngineConfig,
+        host: EngineHostInterfaces,
+        observer: Arc<dyn EngineObserver>,
+        adjudicator: Arc<dyn TypedAdjudicator>,
+    ) -> Result<Arc<Engine>, FfiError> {
+        Self::build_with_mode(
+            config,
+            host,
+            observer,
+            ClockChoice::System,
+            BuildMode::Typed(adjudicator),
+        )
     }
 
     /// Loads the saved state, builds the sources and refreshes once; returns when the engine finished starting. The
