@@ -5,8 +5,14 @@
 //! discards results of a stale generation. Nothing here spawns a task or keeps a queue.
 //!
 //! Host lifetime (B4) is covered here and in `Engine::run_resolution`: stop, timeout, an engine drop and switching
-//! inference off end the wait and tell the host, and late answers are discarded. Still not production wiring: generation
-//! and cache isolation across configurations (B5) must exist before a provider can be registered outside tests.
+//! inference off end the wait and tell the host, and late answers are discarded.
+//!
+//! Generation and cache isolation (B5): a verdict is cached under the store's request id, which hashes the engine id
+//! (`engine_id`: decision name and version, the revision of what it answers, exact provider and model). So a typed
+//! verdict never answers a legacy engine, another model, another provider or another revision, and the persisted
+//! format is unchanged. Each request re-reads the provider: one that is no longer the eligible provider the pass
+//! started with (another model, gone remote, unavailable, even if it changed back) ends the pass with no verdicts, and
+//! an answer given under another identity is no vote. Still not production wiring (registration stays test-only).
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -15,7 +21,7 @@ use async_trait::async_trait;
 use calendar_core::time::add_seconds;
 use inference_connectors::{
     BoxFuture, DecisionOutcome, DecisionProvider, DecisionRequest, ProviderDescriptor,
-    RequestControl, RequestError, RequestPolicy, SendRegistry,
+    ProviderIdentity, RequestControl, RequestError, RequestPolicy, SendRegistry,
 };
 use timetug_core::dedup::adjudication::{
     AdjudicationRequest, AdjudicationVerdict, AdjudicatorAvailability, DuplicateAdjudicator,
@@ -25,6 +31,10 @@ use timetug_core::dedup::adjudication::{
 use super::{BuildRequest, DECISION, eligible};
 use crate::accounts::cancellation::{CancelToken, current_token};
 use crate::clock::{EngineClock, MonotonicAnchor};
+
+/// Revision of what a typed verdict answers (the question, the choices, how the evidence is shaped). It is part of
+/// every typed cache identity, so changing any of those means bumping it.
+pub(crate) const REVISION: u32 = 1;
 
 /// A provider handed to the engine under test.
 pub(crate) struct Registration {
@@ -175,18 +185,40 @@ impl TypedAdjudicator {
     const MAX_REQUESTS: usize = 20;
 }
 
-/// Only an exact `same`, `different` or `unsure` is a vote. Anything else (failure, abstention, timeout,
-/// cancellation, an invalid or unknown choice) is a non-vote, so no verdict is cached and the pair stays pending.
-fn vote(outcome: &DecisionOutcome) -> Option<VerdictAnswer> {
-    let DecisionOutcome::Chosen { choice, .. } = outcome else {
+/// Only an exact `same`, `different` or `unsure`, answered under the identity the pass started with, is a vote.
+/// Anything else (failure, abstention, timeout, cancellation, an invalid or unknown choice, an answer from another
+/// provider or model) is a non-vote, so no verdict is cached and the pair stays pending.
+fn vote(outcome: &DecisionOutcome, expected: &ProviderIdentity) -> Option<VerdictAnswer> {
+    let DecisionOutcome::Chosen { choice, provider } = outcome else {
         return None;
     };
+    if provider != expected {
+        return None;
+    }
     match choice.0.as_str() {
         "same" => Some(VerdictAnswer::Same),
         "different" => Some(VerdictAnswer::Different),
         "unsure" => Some(VerdictAnswer::Unsure),
         _ => None,
     }
+}
+
+/// The cache identity of a typed verdict: the decision (name and version), the revision of what it answers, and the
+/// exact provider and model, each length-prefixed so no two different tuples read the same. Legacy engine ids are
+/// whatever a host names its model; this one starts with `typed:` and the cache key hashes it whole, so a typed
+/// verdict is never a legacy hit (and the reverse) unless a legacy host named its engine with this exact string.
+fn engine_id(identity: &ProviderIdentity) -> String {
+    engine_id_at(identity, REVISION)
+}
+
+fn engine_id_at(identity: &ProviderIdentity, revision: u32) -> String {
+    let part = |text: &str| format!("{}:{text}", text.len());
+    format!(
+        "typed:{}:r{revision}:{}:{}",
+        part(DECISION),
+        part(&identity.provider_id),
+        part(&identity.model_id)
+    )
 }
 
 #[async_trait]
@@ -201,19 +233,18 @@ impl DuplicateAdjudicator for TypedAdjudicator {
             };
         }
         AdjudicatorAvailability::Available(EngineInfo::new(
-            format!(
-                "typed:{DECISION}:{}:{}",
-                descriptor.identity.provider_id, descriptor.identity.model_id
-            ),
+            engine_id(&descriptor.identity),
             descriptor.identity.model_id,
             true,
         ))
     }
 
     async fn judge(&self, requests: &[AdjudicationRequest]) -> Vec<AdjudicationVerdict> {
-        if !matches!(self.availability(), AdjudicatorAvailability::Available(_)) {
+        // What this pass is: one provider and model, eligible when it started. Every request re-reads it.
+        let AdjudicatorAvailability::Available(started) = self.availability() else {
             return Vec::new();
-        }
+        };
+        let expected = self.provider.descriptor().identity;
         // The budget is kept on the engine clock, like the legacy adjudicator's.
         let budget_end = add_seconds(self.clock.now(), Self::DEADLINE as f64);
         let deadline = self.anchor.instant_at(budget_end);
@@ -223,6 +254,12 @@ impl DuplicateAdjudicator for TypedAdjudicator {
         for pair in requests.iter().take(Self::MAX_REQUESTS) {
             if invalidated() || self.clock.now() >= budget_end {
                 break;
+            }
+            // Evidence goes only to the provider this pass started with, still eligible. If it changed (another
+            // model, gone remote, unavailable, even if it changed back since), the pass is stale: no more evidence is
+            // sent and none of its answers count.
+            if self.availability() != AdjudicatorAvailability::Available(started.clone()) {
+                return Vec::new();
             }
             let request_token = CancelToken::new();
             let _end = EndRequest(request_token.clone());
@@ -239,7 +276,7 @@ impl DuplicateAdjudicator for TypedAdjudicator {
             let Ok(outcome) = self.dispatch.decide(&self.provider_id, &request).await else {
                 continue;
             };
-            if let Some(answer) = vote(&outcome) {
+            if let Some(answer) = vote(&outcome, &expected) {
                 verdicts.push(AdjudicationVerdict::new(pair.id.clone(), answer));
             }
         }
@@ -265,6 +302,10 @@ mod tests {
         }
     }
 
+    fn vote_of(outcome: &DecisionOutcome) -> Option<VerdictAnswer> {
+        vote(outcome, &identity())
+    }
+
     fn chose(id: &str) -> DecisionOutcome {
         DecisionOutcome::Chosen {
             choice: ChoiceId(id.into()),
@@ -273,16 +314,39 @@ mod tests {
     }
 
     #[test]
+    fn the_revision_and_every_part_of_the_identity_change_the_cache_identity() {
+        let at = |provider: &str, model: &str, revision| {
+            engine_id_at(
+                &ProviderIdentity {
+                    provider_id: provider.into(),
+                    model_id: model.into(),
+                },
+                revision,
+            )
+        };
+        let base = at("p", "m", 1);
+        assert_ne!(base, at("p", "m", 2));
+        assert_ne!(base, at("q", "m", 1));
+        assert_ne!(base, at("p", "n", 1));
+        assert_ne!(at("a:b", "c", 1), at("a", "b:c", 1));
+        assert!(
+            base.contains(DECISION),
+            "the decision name and version are in it"
+        );
+        assert_eq!(engine_id(&identity()), at("fixture", "synthetic", REVISION));
+    }
+
+    #[test]
     fn each_exact_choice_maps_to_its_own_answer() {
-        assert_eq!(vote(&chose("same")), Some(VerdictAnswer::Same));
-        assert_eq!(vote(&chose("different")), Some(VerdictAnswer::Different));
-        assert_eq!(vote(&chose("unsure")), Some(VerdictAnswer::Unsure));
+        assert_eq!(vote_of(&chose("same")), Some(VerdictAnswer::Same));
+        assert_eq!(vote_of(&chose("different")), Some(VerdictAnswer::Different));
+        assert_eq!(vote_of(&chose("unsure")), Some(VerdictAnswer::Unsure));
     }
 
     #[test]
     fn anything_else_is_not_a_vote() {
         for id in ["", "SAME", "same ", "Unsure", "merge", "different\n"] {
-            assert_eq!(vote(&chose(id)), None, "{id:?}");
+            assert_eq!(vote_of(&chose(id)), None, "{id:?}");
         }
         let non_choices = [
             DecisionOutcome::Abstained {
@@ -294,7 +358,7 @@ mod tests {
             },
         ];
         for outcome in non_choices {
-            assert_eq!(vote(&outcome), None, "{outcome:?}");
+            assert_eq!(vote_of(&outcome), None, "{outcome:?}");
         }
     }
 }
