@@ -21,7 +21,12 @@ sha1_of() { if command -v sha1sum >/dev/null; then sha1sum "$1" | cut -d' ' -f1;
 # fetch URL FILE ALGORITHM EXPECTED: download when missing, always verify, delete and fail on a mismatch.
 fetch() {
   local url="$1" file="$2" algo="$3" expected="$4"
-  [ -f "$file" ] || curl --fail --location --silent --show-error --output "$file" "$url"
+  # Retry transient network failures (HTTP 429, 5xx, connection resets) with backoff.
+  if [ ! -f "$file" ]; then
+    curl --fail --location --silent --show-error --retry 5 --retry-delay 3 \
+      --retry-all-errors --retry-max-time 180 --output "$file" "$url" \
+      || { rm -f "$file"; echo "download failed for $url" >&2; exit 1; }
+  fi
   local actual
   actual="$("${algo}_of" "$file")"
   if [ "$actual" != "$expected" ]; then
