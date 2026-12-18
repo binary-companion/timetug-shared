@@ -5,11 +5,19 @@ updates:
     schedule:
       interval: weekly
   # Cargo.toml pins every external crate exactly and cargo-deny gates licences and advisories; dependabot proposes the
-  # bumps, which a reviewer takes together with deny.toml, the architecture script and THIRD-PARTY-NOTICES.md. The
-  # calendar-connectors git dependency is moved by the bump workflow, not by dependabot.
+  # bumps, which a reviewer takes together with deny.toml, the architecture script and THIRD-PARTY-NOTICES.md.
+  #
+  # The `calendar-*` crates and `inference-connectors` are our own git dependencies, pinned by tag to a release of
+  # binary-companion/calendar-connectors and binary-companion/inference-connectors. They are moved deliberately by the
+  # bump workflow or by hand as one coordinated set, never by dependabot: it cannot see the tag, so it compares the
+  # crate version from the git checkout against the registry version of the same name and proposes a downgrade
+  # (for example calendar-core 3.0.0 -> 2.0.12, an old unrelated crates.io release). Keep them out of dependabot.
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: "calendar-*"
+      - dependency-name: "inference-connectors"
   # The root Package.swift is a binary target over the released XCFramework: dependabot has nothing to
   # bump in it (the version is moved by the release workflow), so there is no `swift` ecosystem entry.
