@@ -1,8 +1,6 @@
 //! Port of `EngineClock.swift`: the only place the engine reads time.
 
-#[cfg(test)]
-use std::time::Instant;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use async_trait::async_trait;
 use calendar_core::Timestamp;
@@ -10,6 +8,8 @@ use calendar_core::failure::Outcome;
 #[cfg(test)]
 use calendar_core::time::add_seconds;
 use calendar_core::time::seconds_between;
+#[cfg(test)]
+use std::sync::Arc;
 
 /// The only place the engine reads time. Hosts normally do not supply one; tests supply a manual clock.
 #[async_trait]
@@ -61,13 +61,65 @@ pub(crate) async fn sleep_in_chunks(
     }
 }
 
+/// The monotonic budget of one typed decision pass. Production is `System`: one `Instant` epoch for the start, the
+/// remaining time, the sleep and the expiry, read from `tokio::time` (so a paused runtime controls it in a test), and
+/// never from the calendar `Timestamp` or the host wall clock. The injected manual variant exists only in test builds,
+/// for `Engine::with_test_provider`; the production constructor never selects it.
+#[derive(Clone)]
+pub(crate) enum DecisionTimer {
+    // TRACKING (remove when production registration selects it): only tests construct it until Task 6 wires the
+    // production constructor.
+    #[cfg_attr(not(test), allow(dead_code))]
+    System,
+    #[cfg(test)]
+    Manual {
+        clock: Arc<dyn EngineClock>,
+        anchor: MonotonicAnchor,
+    },
+}
+
+impl DecisionTimer {
+    /// A timer that follows `clock` (a manual engine clock), anchored to it now. For tests only.
+    #[cfg(test)]
+    pub(crate) fn manual(clock: Arc<dyn EngineClock>) -> DecisionTimer {
+        DecisionTimer::Manual {
+            anchor: MonotonicAnchor::capture(clock.as_ref()),
+            clock,
+        }
+    }
+
+    /// The current monotonic instant.
+    pub(crate) fn now(&self) -> Instant {
+        match self {
+            DecisionTimer::System => tokio::time::Instant::now().into_std(),
+            #[cfg(test)]
+            DecisionTimer::Manual { clock, anchor } => anchor.instant_at(clock.now()),
+        }
+    }
+
+    /// Returns when `now()` reaches `deadline`; at once for a past one. A dropped future just stops.
+    pub(crate) async fn sleep_until(&self, deadline: Instant) {
+        match self {
+            DecisionTimer::System => tokio::time::sleep_until(deadline.into()).await,
+            #[cfg(test)]
+            DecisionTimer::Manual { clock, anchor } => {
+                if clock
+                    .sleep_until(anchor.timestamp_at(deadline))
+                    .await
+                    .is_err()
+                {
+                    std::future::pending::<()>().await;
+                }
+            }
+        }
+    }
+}
+
 /// Ties one monotonic `Instant` to one engine time, so a deadline kept on the engine clock can be handed to an API that
 /// wants an `Instant` (`RequestPolicy`) and read back. Every later value is the anchor plus an engine-clock offset: the
 /// wall clock is never read again, so a paused or manual engine clock stays authoritative.
 ///
-/// Test-only for now, like the typed worker that uses it: the one `Instant::now` it needs is outside what
-/// `scripts/ci/check-no-clock.py` allows for production code, and that is an owner decision for the change that makes
-/// the worker production code.
+/// Test-only: it backs `DecisionTimer`'s manual variant. Production uses `DecisionTimer::System`.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MonotonicAnchor {
@@ -107,5 +159,20 @@ impl MonotonicAnchor {
             -self.instant.duration_since(instant).as_secs_f64()
         };
         add_seconds(self.at, offset)
+    }
+}
+
+#[cfg(test)]
+mod production_budget_tests {
+    use super::*;
+    #[tokio::test(start_paused = true)]
+    async fn production_budget_wakes_once_at_the_limit() {
+        let timer = DecisionTimer::System;
+        let end = timer.now() + Duration::from_secs(30);
+        tokio::time::advance(Duration::from_secs(29)).await;
+        assert!(timer.now() < end);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(timer.now() >= end);
+        timer.sleep_until(end).await;
     }
 }

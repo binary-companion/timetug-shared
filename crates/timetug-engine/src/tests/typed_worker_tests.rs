@@ -1104,7 +1104,10 @@ mod isolation {
             let fake = Switch::new(provider, model);
             let adjudicator = fake
                 .registration()
-                .adjudicator(crate::inference::same_appointment::request, test_clock())
+                .adjudicator(
+                    crate::inference::same_appointment::request,
+                    crate::clock::DecisionTimer::manual(test_clock()),
+                )
                 .unwrap();
             match adjudicator.availability() {
                 timetug_core::dedup::adjudication::AdjudicatorAvailability::Available(info) => {
