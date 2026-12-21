@@ -43,6 +43,7 @@ use crate::host::credentials::{CredentialStore, CredentialStoreAdapter};
 use crate::host::diagnostics::DiagnosticSink;
 use crate::host::external_tokens::{ExternalTokenSource, ExternalTokenSourceAdapter};
 use crate::host::http::{HttpTransport, HttpTransportAdapter};
+use crate::host::local_decision::{LocalDecisionProvider, LocalDecisionRegistration};
 use crate::host::observer::EngineObserver;
 use crate::host::settings_storage::{SettingsStorage, SettingsStorageAdapter};
 use crate::host::sign_in::{SignInPrompting, SignInPromptingAdapter};
@@ -194,11 +195,13 @@ struct Session {
 pub struct Engine {
     session: Arc<Session>,
     _typed: Option<Arc<dyn TypedAdjudicator>>,
+    _local: Option<Arc<dyn LocalDecisionProvider>>,
 }
 
 enum BuildMode {
     Legacy,
     Typed(Arc<dyn TypedAdjudicator>),
+    Local(Arc<dyn LocalDecisionProvider>),
 }
 
 /// Inert callback for the typed-construction compatibility probe only.
@@ -326,13 +329,20 @@ impl Engine {
 
         // `Engine::new` spawns its status task, so it needs the runtime; the engine thread runs it below.
         let handle = runtime.handle().clone();
-        let (engine, typed) = {
+        let (engine, typed, local) = {
             let _enter = runtime.enter();
             match mode {
-                BuildMode::Legacy => (CoreEngine::new(engine_host), None),
-                BuildMode::Typed(callback) => {
-                    (CoreEngine::new_for_typed_probe(engine_host), Some(callback))
-                }
+                BuildMode::Legacy => (CoreEngine::new(engine_host), None, None),
+                BuildMode::Typed(callback) => (
+                    CoreEngine::new_for_typed_probe(engine_host),
+                    Some(callback),
+                    None,
+                ),
+                BuildMode::Local(provider) => (
+                    CoreEngine::new_for_typed_probe(engine_host),
+                    None,
+                    Some(provider),
+                ),
             }
         };
         let (stop_tx, stop_rx) = oneshot::channel::<()>();
@@ -381,6 +391,7 @@ impl Engine {
         Ok(Arc::new(Engine {
             session,
             _typed: typed,
+            _local: local,
         }))
     }
 }
@@ -584,6 +595,26 @@ impl Engine {
             observer,
             ClockChoice::System,
             BuildMode::Typed(adjudicator),
+        )
+    }
+
+    /// Construction-only probe: retains the local provider without routing requests.
+    #[uniffi::constructor]
+    pub fn new_with_local_decision_provider(
+        config: EngineConfig,
+        host: EngineHostInterfaces,
+        observer: Arc<dyn EngineObserver>,
+        registration: LocalDecisionRegistration,
+        provider: Arc<dyn LocalDecisionProvider>,
+    ) -> Result<Arc<Engine>, FfiError> {
+        // Registration has no effect until the local worker owns the provider.
+        drop(registration);
+        Self::build_with_mode(
+            config,
+            host,
+            observer,
+            ClockChoice::System,
+            BuildMode::Local(provider),
         )
     }
 
