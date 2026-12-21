@@ -11,12 +11,15 @@
 //! Identity is the pair of opaque provider and model identifiers, never a display name.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use inference_connectors::{
-    Availability, BoxFuture, DecisionId, DecisionOutcome, DecisionProvider, DecisionRequest,
-    ExecutionLocation, FailureReason, ProviderDescriptor, ProviderIdentity,
+    Availability, BoxFuture, ChoiceId, DecisionId, DecisionOutcome, DecisionProvider,
+    DecisionRequest, ExecutionLocation, FailureReason, ProviderDescriptor, ProviderIdentity,
 };
+
+use crate::clock::DecisionTimer;
 
 /// Longest provider or model identifier, in bytes. Identifiers are opaque labels (a reverse-DNS name, a model slug):
 /// they never carry a secret, a path, an account or personal data, and they become part of the cache identity.
@@ -111,13 +114,13 @@ impl LocalDecisionRegistration {
     }
 }
 
-/// The connector-facing provider over one immutable registration. Private: the engine is the only owner.
+/// The connector-facing provider over one immutable registration. Private: the engine is the only owner. It is the
+/// only place a request crosses to the host, and the only thing that crosses is what [`LocalProvider::owned`] copies.
 pub(crate) struct LocalProvider {
     descriptor: ProviderDescriptor,
-    // TRACKING (remove in Task 7, which crosses the boundary): the callback is held for the engine's lifetime but is
-    // not invoked yet.
-    #[allow(dead_code)]
     callback: Arc<dyn LocalDecisionProvider>,
+    /// The same monotonic timer the pass's deadline came from; remaining time is never derived from a wall time.
+    timer: DecisionTimer,
 }
 
 impl LocalProvider {
@@ -125,11 +128,49 @@ impl LocalProvider {
     pub(crate) fn new(
         registration: &LocalDecisionRegistration,
         callback: Arc<dyn LocalDecisionProvider>,
+        timer: DecisionTimer,
     ) -> Option<LocalProvider> {
         let descriptor = registration.descriptor()?;
         super::same_appointment::eligible(&descriptor).then_some(LocalProvider {
             descriptor,
             callback,
+            timer,
+        })
+    }
+
+    /// The owned request for the host, copied field by field: the decision id, the question, the ordered choice ids
+    /// and descriptions, exactly one allowlisted evidence item, and the whole milliseconds left of the one budget
+    /// (at least 1, at most the budget). Nothing else is reachable from here: no events, URLs, accounts, notes, free
+    /// prompt, tokens, absolute dates, provider identity or cache key. `None` when the request is not that shape, or
+    /// its budget is already spent.
+    fn owned(&self, request: &DecisionRequest) -> Option<LocalDecisionRequest> {
+        let [evidence] = request.evidence.as_slice() else {
+            return None;
+        };
+        let budget =
+            Duration::from_secs(super::same_appointment::worker::TypedAdjudicator::DEADLINE);
+        let left = request
+            .policy
+            .deadline
+            .saturating_duration_since(self.timer.now())
+            .min(budget);
+        let remaining_millis = u64::try_from(left.as_millis())
+            .ok()
+            .filter(|&millis| millis > 0)?;
+        Some(LocalDecisionRequest {
+            decision_id: request.decision.as_str().to_owned(),
+            question: request.question.clone(),
+            choices: request
+                .choices
+                .items()
+                .iter()
+                .map(|choice| LocalDecisionChoice {
+                    id: choice.id.0.clone(),
+                    description: choice.description.clone(),
+                })
+                .collect(),
+            evidence: vec![evidence.0.clone()],
+            remaining_millis,
         })
     }
 }
@@ -139,13 +180,35 @@ impl DecisionProvider for LocalProvider {
         self.descriptor.clone()
     }
 
-    /// Inert until Task 7 crosses the boundary: no host call, a sanitized non-vote.
-    fn decide<'a>(&'a self, _: &'a DecisionRequest) -> BoxFuture<'a, DecisionOutcome> {
+    /// Crosses to the host once, inline in the registry's own future (no task of its own: the registry drops this
+    /// future on cancellation or the deadline, which is what tells a Swift host to cancel). The answer is a vote only
+    /// when it is exactly one of the offered choice ids: no trimming, no case folding, no parsing. Anything else
+    /// (nil, an unknown or malformed id) is a failure with a fixed reason and no text from the host.
+    fn decide<'a>(&'a self, request: &'a DecisionRequest) -> BoxFuture<'a, DecisionOutcome> {
         let identity = self.descriptor.identity.clone();
         Box::pin(async move {
-            DecisionOutcome::Failed {
-                reason: FailureReason::Unavailable,
-                provider: Some(identity),
+            let failed = |reason| DecisionOutcome::Failed {
+                reason,
+                provider: Some(identity.clone()),
+            };
+            let Some(owned) = self.owned(request) else {
+                return failed(FailureReason::Refused);
+            };
+            match self.callback.decide(owned).await {
+                None => failed(FailureReason::ProviderError),
+                Some(answer)
+                    if request
+                        .choices
+                        .items()
+                        .iter()
+                        .any(|choice| choice.id.0 == answer) =>
+                {
+                    DecisionOutcome::Chosen {
+                        choice: ChoiceId(answer),
+                        provider: identity,
+                    }
+                }
+                Some(_) => failed(FailureReason::InvalidOutput),
             }
         })
     }

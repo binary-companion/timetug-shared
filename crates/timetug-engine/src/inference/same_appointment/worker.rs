@@ -14,7 +14,9 @@
 //! started with (another model, gone remote, unavailable, even if it changed back) ends the pass with no verdicts, and
 //! an answer given under another identity is no vote. In production `Engine::new_with_local_decision_provider` registers the host's one immutable local provider, timed
 //! by `DecisionTimer::System`, even while inference is off: whether anything is sent is decided live by the store before
-//! the cache and before each dispatch. The provider's `decide` is inert until the boundary is crossed (Task 7).
+//! the cache and before each dispatch, and again by this adjudicator, from the engine's live inference flag, before it
+//! builds any evidence and after every answer (the store cancels a switched-off pass's task only after it flips its own
+//! switch). `LocalProvider::decide` (`local_decision.rs`) is the one place a request crosses to the host.
 //!
 //! Budget: one 30 s monotonic budget (`DecisionTimer`) covers a whole pass of at most 20 pairs, never one per pair and
 //! never derived from the calendar `Timestamp`. An answer that lands at or after the deadline is not a vote.
@@ -31,6 +33,7 @@
 //! those bytes cannot see.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -69,10 +72,22 @@ impl Registration {
         self.provider.descriptor()
     }
 
+    /// A test adjudicator whose inference switch is always on (tests of the pass itself, not of the switch).
+    #[cfg(test)]
     pub(crate) fn adjudicator(
         self,
         build: BuildRequest,
         timer: DecisionTimer,
+    ) -> Option<Arc<dyn DuplicateAdjudicator>> {
+        self.gated_adjudicator(build, timer, Arc::new(AtomicBool::new(true)))
+    }
+
+    /// `enabled` is the engine's live inference switch (see `TypedAdjudicator::still_enabled`).
+    pub(crate) fn gated_adjudicator(
+        self,
+        build: BuildRequest,
+        timer: DecisionTimer,
+        enabled: Arc<AtomicBool>,
     ) -> Option<Arc<dyn DuplicateAdjudicator>> {
         let provider_id = self.provider.descriptor().identity.provider_id;
         let mut registry = SendRegistry::default();
@@ -88,6 +103,7 @@ impl Registration {
             provider_id,
             build,
             timer,
+            enabled,
         }))
     }
 }
@@ -179,6 +195,10 @@ pub(crate) struct TypedAdjudicator {
     provider_id: String,
     build: BuildRequest,
     timer: DecisionTimer,
+    /// The engine's live inference switch, set before the store's own is. Read before any evidence is built and again
+    /// after every host answer: the store discards what a switched-off pass returns, but it cancels the pass's task
+    /// only after it flips its own switch, and nothing may be sent to the host in that gap.
+    enabled: Arc<AtomicBool>,
 }
 
 impl TypedAdjudicator {
@@ -195,11 +215,23 @@ impl TypedAdjudicator {
             provider,
             build,
             timer: DecisionTimer::manual(clock),
+            enabled: Arc::new(AtomicBool::new(true)),
         }
     }
 
+    /// The same, with a switch the test flips itself.
+    #[cfg(test)]
+    pub(crate) fn with_enabled(mut self, enabled: Arc<AtomicBool>) -> TypedAdjudicator {
+        self.enabled = enabled;
+        self
+    }
+
+    fn still_enabled(&self) -> bool {
+        self.enabled.load(Ordering::SeqCst)
+    }
+
     /// Seconds one `judge` call may take in total, as for the legacy adjudicator.
-    const DEADLINE: u64 = 30;
+    pub(crate) const DEADLINE: u64 = 30;
     /// Most requests one `judge` call sends, as for the legacy adjudicator.
     const MAX_REQUESTS: usize = 20;
 }
@@ -285,6 +317,9 @@ impl DuplicateAdjudicator for TypedAdjudicator {
     ) -> Vec<AdjudicationVerdict> {
         // What this pass is: the keyed provider and model, eligible. One read gives both the engine and the identity
         // the answers are checked against, so they cannot disagree.
+        if !self.still_enabled() {
+            return Vec::new();
+        }
         let Ok((started, expected)) = self.live() else {
             return Vec::new();
         };
@@ -299,6 +334,11 @@ impl DuplicateAdjudicator for TypedAdjudicator {
         for pair in requests.iter().take(Self::MAX_REQUESTS) {
             if invalidated() || self.timer.now() >= deadline {
                 break;
+            }
+            // Read live, before any evidence is built or generation starts: inference switched off (even if the
+            // pass's task is not cancelled yet) or a provider that is no longer the eligible one sends nothing.
+            if !self.still_enabled() {
+                return Vec::new();
             }
             // Evidence goes only to the provider this pass started with, still eligible. If it changed (another
             // model, gone remote, unavailable, even if it changed back since), the pass is stale: no more evidence is
@@ -324,7 +364,7 @@ impl DuplicateAdjudicator for TypedAdjudicator {
             // (an answer at the deadline itself loses) takes nothing from this answer. Cancellation and a changed
             // provider invalidate the whole pass; a spent budget only drops this answer and ends the pass, so votes
             // that arrived in time stay.
-            if invalidated() {
+            if invalidated() || !self.still_enabled() {
                 return Vec::new();
             }
             if self.availability() != AdjudicatorAvailability::Available(started.clone()) {
@@ -339,7 +379,7 @@ impl DuplicateAdjudicator for TypedAdjudicator {
         }
         // Checked once more after the last answer, so no verdict of a pass whose task was cancelled (stopped, switched
         // off) escapes, however late it landed. The check before each request keeps a cancelled pass from sending more.
-        if invalidated() {
+        if invalidated() || !self.still_enabled() {
             // Stopped or switched off while the host worked: nothing it answered counts.
             return Vec::new();
         }

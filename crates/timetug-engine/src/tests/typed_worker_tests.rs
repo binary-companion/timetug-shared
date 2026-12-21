@@ -540,6 +540,25 @@ async fn turning_inference_off_signals_the_host_and_discards_its_late_answer() {
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn turning_inference_off_while_a_request_is_suspended_sends_nothing_more_votes_nothing_and_saves_nothing()
+ {
+    let gate = Arc::new(Gate::new());
+    let fake = Fake::gated(chose("same"), &gate);
+    let h = run(&fake, 3, None, true).await; // three look-alikes: three pairs to judge
+    h.wait_until("the suspended request", || gate.is_waiting_now())
+        .await;
+    assert_eq!(fake.requests.get(), 1);
+    h.engine.send(set_inference(false)).await;
+    gate.open().await;
+    gate.open().await;
+    h.wait_until("idle", || h.engine.activity().is_idle()).await;
+    h.settle().await;
+    assert_eq!(fake.requests.get(), 1, "no request after the switch");
+    assert_eq!(h.engine.current_state().events.len(), 3, "no vote merged");
+    assert!(!h.dedup_file().exists(), "nothing persisted");
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn at_most_one_host_request_is_outstanding() {
     let fake = Fake::new(descriptor(), chose("different"));
     let h = run(&fake, 25, None, true).await;
@@ -867,6 +886,72 @@ mod judge_guards {
         )
         .await;
         assert_eq!(late.seen.get(), 2, "the third and fourth are never sent");
+        assert!(verdicts.is_empty(), "the whole pass is invalidated");
+    }
+
+    /// Answers `same`; switches the engine's inference flag off (and does not cancel the task) during its
+    /// `off_on`th request. This is the gap between the engine's switch and the store cancelling the pass's task.
+    struct SwitchOff {
+        off_on: usize,
+        flag: Arc<std::sync::atomic::AtomicBool>,
+        seen: LockedBox<usize>,
+    }
+
+    #[async_trait]
+    impl Dispatch for Arc<SwitchOff> {
+        async fn decide(
+            &self,
+            _: &str,
+            _: &DecisionRequest,
+        ) -> Result<DecisionOutcome, RequestError> {
+            let number = self.seen.mutate(|n| {
+                *n += 1;
+                *n
+            });
+            if number == self.off_on {
+                self.flag.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+            Ok(chose("same"))
+        }
+    }
+
+    fn switchable(
+        off_on: usize,
+        enabled: bool,
+    ) -> (Arc<SwitchOff>, TypedAdjudicator, Arc<ManualClock>) {
+        let flag = Arc::new(std::sync::atomic::AtomicBool::new(enabled));
+        let dispatch = Arc::new(SwitchOff {
+            off_on,
+            flag: flag.clone(),
+            seen: LockedBox::new(0),
+        });
+        let c = clock();
+        let a = TypedAdjudicator::with_dispatch(
+            Box::new(dispatch.clone()),
+            Fake::new(descriptor(), chose("same")),
+            request,
+            c.clone(),
+        )
+        .with_enabled(flag);
+        (dispatch, a, c)
+    }
+
+    #[tokio::test]
+    async fn a_pass_that_starts_switched_off_reads_no_evidence_and_sends_nothing() {
+        let (dispatch, a, _c) = switchable(usize::MAX, false);
+        let verdicts = run_in_task(CancelToken::new(), a.judge(&pairs(2))).await;
+        assert_eq!(dispatch.seen.get(), 0);
+        assert!(verdicts.is_empty());
+    }
+
+    #[tokio::test]
+    async fn switched_off_before_the_task_is_cancelled_sends_nothing_further_and_drops_every_answer()
+     {
+        // The task token is never cancelled: only the live flag knows. Request 1 is answered, then the flag goes off
+        // while request 2 is in flight; request 3 and 4 are never built or sent, and no answer counts.
+        let (dispatch, a, _c) = switchable(2, true);
+        let verdicts = run_in_task(CancelToken::new(), a.judge(&pairs(4))).await;
+        assert_eq!(dispatch.seen.get(), 2, "nothing is sent after the switch");
         assert!(verdicts.is_empty(), "the whole pass is invalidated");
     }
 
@@ -1855,7 +1940,8 @@ mod system_timer {
 }
 
 /// `Engine::new_with_local_decision_provider`: the public constructor's registration is dormant until enabled, exact,
-/// immutable, never a legacy fallback, and (until the boundary is crossed) never calls the host.
+/// immutable, never a legacy fallback, and (Task 7) really crosses to the host: one owned request out, one exact
+/// choice id back.
 mod local_registration {
     use std::sync::Arc;
 
@@ -1873,13 +1959,26 @@ mod local_registration {
     };
     use crate::inference::text_generator::TextGenerator;
 
-    struct Counting(LockedBox<usize>);
+    /// Records every request and answers with `answer` (`None` is the host's failure or cancellation).
+    struct Scripted {
+        seen: LockedBox<Vec<LocalDecisionRequest>>,
+        answer: Option<String>,
+    }
+
+    impl Scripted {
+        fn new(answer: Option<&str>) -> Arc<Scripted> {
+            Arc::new(Scripted {
+                seen: LockedBox::new(Vec::new()),
+                answer: answer.map(str::to_owned),
+            })
+        }
+    }
 
     #[async_trait]
-    impl LocalDecisionProvider for Counting {
-        async fn decide(&self, _: LocalDecisionRequest) -> Option<String> {
-            self.0.mutate(|n| *n += 1);
-            Some("same".into())
+    impl LocalDecisionProvider for Scripted {
+        async fn decide(&self, request: LocalDecisionRequest) -> Option<String> {
+            self.seen.mutate(|all| all.push(request));
+            self.answer.clone()
         }
     }
 
@@ -1896,8 +1995,9 @@ mod local_registration {
     async fn run(
         registration: LocalDecisionRegistration,
         enabled: bool,
-    ) -> (EngineHarness, Arc<Counting>, Arc<FakeEngineGenerator>) {
-        let callback = Arc::new(Counting(LockedBox::new(0)));
+        answer: Option<&str>,
+    ) -> (EngineHarness, Arc<Scripted>, Arc<FakeEngineGenerator>) {
+        let callback = Scripted::new(answer);
         let legacy = FakeEngineGenerator::new(Some("same"));
         let h = EngineHarness::with(HarnessOptions {
             accounts: look_alikes(2),
@@ -1914,12 +2014,13 @@ mod local_registration {
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn a_registration_made_while_disabled_is_active_after_enable_and_never_legacy() {
-        let (h, callback, legacy) = run(registration(), false).await;
+        let (h, callback, legacy) = run(registration(), false, Some("same")).await;
         h.settle().await;
         assert!(matches!(
             h.engine.current_state().inference_status,
             InferenceStatus::Disabled
         ));
+        assert_eq!(callback.seen.get().len(), 0, "nothing is sent while off");
         h.engine.send(set_inference(true)).await;
         h.settle().await;
         assert!(matches!(
@@ -1927,7 +2028,86 @@ mod local_registration {
             InferenceStatus::Active(ref info) if info.is_on_device
         ));
         assert_eq!(legacy.calls.get(), 0, "the legacy generator is never kept");
-        assert_eq!(callback.0.get(), 0, "the boundary is not crossed yet");
+        assert_eq!(callback.seen.get().len(), 1, "the boundary is crossed once");
+        assert_eq!(
+            h.engine.current_state().events.len(),
+            1,
+            "an exact `same` merges"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn the_host_gets_only_the_allowlisted_owned_request() {
+        let (h, callback, _) = run(registration(), true, Some("same")).await;
+        h.settle().await;
+        let seen = callback.seen.get();
+        assert_eq!(seen.len(), 1);
+        let request = &seen[0];
+        assert_eq!(request.decision_id, "timetug.same_appointment.v1");
+        let ids: Vec<_> = request.choices.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["same", "different", "unsure"], "in order");
+        assert!(request.choices.iter().all(|c| !c.description.is_empty()));
+        assert!(
+            !request.question.contains("Meeting"),
+            "the question carries no event text"
+        );
+        assert!(request.remaining_millis > 0 && request.remaining_millis <= 30_000);
+        assert_eq!(request.evidence.len(), 1);
+        let evidence: serde_json::Value = serde_json::from_str(&request.evidence[0]).unwrap();
+        let mut keys: Vec<_> = evidence.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "endOffsetMinutes",
+                "overlapMinutes",
+                "startOffsetMinutes",
+                "titleA",
+                "titleB"
+            ]
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn only_an_exact_offered_choice_id_is_a_vote() {
+        for answer in ["different", "unsure"] {
+            let (h, callback, legacy) = run(registration(), true, Some(answer)).await;
+            h.settle().await;
+            assert_eq!(callback.seen.get().len(), 1, "{answer}");
+            assert_eq!(
+                h.engine.current_state().events.len(),
+                2,
+                "{answer} never merges"
+            );
+            assert!(h.dedup_file().exists(), "{answer} is a recorded verdict");
+            assert_eq!(legacy.calls.get(), 0);
+        }
+        // Not a vote: the pair stays pending and nothing is saved. `Same`, trailing space, empty, unknown, JSON-ish
+        // and a canary that must not be echoed anywhere.
+        for answer in [
+            None,
+            Some("Same"),
+            Some("same "),
+            Some(" same"),
+            Some(""),
+            Some("unknown"),
+            Some("{\"choice\":\"same\"}"),
+            Some("INVALID_OUTPUT_CANARY"),
+        ] {
+            let (h, callback, legacy) = run(registration(), true, answer).await;
+            h.settle().await;
+            assert!(!callback.seen.get().is_empty(), "{answer:?}");
+            assert_eq!(h.engine.current_state().events.len(), 2, "{answer:?}");
+            assert!(!h.dedup_file().exists(), "{answer:?} is not a verdict");
+            assert_eq!(legacy.calls.get(), 0);
+            let logged = format!("{:?}", h.diagnostics.get());
+            for leaked in ["Meeting", "INVALID_OUTPUT_CANARY", "titleA"] {
+                assert!(
+                    !logged.contains(leaked),
+                    "{answer:?} leaked {leaked}: {logged}"
+                );
+            }
+        }
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -1940,8 +2120,10 @@ mod local_registration {
         bad_id.supported = vec!["timetug.same_appointment.v1".into(), "bad id".into()];
         let mut empty_model = registration();
         empty_model.model_id.clear();
-        for ineligible in [remote, unavailable, bad_id, empty_model] {
-            let (h, callback, legacy) = run(ineligible, true).await;
+        let mut unsupported = registration();
+        unsupported.supported = vec!["other.example.v1".into()];
+        for ineligible in [remote, unavailable, bad_id, empty_model, unsupported] {
+            let (h, callback, legacy) = run(ineligible, true, Some("same")).await;
             h.engine.send(EngineCommand::Refresh).await;
             h.settle().await;
             assert!(matches!(
@@ -1949,7 +2131,7 @@ mod local_registration {
                 InferenceStatus::NoEngine
             ));
             assert_eq!(legacy.calls.get(), 0);
-            assert_eq!(callback.0.get(), 0);
+            assert_eq!(callback.seen.get().len(), 0);
             assert_eq!(h.engine.current_state().events.len(), 2);
         }
     }

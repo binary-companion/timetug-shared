@@ -103,6 +103,9 @@ pub struct Engine {
     host: EngineHost,
     /// Shared so a resolution can keep only the store (not the engine) while a host works; see `run_resolution`.
     store: Arc<CalendarStore>,
+    /// The live inference switch the typed adjudicator reads before it reads evidence. Only `set_store_inference`
+    /// writes it, always before it changes the store's own switch.
+    inference_flag: Arc<AtomicBool>,
     adjudicator: Option<Arc<TextGeneratorAdjudicator>>,
     ledger_store: LedgerStore,
     dedup_store: DedupStateStore,
@@ -386,32 +389,37 @@ impl Engine {
         registration: LocalDecisionRegistration,
         provider: Arc<dyn LocalDecisionProvider>,
     ) -> Arc<Engine> {
-        let local = LocalProvider::new(&registration, provider);
+        let local =
+            LocalProvider::new(&registration, provider, crate::clock::DecisionTimer::System);
         let descriptor = local.as_ref().map(DecisionProvider::descriptor);
         Arc::new_cyclic(|weak| {
             Self::build_with_route(
                 host,
                 weak.clone(),
                 Mode::Typed(descriptor.as_ref()),
-                |build| {
+                |build, enabled| {
                     Registration {
                         provider: Arc::new(local?),
                         #[cfg(test)]
                         dispatch: None,
                     }
-                    .adjudicator(build, crate::clock::DecisionTimer::System)
+                    .gated_adjudicator(
+                        build,
+                        crate::clock::DecisionTimer::System,
+                        enabled,
+                    )
                 },
             )
         })
     }
 
     fn build(host: EngineHost, weak: Weak<Engine>, mode: Mode<'_>) -> Engine {
-        Self::build_with_route(host, weak, mode, |_| None)
+        Self::build_with_route(host, weak, mode, |_, _| None)
     }
 
     /// Test-only staging of a typed provider, timed by the engine's (manual) clock. B4 (host lifetime) and B5
     /// (generation and cache isolation) are covered (see the `worker.rs` module docs); production registration, with
-    /// `DecisionTimer::System`, is a later step.
+    /// `DecisionTimer::System`, is `new_with_local_decision_provider`.
     #[cfg(test)]
     pub(crate) fn with_test_provider(
         host: EngineHost,
@@ -424,7 +432,7 @@ impl Engine {
                 host,
                 weak.clone(),
                 Mode::Typed(Some(&descriptor)),
-                |build| registration.adjudicator(build, timer),
+                |build, enabled| registration.gated_adjudicator(build, timer, enabled),
             )
         })
     }
@@ -433,14 +441,15 @@ impl Engine {
         mut host: EngineHost,
         weak: Weak<Engine>,
         mode: Mode<'_>,
-        typed: impl FnOnce(BuildRequest) -> Option<Arc<dyn DuplicateAdjudicator>>,
+        typed: impl FnOnce(BuildRequest, Arc<AtomicBool>) -> Option<Arc<dyn DuplicateAdjudicator>>,
     ) -> Engine {
         let settings = host.settings.load();
         let generator = host.text_generator.take();
+        let inference_flag = Arc::new(AtomicBool::new(false));
         let mut typed_adjudicator = None;
         mode.route(
             || host.text_generator = generator,
-            |build| typed_adjudicator = typed(build),
+            |build| typed_adjudicator = typed(build, inference_flag.clone()),
         );
         let launch_acknowledgement = LaunchAcknowledgement::new(host.clock.now());
         let ledger_store = LedgerStore::new(&host.data_directory, host.diagnostics.clone());
@@ -618,6 +627,7 @@ impl Engine {
         Engine {
             host,
             store: Arc::new(store),
+            inference_flag,
             adjudicator,
             ledger_store,
             dedup_store,
@@ -629,6 +639,17 @@ impl Engine {
             weak,
             inner: Mutex::new(inner),
         }
+    }
+
+    /// The one place the store's inference switch changes. The typed adjudicator's live flag is set first, so a pass
+    /// that is between two checks sees the engine switched off before the store has cancelled its task.
+    pub(super) fn set_store_inference(
+        &self,
+        enabled: bool,
+        now: Timestamp,
+    ) -> timetug_core::store::calendar_store::CalendarSnapshot {
+        self.inference_flag.store(enabled, Ordering::SeqCst);
+        self.store.set_inference_enabled(enabled, now)
     }
 
     fn lock(&self) -> MutexGuard<'_, EngineInner> {
@@ -704,9 +725,8 @@ impl Engine {
         {
             let mut inner = self.lock();
             // await points (Engine.swift:198, 199): `store.setInferenceEnabled` and `inferenceStatus` are synchronous.
-            let _ = self
-                .store
-                .set_inference_enabled(inner.settings.inference_enabled, self.host.clock.now());
+            let _ =
+                self.set_store_inference(inner.settings.inference_enabled, self.host.clock.now());
             inner.inference_status = self.store.inference_status();
             self.arm_periodic_refresh(&mut inner);
         }
