@@ -366,3 +366,110 @@ fn all_legacy_overflow_still_drops_oldest_first_with_typed_like_ids() {
     assert!(c.entry_for("r0").is_none());
     assert!(c.entry_for("r3").is_some());
 }
+
+fn typed_info() -> EngineInfo {
+    EngineInfo::new(TYPED_ENGINE_ID, "m", true)
+}
+
+fn count_typed(c: &VerdictCache) -> usize {
+    c.entries()
+        .values()
+        .filter(|entry| entry.engine.id == TYPED_ENGINE_ID)
+        .count()
+}
+
+#[test]
+fn typed_pressure_a_full_legacy_cache_cannot_evict_a_new_typed_verdict() {
+    let mut c = VerdictCache::default();
+    for n in 0..VerdictCache::MAX_ENTRIES {
+        c.store(
+            &verdict(&format!("l{n:04}"), VerdictAnswer::Same),
+            &engine(),
+            t0(),
+            add_seconds(t0(), n as f64),
+        );
+    }
+    c.store(
+        &verdict("typed-new", VerdictAnswer::Same),
+        &typed_info(),
+        t0(),
+        add_seconds(t0(), 5_000.0),
+    );
+    assert!(c.prune(add_seconds(t0(), 5_001.0)));
+    assert!(
+        c.entry_for("typed-new").is_some(),
+        "the new typed verdict survives"
+    );
+    assert!(
+        c.entry_for("l0000").is_none(),
+        "the oldest legacy entry goes instead"
+    );
+    assert!(c.entry_for("l0001").is_some());
+    assert_eq!(c.entries().len(), VerdictCache::MAX_ENTRIES);
+}
+
+#[test]
+fn typed_pressure_the_re_judge_loop_terminates_and_legacy_settles_at_its_cap() {
+    // Each pass judges and stores one typed verdict, then prunes. Once the typed floor is filled, nothing typed is
+    // evicted any more, so no pair is judged twice.
+    let mut c = VerdictCache::default();
+    for n in 0..VerdictCache::MAX_ENTRIES {
+        c.store(
+            &verdict(&format!("l{n:04}"), VerdictAnswer::Same),
+            &engine(),
+            t0(),
+            add_seconds(t0(), n as f64),
+        );
+    }
+    let floor = VerdictCache::MAX_ENTRIES - VerdictCache::LEGACY_PROTECTED_MAX;
+    for n in 0..floor {
+        let now = add_seconds(t0(), 10_000.0 + n as f64);
+        c.store(
+            &verdict(&format!("t{n:04}"), VerdictAnswer::Same),
+            &typed_info(),
+            t0(),
+            now,
+        );
+        c.prune(now);
+        assert_eq!(
+            count_typed(&c),
+            n + 1,
+            "no typed verdict is evicted (pass {n})"
+        );
+    }
+    assert_eq!(
+        c.entries().len() - count_typed(&c),
+        VerdictCache::LEGACY_PROTECTED_MAX
+    );
+}
+
+#[test]
+fn typed_pressure_a_typed_flood_still_cannot_evict_legacy_below_its_protection() {
+    let mut c = VerdictCache::default();
+    for n in 0..VerdictCache::LEGACY_PROTECTED_MAX {
+        c.store(
+            &verdict(&format!("l{n:04}"), VerdictAnswer::Same),
+            &engine(),
+            t0(),
+            t0(),
+        );
+    }
+    for n in 0..(2 * VerdictCache::MAX_ENTRIES) {
+        c.store(
+            &verdict(&format!("t{n:05}"), VerdictAnswer::Same),
+            &typed_info(),
+            t0(),
+            add_seconds(t0(), 1.0 + n as f64),
+        );
+    }
+    assert!(c.prune(add_seconds(t0(), 10_000.0)));
+    assert_eq!(c.entries().len(), VerdictCache::MAX_ENTRIES);
+    assert_eq!(
+        c.entries().len() - count_typed(&c),
+        VerdictCache::LEGACY_PROTECTED_MAX
+    );
+    assert!(
+        c.entry_for("t00000").is_none(),
+        "typed overflow drops its own oldest"
+    );
+}
