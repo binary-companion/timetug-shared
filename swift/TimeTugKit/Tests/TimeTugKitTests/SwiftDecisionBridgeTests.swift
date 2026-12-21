@@ -45,24 +45,56 @@ private final class PairHTTP: HttpTransport {
         return HttpResponse(status: 200, headers: ["content-type":"text/calendar"], body: Data(text.utf8))
     }
 }
+/// One-shot async gate: `wait()` suspends on a continuation (no thread, never the main actor) until `open()`; later waits
+/// return at once. A waiter's cancellation does not release it, which models a provider that has queued work and only
+/// notices its cancellation when control comes back.
+private final class Gate: @unchecked Sendable {
+    private let state = Locked<Bool>(false), waiters = Locked<[CheckedContinuation<Void, Never>]>([])
+    func wait() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            waiters.update { $0.append(c) }
+            if state.get() { release() }   // opened between the check and the append
+        }
+    }
+    func open() { state.set(true); release() }
+    private func release() { for c in waiters.update({ let all = $0; $0 = []; return all }) { c.resume() } }
+}
 private final class LocalFake: LocalDecisionProvider {
     let seen = Locked<[LocalDecisionRequest]>([]), cancelled = Locked(0), returned = Locked(0)
+    /// Task 9c: requests that reached the provider, and answers it actually generated (after any cancellation check).
+    let entered = Locked(0), generated = Locked(0), cancelSeenWhileHeld = Locked(0)
     let answer: String?, suspend: Bool
-    init(_ answer: String?, suspend: Bool = false) { self.answer = answer; self.suspend = suspend }
+    /// `ack: false` withholds the cancellation acknowledgment (the RED fault control: the counter must then stay 0).
+    /// `gate`: hold the request here before generating. `honorCancel: false` drops the post-release cancellation guard.
+    /// `block`: hold the polling thread synchronously for that long (F4).
+    let ack: Bool, gate: Gate?, honorCancel: Bool, block: TimeInterval
+    init(_ answer: String?, suspend: Bool = false, ack: Bool = true, gate: Gate? = nil,
+         honorCancel: Bool = true, block: TimeInterval = 0) {
+        self.answer = answer; self.suspend = suspend; self.ack = ack; self.gate = gate
+        self.honorCancel = honorCancel; self.block = block
+    }
     func decide(request: LocalDecisionRequest) async -> String? {
         seen.update { $0.append(request) }
+        entered.update { $0 += 1 }
         await MainActor.run { MainActor.preconditionIsolated() }
+        if block > 0 { blockThread(block) }   // a synchronous body: blocks this pool thread only
         if suspend {
             do { try await Task.sleep(for: .seconds(90)) }
-            catch { cancelled.update { $0 += 1 } }
+            catch { if ack { cancelled.update { $0 += 1 } } }
+        }
+        if let gate {
+            await withTaskCancellationHandler { await gate.wait() } onCancel: { cancelSeenWhileHeld.update { $0 += 1 } }
+            if honorCancel && Task.isCancelled { returned.update { $0 += 1 }; return nil }
+            generated.update { $0 += 1 }
         }
         returned.update { $0 += 1 }; return answer // deliberately hostile late same
     }
 }
 private func pairEngine(_ p: LocalFake, _ dir: URL, _ old: CountingGenerator,
                         enabled: Bool = true, available: Bool = true, local: Bool = true,
-                        supported: [String] = []) async throws -> Engine {
+                        supported: [String] = [], sink: DiagnosticSink? = nil) async throws -> Engine {
     let h = Host(); var i = h.interfaces; i.http = PairHTTP(); i.textGenerator = old
+    if let sink { i.diagnostics = sink }
     var s = h.settings.load(); s.inferenceEnabled = enabled; h.settings.save(settings: s)
     let e = try Engine.newWithLocalDecisionProvider(config: h.config(directory: dir), host: i,
         observer: h.observer, registration: LocalDecisionRegistration(providerId: "fixture",
@@ -93,4 +125,219 @@ private func pairEngine(_ p: LocalFake, _ dir: URL, _ old: CountingGenerator,
     #expect(await waitUntil("merge") { e.currentEvents().count == 1 })
     #expect(await waitUntil("saved") { FileManager.default.fileExists(atPath: dir.appendingPathComponent("dedup-state.json").path) })
     #expect(old.calls.get() == 0); #expect(p.seen.get().count == 1)
+}
+
+// MARK: - Task 8b: negative and positive vectors, one engine each. Serialized: each case owns real timers and a real engine.
+
+/// A synchronous sleep (`Thread.sleep` is unavailable in async code, which is the point: this blocks the calling thread).
+private func blockThread(_ seconds: TimeInterval) { usleep(UInt32(seconds * 1_000_000)) }
+private let stateFile = "dedup-state.json"
+private func persisted(_ dir: URL) -> Bool { FileManager.default.fileExists(atPath: dir.appendingPathComponent(stateFile).path) }
+
+@Suite(.serialized) struct DecisionBridgeMatrix {
+    // Only the exact ids `different` and `unsure` persist a verdict here; `same` has its own merge test above.
+    @Test(arguments: ["different", "unsure", "Same", "same ", "", "unknown", "<nil>"])
+    func bridgeChoices(_ answer: String) async throws {
+        let dir = temporaryDirectory("choice"), old = CountingGenerator()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let p = LocalFake(answer == "<nil>" ? nil : answer)
+        let e = try await pairEngine(p, dir, old)
+        try #require(await waitUntil("answered") { p.returned.get() > 0 })
+        let valid = ["different", "unsure"].contains(answer)
+        if valid { #expect(await waitUntil("persisted") { persisted(dir) }) }
+        await e.send(command: .refresh)
+        #expect(e.currentEvents().count == 2); e.shutdown(); #expect(old.calls.get() == 0)
+        let file = dir.appendingPathComponent(stateFile)
+        if valid { #expect(try String(contentsOf: file, encoding: .utf8).contains("\"\(answer)\"")) }
+        else { #expect(!FileManager.default.fileExists(atPath: file.path)) }
+    }
+
+    @Test(arguments: ["disabled", "unavailable", "remote", "unsupported"])
+    func bridgeNoSend(_ mode: String) async throws {
+        let dir = temporaryDirectory("off"), p = LocalFake("same"), old = CountingGenerator()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let e = try await pairEngine(p, dir, old, enabled: mode != "disabled",
+            available: mode != "unavailable", local: mode != "remote",
+            supported: mode == "unsupported" ? ["other.example.v1"] : [])
+        defer { e.shutdown() }
+        // The fixture really imports two unmerged look-alikes; with no model they stay two.
+        try #require(await waitUntil("both events") { e.currentEvents().count == 2 })
+        await e.send(command: .refresh)
+        #expect(e.currentEvents().count == 2)
+        #expect(p.seen.get().isEmpty); #expect(old.calls.get() == 0)
+        #expect(!persisted(dir))
+        if mode == "disabled" {
+            await e.send(command: .applySettings(SettingsPatch(inferenceEnabled: true)))
+            #expect(await waitUntil("enabled") { p.returned.get() == 1 && e.currentEvents().count == 1 })
+            #expect(p.seen.get().count == 1)   // exactly one request after enabling
+            #expect(old.calls.get() == 0)
+        }
+    }
+
+    // Redaction: whatever the provider answers, no title, evidence key, notes canary or invalid-output text reaches diagnostics.
+    @Test(arguments: ["same", "different", "unsure", "INVALID_OUTPUT_CANARY", "<nil>"])
+    func bridgeRedaction(_ answer: String) async throws {
+        let dir = temporaryDirectory("redact"), old = CountingGenerator(), sink = CollectingSink()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let p = LocalFake(answer == "<nil>" ? nil : answer)
+        let e = try await pairEngine(p, dir, old, sink: sink)
+        try #require(await waitUntil("answered") { p.returned.get() > 0 })
+        await e.send(command: .refresh); e.shutdown()
+        let logged = sink.lines.get().map { String(describing: $0) } + sink.events.get().map { String(describing: $0) }
+        #expect(!logged.isEmpty)   // the sink is wired: connector diagnostics did arrive
+        for canary in ["Standup", "Team sync", "EXCLUDED_CANARY", "INVALID_OUTPUT_CANARY", "titleA", "titleB", "OffsetMinutes", "overlapMinutes", "same_appointment"] {
+            #expect(!logged.contains { $0.contains(canary) }, "\(canary) leaked into diagnostics")
+        }
+    }
+
+    // MARK: Task 9a: cancellation, each way, on its own engine.
+
+    @Test(.serialized, arguments: ["disable", "shutdown", "timeout", "drop"])
+    @MainActor func bridgeCancellation(_ mode: String) async throws {
+        let dir = temporaryDirectory("cancel"), old = CountingGenerator()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var p: LocalFake? = LocalFake("same", suspend: true)
+        let seen = p!.seen, cancelled = p!.cancelled, returned = p!.returned
+        weak var released = p
+        var e: Engine? = try await pairEngine(p!, dir, old); p = nil
+        try #require(await waitUntil("started") { seen.get().count == 1 })
+        #expect(e?.currentEvents().count == 2)
+        let clock = ContinuousClock(), start = clock.now
+        switch mode {
+        case "disable": await e?.send(command: .applySettings(SettingsPatch(inferenceEnabled: false)))
+        case "shutdown":
+            // Shutdown from a non-main context while the main actor is held synchronously: it cannot need a main-actor hop.
+            let engine = try #require(e), done = Locked(false)
+            Task.detached { engine.shutdown(); done.set(true) }
+            let limit = Date().addingTimeInterval(5)
+            while !done.get() && Date() < limit { blockThread(0.01) }
+            #expect(done.get(), "shutdown needed the (blocked) main actor")
+        case "drop": e = nil
+        default: break   // timeout: nothing is done; the engine's own 30 s budget expires for real
+        }
+        try #require(await waitUntil("cancel and hostile return", timeout: mode == "timeout" ? 40 : 5) {
+            cancelled.get() == 1 && returned.get() == 1
+        })
+        if mode != "timeout" { #expect(start.duration(to: clock.now) < .seconds(5)) }
+        if mode == "disable" || mode == "timeout" { #expect(e?.currentEvents().count == 2) }
+        e?.shutdown(); e = nil
+        for _ in 0..<200 where released != nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(released == nil); #expect(old.calls.get() == 0)
+        #expect(!persisted(dir))
+    }
+
+    // RED fault control for the cancellation counter: with the acknowledgment withheld the counter stays 0 although the
+    // engine did cancel (the hostile late `same` still comes back, and is still not applied).
+    @Test @MainActor func bridgeCancellationNeedsTheAcknowledgment() async throws {
+        let dir = temporaryDirectory("cancel-red"), old = CountingGenerator()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let p = LocalFake("same", suspend: true, ack: false)
+        let e = try await pairEngine(p, dir, old)
+        try #require(await waitUntil("started") { p.seen.get().count == 1 })
+        await e.send(command: .applySettings(SettingsPatch(inferenceEnabled: false)))
+        #expect(await waitUntil("late return") { p.returned.get() == 1 })   // cancelled, so it woke early
+        #expect(p.cancelled.get() == 0)
+        #expect(e.currentEvents().count == 2); #expect(!persisted(dir))
+        e.shutdown()
+    }
+
+    // MARK: Task 9b: two engines never share a provider's fate.
+
+    @Test func bridgeIsolation() async throws {
+        let a = temporaryDirectory("a"), b = temporaryDirectory("b")
+        defer { try? FileManager.default.removeItem(at: a); try? FileManager.default.removeItem(at: b) }
+        #if !DEBUG
+        let handlesBefore = uniffiForeignFutureHandleCountTimetugEngineFfi()
+        #endif
+        let slow = LocalFake("same", suspend: true), fast = LocalFake("different")
+        let x = try await pairEngine(slow, a, CountingGenerator())
+        try #require(await waitUntil("slow") { slow.seen.get().count == 1 })
+        let y = try await pairEngine(fast, b, CountingGenerator())
+        defer { y.shutdown() }
+        try #require(await waitUntil("fast") { fast.returned.get() == 1 })
+        #expect(slow.returned.get() == 0); x.shutdown()
+        #expect(await waitUntil("only x cancelled") { slow.cancelled.get() == 1 })
+        #expect(fast.cancelled.get() == 0); #expect(y.currentEvents().count == 2)
+        #expect(!persisted(a))
+        #expect(await waitUntil("only y persisted") { persisted(b) })
+        #if !DEBUG
+        y.shutdown()
+        #expect(await waitUntil("handles drained") { uniffiForeignFutureHandleCountTimetugEngineFfi() == handlesBefore })
+        #endif
+    }
+
+    // MARK: Task 9c: work queued before generation.
+
+    @Test @MainActor func bridgeQueuedBeforeGeneration() async throws {
+        let dir = temporaryDirectory("queued"), old = CountingGenerator(), gate = Gate()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let p = LocalFake("same", gate: gate)
+        let e = try await pairEngine(p, dir, old); defer { e.shutdown() }
+        try #require(await waitUntil("entered") { p.entered.get() == 1 })
+        await e.send(command: .applySettings(SettingsPatch(inferenceEnabled: false)))
+        try #require(await waitUntil("told to cancel") { p.cancelSeenWhileHeld.get() == 1 })
+        gate.open()   // control returns to the cancelled provider
+        try #require(await waitUntil("provider finished") { p.returned.get() == 1 })
+        #expect(p.generated.get() == 0); #expect(e.currentEvents().count == 2); #expect(!persisted(dir))
+        // A fresh enabled request (the gate stays open) generates exactly once and merges.
+        await e.send(command: .applySettings(SettingsPatch(inferenceEnabled: true)))
+        #expect(await waitUntil("fresh request") { p.generated.get() == 1 && e.currentEvents().count == 1 })
+        #expect(await waitUntil("saved") { persisted(dir) })
+        #expect(p.entered.get() == 2); #expect(p.generated.get() == 1); #expect(old.calls.get() == 0)
+    }
+
+    // RED control: without the post-release guard the provider does generate after cancellation, so the counter
+    // above really observes it; the engine still discards that late answer.
+    @Test @MainActor func bridgeQueuedWorkWithoutTheGuardGeneratesButIsDiscarded() async throws {
+        let dir = temporaryDirectory("queued-red"), old = CountingGenerator(), gate = Gate()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let p = LocalFake("same", gate: gate, honorCancel: false)
+        let e = try await pairEngine(p, dir, old); defer { e.shutdown() }
+        try #require(await waitUntil("entered") { p.entered.get() == 1 })
+        await e.send(command: .applySettings(SettingsPatch(inferenceEnabled: false)))
+        try #require(await waitUntil("told to cancel") { p.cancelSeenWhileHeld.get() == 1 })
+        gate.open()
+        try #require(await waitUntil("provider finished") { p.returned.get() == 1 })
+        #expect(p.generated.get() == 1)                         // the control: the unguarded provider generates
+        #expect(e.currentEvents().count == 2); #expect(!persisted(dir))   // and the engine still drops it
+    }
+
+    // MARK: F4: a host that blocks or never returns cannot stall or corrupt the engine.
+
+    // A synchronous blocking body occupies one Swift pool thread, not the engine: refresh and settings stay responsive,
+    // and the late `same` that follows disabling is not applied.
+    @Test @MainActor func bridgeBlockingProviderDoesNotStallTheEngine() async throws {
+        let dir = temporaryDirectory("blocking"), old = CountingGenerator()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let p = LocalFake("same", block: 3)
+        let e = try await pairEngine(p, dir, old); defer { e.shutdown() }
+        try #require(await waitUntil("entered") { p.entered.get() == 1 })
+        let clock = ContinuousClock(), start = clock.now
+        await e.send(command: .refresh)
+        await e.send(command: .applySettings(SettingsPatch(inferenceEnabled: false)))
+        #expect(start.duration(to: clock.now) < .seconds(2), "the engine waited for the blocked provider")
+        #expect(e.currentEvents().count == 2)
+        try #require(await waitUntil("blocked body ends", timeout: 10) { p.returned.get() == 1 })
+        await e.send(command: .refresh)
+        #expect(e.currentEvents().count == 2); #expect(!persisted(dir)); #expect(old.calls.get() == 0)
+    }
+
+    // A provider that never returns and never looks at cancellation: shutdown while it is suspended neither deadlocks
+    // nor persists a verdict, and dropping the engine releases the provider's registration side. Opened only for cleanup.
+    @Test @MainActor func bridgeNeverReturningProviderIsShutDownWithoutWaiting() async throws {
+        let dir = temporaryDirectory("never"), old = CountingGenerator(), gate = Gate()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let p = LocalFake("same", gate: gate)
+        let e = try await pairEngine(p, dir, old)
+        try #require(await waitUntil("entered") { p.entered.get() == 1 })
+        let clock = ContinuousClock(), start = clock.now
+        let done = Locked(false)
+        Task.detached { e.shutdown(); done.set(true) }
+        #expect(await waitUntil("shutdown returns", timeout: 5) { done.get() })
+        #expect(start.duration(to: clock.now) < .seconds(5))
+        #expect(p.returned.get() == 0)   // it is still suspended: the engine did not wait for it
+        gate.open()                       // cleanup, and a late answer after shutdown
+        try #require(await waitUntil("late return", timeout: 5) { p.returned.get() == 1 })
+        #expect(!persisted(dir)); #expect(e.currentEvents().count == 2); #expect(old.calls.get() == 0)
+    }
 }
