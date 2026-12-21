@@ -66,10 +66,9 @@ struct Calls {
     built: Vec<DecisionRequest>,
 }
 
-fn exercise(mode: Mode<'_>, enabled: bool, pair: &AdjudicationRequest) -> Calls {
+fn exercise(mode: Mode<'_>, pair: &AdjudicationRequest) -> Calls {
     let mut calls = Calls::default();
     mode.route(
-        enabled,
         || calls.legacy += 1,
         |build| {
             calls.continuations += 1;
@@ -84,7 +83,7 @@ fn exercise(mode: Mode<'_>, enabled: bool, pair: &AdjudicationRequest) -> Calls 
 fn unrestricted_on_device_provider_builds_typed_request() {
     let mut unrestricted = local();
     unrestricted.supported.clear();
-    let calls = exercise(Mode::Typed(Some(&unrestricted)), true, &pair("synthetic A"));
+    let calls = exercise(Mode::Typed(Some(&unrestricted)), &pair("synthetic A"));
     assert_eq!(
         (calls.legacy, calls.continuations, calls.built.len()),
         (0, 1, 1)
@@ -105,25 +104,19 @@ fn opt_in_never_falls_back_or_builds_when_ineligible() {
     };
     let mut unsupported = local.clone();
     unsupported.supported = vec![DecisionId::parse("timetug.unrelated.v1").unwrap()];
-    for (enabled, descriptor) in [
-        (false, Some(&local)),
-        (true, None),
-        (true, Some(&unavailable)),
-        (true, Some(&remote)),
-        (true, Some(&unsupported)),
-    ] {
-        let calls = exercise(Mode::Typed(descriptor), enabled, &pair);
+    for descriptor in [None, Some(&unavailable), Some(&remote), Some(&unsupported)] {
+        let calls = exercise(Mode::Typed(descriptor), &pair);
         assert_eq!(
             (calls.legacy, calls.continuations, calls.built.len()),
             (0, 0, 0)
         );
     }
-    let legacy = exercise(Mode::Legacy, true, &pair);
+    let legacy = exercise(Mode::Legacy, &pair);
     assert_eq!(
         (legacy.legacy, legacy.continuations, legacy.built.len()),
         (1, 0, 0)
     );
-    let typed = exercise(Mode::Typed(Some(&local)), true, &pair);
+    let typed = exercise(Mode::Typed(Some(&local)), &pair);
     assert_eq!(
         (typed.legacy, typed.continuations, typed.built.len()),
         (0, 1, 1)
@@ -131,7 +124,7 @@ fn opt_in_never_falls_back_or_builds_when_ineligible() {
 }
 
 fn capture(pair: &AdjudicationRequest) -> DecisionRequest {
-    exercise(Mode::Typed(Some(&local())), true, pair)
+    exercise(Mode::Typed(Some(&local())), pair)
         .built
         .pop()
         .unwrap()

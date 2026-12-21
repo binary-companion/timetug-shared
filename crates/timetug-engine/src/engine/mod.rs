@@ -403,7 +403,6 @@ impl Engine {
         let generator = host.text_generator.take();
         let mut typed_adjudicator = None;
         mode.route(
-            settings.inference_enabled,
             || host.text_generator = generator,
             |build| typed_adjudicator = typed(build),
         );

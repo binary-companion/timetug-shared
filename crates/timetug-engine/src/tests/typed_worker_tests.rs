@@ -555,6 +555,18 @@ fn set_inference(enabled: bool) -> EngineCommand {
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn initially_disabled_registration_survives_enable() {
+    let fake = Fake::new(descriptor(), chose("same"));
+    let h = run(&fake, 2, None, false).await;
+    h.settle().await;
+    assert_eq!(fake.requests.get(), 0);
+    assert!(!h.dedup_file().exists());
+    h.engine.send(set_inference(true)).await;
+    h.wait_for_state(|s| s.events.len() == 1).await;
+    assert_eq!(fake.requests.get(), 1);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn off_then_on_before_the_cancelled_round_ends_starts_a_fresh_typed_round() {
     let (fake, gate, h) = suspended(true).await;
     assert_eq!(fake.requests.get(), 1);

@@ -103,15 +103,14 @@ pub(crate) fn eligible(provider: &ProviderDescriptor) -> bool {
 }
 
 impl Mode<'_> {
-    pub(crate) fn route(
-        self,
-        enabled: bool,
-        legacy: impl FnOnce(),
-        typed: impl FnOnce(BuildRequest),
-    ) {
+    /// Registration lifetime is separate from permission to send: an eligible typed provider is registered whether or
+    /// not inference is switched on now, so enabling later finds it. Whether anything is sent is decided live by the
+    /// store (`active_engine`: enabled, available, on device), before the cache is read and before each dispatch.
+    /// Typed never falls back to `legacy`.
+    pub(crate) fn route(self, legacy: impl FnOnce(), typed: impl FnOnce(BuildRequest)) {
         match self {
             Self::Legacy => legacy(),
-            Self::Typed(Some(provider)) if enabled && eligible(provider) => typed(request),
+            Self::Typed(Some(provider)) if eligible(provider) => typed(request),
             Self::Typed(_) => (),
         }
     }
