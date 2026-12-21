@@ -652,6 +652,13 @@ impl Engine {
         self.store.set_inference_enabled(enabled, now)
     }
 
+    /// The live inference switch itself, so a test can flip it without the store's cancellation that
+    /// `set_store_inference` brings with it.
+    #[cfg(test)]
+    pub(crate) fn inference_flag(&self) -> &Arc<AtomicBool> {
+        &self.inference_flag
+    }
+
     fn lock(&self) -> MutexGuard<'_, EngineInner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }

@@ -540,15 +540,20 @@ async fn turning_inference_off_signals_the_host_and_discards_its_late_answer() {
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-async fn turning_inference_off_while_a_request_is_suspended_sends_nothing_more_votes_nothing_and_saves_nothing()
- {
+async fn the_engines_own_live_switch_stops_a_pass_that_nothing_cancelled() {
+    use std::sync::atomic::Ordering;
     let gate = Arc::new(Gate::new());
     let fake = Fake::gated(chose("same"), &gate);
     let h = run(&fake, 3, None, true).await; // three look-alikes: three pairs to judge
     h.wait_until("the suspended request", || gate.is_waiting_now())
         .await;
     assert_eq!(fake.requests.get(), 1);
-    h.engine.send(set_inference(false)).await;
+    // The switch the adjudicator reads, written directly: not `set_inference`, so the store neither cancels the task
+    // nor learns of it. Only the recheck of that very Arc can stop what follows (a different Arc, or no recheck after
+    // the answer, would merge the `same` answer and send the next pairs).
+    assert!(h.engine.inference_flag().load(Ordering::SeqCst));
+    h.engine.inference_flag().store(false, Ordering::SeqCst);
+    gate.open().await;
     gate.open().await;
     gate.open().await;
     h.wait_until("idle", || h.engine.activity().is_idle()).await;
@@ -556,6 +561,18 @@ async fn turning_inference_off_while_a_request_is_suspended_sends_nothing_more_v
     assert_eq!(fake.requests.get(), 1, "no request after the switch");
     assert_eq!(h.engine.current_state().events.len(), 3, "no vote merged");
     assert!(!h.dedup_file().exists(), "nothing persisted");
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn the_commands_write_the_same_flag_the_adjudicator_reads() {
+    use std::sync::atomic::Ordering;
+    let fake = Fake::new(descriptor(), chose("different"));
+    let h = run(&fake, 2, None, true).await;
+    assert!(h.engine.inference_flag().load(Ordering::SeqCst));
+    h.engine.send(set_inference(false)).await;
+    assert!(!h.engine.inference_flag().load(Ordering::SeqCst));
+    h.engine.send(set_inference(true)).await;
+    assert!(h.engine.inference_flag().load(Ordering::SeqCst));
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -2134,5 +2151,145 @@ mod local_registration {
             assert_eq!(callback.seen.get().len(), 0);
             assert_eq!(h.engine.current_state().events.len(), 2);
         }
+    }
+}
+
+/// `LocalProvider::owned` (through `decide`, its only caller): what crosses is exactly one allowlisted evidence item and
+/// the whole milliseconds left of the one monotonic budget. Any other shape, or a spent budget, is a `Refused` non-vote
+/// that never reaches the host.
+mod owned_request {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use async_trait::async_trait;
+    use inference_connectors::{
+        BoxFuture, DecisionOutcome, DecisionProvider, DecisionRequest, EvidenceItem, FailureReason,
+        RequestControl, RequestPolicy,
+    };
+
+    use super::super::support::LockedBox;
+    use super::judge_guards::pair;
+    use crate::clock::DecisionTimer;
+    use crate::inference::local_decision::{
+        LocalDecisionProvider, LocalDecisionRegistration, LocalDecisionRequest, LocalProvider,
+    };
+    use crate::inference::same_appointment::request;
+
+    struct Recorder(LockedBox<Vec<LocalDecisionRequest>>);
+
+    #[async_trait]
+    impl LocalDecisionProvider for Recorder {
+        async fn decide(&self, request: LocalDecisionRequest) -> Option<String> {
+            self.0.mutate(|all| all.push(request));
+            Some("different".into())
+        }
+    }
+
+    struct Never;
+    impl RequestControl for Never {
+        fn cancelled(&self) -> BoxFuture<'_, ()> {
+            Box::pin(std::future::pending())
+        }
+        fn sleep_until(&self, _: Instant) -> BoxFuture<'_, ()> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    fn provider() -> (LocalProvider, Arc<Recorder>) {
+        let recorder = Arc::new(Recorder(LockedBox::new(Vec::new())));
+        let registration = LocalDecisionRegistration {
+            provider_id: "fixture".into(),
+            model_id: "synthetic".into(),
+            available: true,
+            on_device: true,
+            supported: Vec::new(),
+        };
+        let provider = LocalProvider::new(&registration, recorder.clone(), DecisionTimer::System)
+            .expect("eligible");
+        (provider, recorder)
+    }
+
+    fn built(deadline: Instant) -> DecisionRequest {
+        request(&pair("p"), RequestPolicy::new(deadline, Arc::new(Never))).unwrap()
+    }
+
+    fn now() -> Instant {
+        tokio::time::Instant::now().into_std()
+    }
+
+    fn refused(outcome: &DecisionOutcome) -> bool {
+        matches!(
+            outcome,
+            DecisionOutcome::Failed {
+                reason: FailureReason::Refused,
+                ..
+            }
+        )
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_that_is_not_exactly_one_evidence_item_is_refused_without_a_call() {
+        let (provider, recorder) = provider();
+        let mut none = built(now() + Duration::from_secs(30));
+        none.evidence.clear();
+        let mut two = built(now() + Duration::from_secs(30));
+        two.evidence.push(EvidenceItem("{}".into()));
+        for bad in [&none, &two] {
+            assert!(refused(&provider.decide(bad).await));
+        }
+        assert!(recorder.0.get().is_empty(), "nothing crossed");
+        // The same provider still answers a well-formed request.
+        let good = built(now() + Duration::from_secs(30));
+        assert!(matches!(
+            provider.decide(&good).await,
+            DecisionOutcome::Chosen { .. }
+        ));
+        assert_eq!(recorder.0.get().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_spent_or_sub_millisecond_budget_is_refused_without_a_call() {
+        let (provider, recorder) = provider();
+        let at = now();
+        let past = built(at); // exactly now: nothing left
+        let sooner = built(at + Duration::from_micros(999)); // less than one whole millisecond
+        for bad in [&past, &sooner] {
+            assert!(refused(&provider.decide(bad).await));
+        }
+        assert!(recorder.0.get().is_empty());
+        let one = built(at + Duration::from_millis(1));
+        assert!(matches!(
+            provider.decide(&one).await,
+            DecisionOutcome::Chosen { .. }
+        ));
+        assert_eq!(recorder.0.get()[0].remaining_millis, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_milliseconds_are_clamped_to_the_budget() {
+        let (provider, recorder) = provider();
+        let far = built(now() + Duration::from_secs(600));
+        provider.decide(&far).await;
+        assert_eq!(recorder.0.get()[0].remaining_millis, 30_000);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_milliseconds_shrink_as_one_budget_is_spent_and_end_in_a_refusal() {
+        let (provider, recorder) = provider();
+        let deadline = now() + Duration::from_secs(30);
+        for advance in [0, 10, 15] {
+            tokio::time::advance(Duration::from_secs(advance)).await;
+            provider.decide(&built(deadline)).await;
+        }
+        let left: Vec<u64> = recorder
+            .0
+            .get()
+            .iter()
+            .map(|r| r.remaining_millis)
+            .collect();
+        assert_eq!(left, [30_000, 20_000, 5_000]);
+        tokio::time::advance(Duration::from_secs(6)).await;
+        assert!(refused(&provider.decide(&built(deadline)).await));
+        assert_eq!(recorder.0.get().len(), 3, "the spent pair never crossed");
     }
 }
