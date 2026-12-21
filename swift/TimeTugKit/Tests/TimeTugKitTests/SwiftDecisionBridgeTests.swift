@@ -35,7 +35,10 @@ private final class PairHTTP: HttpTransport {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = TimeZone(secondsFromGMT: 0); f.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
         let id = request.url.lastPathComponent
-        let text = feed(title: { _ in "Standup" }, notes: "EXCLUDED_CANARY")
+        // Same-title events inside the time gate merge by rule (`SameTitle`), so no model would be asked. The second
+        // feed's title differs and sorts after "Standup", which keeps the ambiguous pair's `titleA` deterministic.
+        let title = id == "2.ics" ? "Team sync" : "Standup"
+        let text = feed(title: { _ in title }, notes: "EXCLUDED_CANARY")
             .replacingOccurrences(of: "uid-0@example.com", with: "\(id)@example.invalid")
             .replacingOccurrences(of: "20261114T110000Z", with: f.string(from: start))
             .replacingOccurrences(of: "20261114T113000Z", with: f.string(from: start.addingTimeInterval(1800)))

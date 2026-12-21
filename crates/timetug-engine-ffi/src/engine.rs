@@ -43,7 +43,9 @@ use crate::host::credentials::{CredentialStore, CredentialStoreAdapter};
 use crate::host::diagnostics::DiagnosticSink;
 use crate::host::external_tokens::{ExternalTokenSource, ExternalTokenSourceAdapter};
 use crate::host::http::{HttpTransport, HttpTransportAdapter};
-use crate::host::local_decision::{LocalDecisionProvider, LocalDecisionRegistration};
+use crate::host::local_decision::{
+    LocalDecisionAdapter, LocalDecisionProvider, LocalDecisionRegistration,
+};
 use crate::host::observer::EngineObserver;
 use crate::host::settings_storage::{SettingsStorage, SettingsStorageAdapter};
 use crate::host::sign_in::{SignInPrompting, SignInPromptingAdapter};
@@ -195,13 +197,13 @@ struct Session {
 pub struct Engine {
     session: Arc<Session>,
     _typed: Option<Arc<dyn TypedAdjudicator>>,
-    _local: Option<Arc<dyn LocalDecisionProvider>>,
 }
 
 enum BuildMode {
     Legacy,
     Typed(Arc<dyn TypedAdjudicator>),
-    Local(Arc<dyn LocalDecisionProvider>),
+    /// The registration and the host's callback; the core engine owns both once it is built.
+    Local(LocalDecisionRegistration, Arc<dyn LocalDecisionProvider>),
 }
 
 /// Inert callback for the typed-construction compatibility probe only.
@@ -329,19 +331,23 @@ impl Engine {
 
         // `Engine::new` spawns its status task, so it needs the runtime; the engine thread runs it below.
         let handle = runtime.handle().clone();
-        let (engine, typed, local) = {
+        let (engine, typed) = {
             let _enter = runtime.enter();
             match mode {
-                BuildMode::Legacy => (CoreEngine::new(engine_host), None, None),
-                BuildMode::Typed(callback) => (
-                    CoreEngine::new_for_typed_probe(engine_host),
-                    Some(callback),
+                BuildMode::Legacy => (CoreEngine::new(engine_host), None),
+                BuildMode::Typed(callback) => {
+                    (CoreEngine::new_for_typed_probe(engine_host), Some(callback))
+                }
+                // The core engine (not this wrapper) owns the registration and the host's callback from here on,
+                // like the text generator above; it registers one provider on its one resolution task and makes no
+                // task of its own.
+                BuildMode::Local(registration, provider) => (
+                    CoreEngine::new_with_local_decision_provider(
+                        engine_host,
+                        registration.to_engine(),
+                        Arc::new(LocalDecisionAdapter::new(provider)),
+                    ),
                     None,
-                ),
-                BuildMode::Local(provider) => (
-                    CoreEngine::new_for_typed_probe(engine_host),
-                    None,
-                    Some(provider),
                 ),
             }
         };
@@ -391,7 +397,6 @@ impl Engine {
         Ok(Arc::new(Engine {
             session,
             _typed: typed,
-            _local: local,
         }))
     }
 }
@@ -598,7 +603,10 @@ impl Engine {
         )
     }
 
-    /// Construction-only probe: retains the local provider without routing requests.
+    /// Routes the engine's typed duplicate decisions to the host's local provider. `registration` is an immutable
+    /// snapshot of what the provider is; to change provider, model, locality or availability, shut this engine down
+    /// and build another. Only an available on-device registration is used (anything else leaves the engine
+    /// rules-only), and it is used only while inference is switched on.
     #[uniffi::constructor]
     pub fn new_with_local_decision_provider(
         config: EngineConfig,
@@ -607,14 +615,12 @@ impl Engine {
         registration: LocalDecisionRegistration,
         provider: Arc<dyn LocalDecisionProvider>,
     ) -> Result<Arc<Engine>, FfiError> {
-        // Registration has no effect until the local worker owns the provider.
-        drop(registration);
         Self::build_with_mode(
             config,
             host,
             observer,
             ClockChoice::System,
-            BuildMode::Local(provider),
+            BuildMode::Local(registration, provider),
         )
     }
 
