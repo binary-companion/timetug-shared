@@ -12,7 +12,9 @@ const CHOICES: [(&str, &str); 3] = [
     ("unsure", "There is not enough information to decide."),
 ];
 /// The keys of the evidence object `request` builds (a test checks they are exactly those).
-#[cfg(test)]
+// Used by the typed worker's cache identity; that worker module is still test-gated, so until it is promoted
+// production has no caller yet.
+#[cfg_attr(not(test), allow(dead_code))]
 const EVIDENCE_FIELDS: [&str; 5] = [
     "titleA",
     "titleB",
@@ -25,7 +27,9 @@ const EVIDENCE_FIELDS: [&str; 5] = [
 /// field names. It is part of every typed cache identity, so a change to any of them misses the cache without anyone
 /// remembering to bump a number. FNV-1a over length-prefixed parts (stable across Rust versions, unlike `Hasher`).
 /// The field names are a set: their order does not matter.
-#[cfg(test)]
+// Used by the typed worker's cache identity; that worker module is still test-gated, so until it is promoted
+// production has no caller yet.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn definition_fingerprint(
     question: &str,
     choices: &[(&str, &str)],
@@ -58,7 +62,9 @@ pub(crate) fn definition_fingerprint(
 }
 
 /// The fingerprint of the definition this build sends.
-#[cfg(test)]
+// Used by the typed worker's cache identity; that worker module is still test-gated, so until it is promoted
+// production has no caller yet.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn current_fingerprint() -> u64 {
     definition_fingerprint(QUESTION, &CHOICES, &EVIDENCE_FIELDS)
 }

@@ -1567,6 +1567,11 @@ mod isolation {
             .map(String::as_str)
             .collect();
         let actual = definition_fingerprint(&request.question, &choices, &fields);
+        assert_eq!(actual, 0xe6c6_f978_dfd9_60cd);
+        assert_eq!(
+            actual,
+            crate::inference::same_appointment::current_fingerprint()
+        );
 
         // What the adjudicator puts in every typed cache identity is that, with nothing to bump by hand.
         let id = crate::inference::same_appointment::worker::engine_id(
