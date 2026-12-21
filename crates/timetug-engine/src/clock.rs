@@ -169,10 +169,20 @@ mod production_budget_tests {
     async fn production_budget_wakes_once_at_the_limit() {
         let timer = DecisionTimer::System;
         let end = timer.now() + Duration::from_secs(30);
+        let sleeper = tokio::spawn({
+            let timer = timer.clone();
+            async move { timer.sleep_until(end).await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!sleeper.is_finished(), "pending before any time passes");
         tokio::time::advance(Duration::from_secs(29)).await;
+        tokio::task::yield_now().await;
         assert!(timer.now() < end);
+        assert!(!sleeper.is_finished(), "still pending one second early");
         tokio::time::advance(Duration::from_secs(1)).await;
         assert!(timer.now() >= end);
+        sleeper.await.unwrap();
+        // A past deadline returns at once.
         timer.sleep_until(end).await;
     }
 }
