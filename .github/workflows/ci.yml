@@ -563,6 +563,8 @@ jobs:
         run: scripts/dev/build-xcframework.sh --release
       - name: Build the Swift package
         run: swift build --package-path swift/TimeTugKit
+      - name: Swift decision bridge smoke (release XCFramework, no test clock, serialized)
+        run: scripts/ci/swift-decision-smoke.sh
       - name: Swift tests (release build, test clock)
         run: scripts/dev/swift-test.sh --release
       - name: The iOS simulator slice links
