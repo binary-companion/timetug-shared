@@ -178,7 +178,7 @@ mod production_budget_tests {
         assert!(!sleeper.is_finished(), "still pending one second early");
         tokio::time::advance(Duration::from_secs(1)).await;
         assert!(timer.now() >= end);
-        sleeper.await.unwrap();
+        assert!(sleeper.await.is_ok());
         // A past deadline returns at once.
         timer.sleep_until(end).await;
     }
