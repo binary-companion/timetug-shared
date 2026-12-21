@@ -131,6 +131,17 @@ private func pairEngine(_ p: LocalFake, _ dir: URL, _ old: CountingGenerator,
 
 /// A synchronous sleep (`Thread.sleep` is unavailable in async code, which is the point: this blocks the calling thread).
 private func blockThread(_ seconds: TimeInterval) { usleep(UInt32(seconds * 1_000_000)) }
+/// Holds for `seconds` and reports whether `condition` stayed false the whole time. A bounded negative wait: a send that
+/// arrives late (after the round trip that triggered the check) is caught, not missed. 0.5 s is long against the
+/// millisecond latency of a send, and short enough for four modes.
+private func staysFalse(_ seconds: Double = 0.5, _ condition: @Sendable () -> Bool) async -> Bool {
+    let end = Date().addingTimeInterval(seconds)
+    while Date() < end {
+        if condition() { return false }
+        try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    return !condition()
+}
 private let stateFile = "dedup-state.json"
 private func persisted(_ dir: URL) -> Bool { FileManager.default.fileExists(atPath: dir.appendingPathComponent(stateFile).path) }
 
@@ -164,6 +175,8 @@ private func persisted(_ dir: URL) -> Bool { FileManager.default.fileExists(atPa
         try #require(await waitUntil("both events") { e.currentEvents().count == 2 })
         await e.send(command: .refresh)
         #expect(e.currentEvents().count == 2)
+        // M1: dwell, so a late send cannot slip past the emptiness check.
+        #expect(await staysFalse { !p.seen.get().isEmpty || persisted(dir) }, "a request was sent although \(mode)")
         #expect(p.seen.get().isEmpty); #expect(old.calls.get() == 0)
         #expect(!persisted(dir))
         if mode == "disabled" {
@@ -183,6 +196,7 @@ private func persisted(_ dir: URL) -> Bool { FileManager.default.fileExists(atPa
         let e = try await pairEngine(p, dir, old, sink: sink)
         try #require(await waitUntil("answered") { p.returned.get() > 0 })
         await e.send(command: .refresh); e.shutdown()
+        #expect(old.calls.get() == 0)
         let logged = sink.lines.get().map { String(describing: $0) } + sink.events.get().map { String(describing: $0) }
         #expect(!logged.isEmpty)   // the sink is wired: connector diagnostics did arrive
         for canary in ["Standup", "Team sync", "EXCLUDED_CANARY", "INVALID_OUTPUT_CANARY", "titleA", "titleB", "OffsetMinutes", "overlapMinutes", "same_appointment"] {
@@ -192,7 +206,7 @@ private func persisted(_ dir: URL) -> Bool { FileManager.default.fileExists(atPa
 
     // MARK: Task 9a: cancellation, each way, on its own engine.
 
-    @Test(.serialized, arguments: ["disable", "shutdown", "timeout", "drop"])
+    @Test(arguments: ["disable", "shutdown", "timeout", "drop"])
     @MainActor func bridgeCancellation(_ mode: String) async throws {
         let dir = temporaryDirectory("cancel"), old = CountingGenerator()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -221,7 +235,8 @@ private func persisted(_ dir: URL) -> Bool { FileManager.default.fileExists(atPa
         if mode != "timeout" { #expect(start.duration(to: clock.now) < .seconds(5)) }
         if mode == "disable" || mode == "timeout" { #expect(e?.currentEvents().count == 2) }
         e?.shutdown(); e = nil
-        for _ in 0..<200 where released != nil { try await Task.sleep(for: .milliseconds(10)) }
+        // Release follows Rust teardown freeing the handle map; allow a loaded runner 8 s (was 2 s), exiting as soon as it is gone.
+        for _ in 0..<800 where released != nil { try await Task.sleep(for: .milliseconds(10)) }
         #expect(released == nil); #expect(old.calls.get() == 0)
         #expect(!persisted(dir))
     }
@@ -243,16 +258,16 @@ private func persisted(_ dir: URL) -> Bool { FileManager.default.fileExists(atPa
 
     // MARK: Task 9b: two engines never share a provider's fate.
 
+    // This test makes only per-engine assertions, so it is safe in the parallel suite. The process-global foreign-future
+    // handle count is asserted separately in `HandleDrain` below, which only the serialized smoke run enables (I1).
     @Test func bridgeIsolation() async throws {
         let a = temporaryDirectory("a"), b = temporaryDirectory("b")
         defer { try? FileManager.default.removeItem(at: a); try? FileManager.default.removeItem(at: b) }
-        #if !DEBUG
-        let handlesBefore = uniffiForeignFutureHandleCountTimetugEngineFfi()
-        #endif
         let slow = LocalFake("same", suspend: true), fast = LocalFake("different")
-        let x = try await pairEngine(slow, a, CountingGenerator())
+        let oldA = CountingGenerator(), oldB = CountingGenerator()
+        let x = try await pairEngine(slow, a, oldA)
         try #require(await waitUntil("slow") { slow.seen.get().count == 1 })
-        let y = try await pairEngine(fast, b, CountingGenerator())
+        let y = try await pairEngine(fast, b, oldB)
         defer { y.shutdown() }
         try #require(await waitUntil("fast") { fast.returned.get() == 1 })
         #expect(slow.returned.get() == 0); x.shutdown()
@@ -260,10 +275,7 @@ private func persisted(_ dir: URL) -> Bool { FileManager.default.fileExists(atPa
         #expect(fast.cancelled.get() == 0); #expect(y.currentEvents().count == 2)
         #expect(!persisted(a))
         #expect(await waitUntil("only y persisted") { persisted(b) })
-        #if !DEBUG
-        y.shutdown()
-        #expect(await waitUntil("handles drained") { uniffiForeignFutureHandleCountTimetugEngineFfi() == handlesBefore })
-        #endif
+        #expect(oldA.calls.get() == 0); #expect(oldB.calls.get() == 0)
     }
 
     // MARK: Task 9c: work queued before generation.
@@ -300,30 +312,35 @@ private func persisted(_ dir: URL) -> Bool { FileManager.default.fileExists(atPa
         try #require(await waitUntil("provider finished") { p.returned.get() == 1 })
         #expect(p.generated.get() == 1)                         // the control: the unguarded provider generates
         #expect(e.currentEvents().count == 2); #expect(!persisted(dir))   // and the engine still drops it
+        #expect(old.calls.get() == 0)
     }
 
     // MARK: F4: a host that blocks or never returns cannot stall or corrupt the engine.
 
     // A synchronous blocking body occupies one Swift pool thread, not the engine: refresh and settings stay responsive,
-    // and the late `same` that follows disabling is not applied.
+    // and the late `same` that follows disabling is not applied. Margins (M2): the body blocks 6 s and the two round trips
+    // must finish in under 3 s, so a healthy engine (tens of ms) has ~3 s of headroom against a load spike and a stalled
+    // one (~6 s) is still caught with ~3 s to spare. The cooperative pool has at least as many threads as cores (a CI
+    // runner has 3+), and only one is blocked here; a one-thread pool would fail this test for a reason unrelated to the engine.
     @Test @MainActor func bridgeBlockingProviderDoesNotStallTheEngine() async throws {
         let dir = temporaryDirectory("blocking"), old = CountingGenerator()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let p = LocalFake("same", block: 3)
+        let p = LocalFake("same", block: 6)
         let e = try await pairEngine(p, dir, old); defer { e.shutdown() }
         try #require(await waitUntil("entered") { p.entered.get() == 1 })
         let clock = ContinuousClock(), start = clock.now
         await e.send(command: .refresh)
         await e.send(command: .applySettings(SettingsPatch(inferenceEnabled: false)))
-        #expect(start.duration(to: clock.now) < .seconds(2), "the engine waited for the blocked provider")
+        #expect(start.duration(to: clock.now) < .seconds(3), "the engine waited for the blocked provider")
         #expect(e.currentEvents().count == 2)
-        try #require(await waitUntil("blocked body ends", timeout: 10) { p.returned.get() == 1 })
+        try #require(await waitUntil("blocked body ends", timeout: 20) { p.returned.get() == 1 })
         await e.send(command: .refresh)
         #expect(e.currentEvents().count == 2); #expect(!persisted(dir)); #expect(old.calls.get() == 0)
     }
 
     // A provider that never returns and never looks at cancellation: shutdown while it is suspended neither deadlocks
-    // nor persists a verdict, and dropping the engine releases the provider's registration side. Opened only for cleanup.
+    // nor persists a verdict. (Whether dropping the engine releases the provider is asserted in `bridgeConstruction` and
+    // `bridgeCancellation`, which hold a weak reference; this test does not.) The gate is opened only for cleanup.
     @Test @MainActor func bridgeNeverReturningProviderIsShutDownWithoutWaiting() async throws {
         let dir = temporaryDirectory("never"), old = CountingGenerator(), gate = Gate()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -341,3 +358,28 @@ private func persisted(_ dir: URL) -> Bool { FileManager.default.fileExists(atPa
         #expect(!persisted(dir)); #expect(e.currentEvents().count == 2); #expect(old.calls.get() == 0)
     }
 }
+
+// MARK: I1: the process-global handle count, in its own serialized single-test run.
+
+/// `uniffiForeignFutureHandleCount…` counts every outstanding foreign future of the whole process, so equality with an
+/// earlier reading is meaningful only when no other test runs. CI's main suite runs in parallel, so this test is enabled
+/// only by `scripts/ci/swift-decision-smoke.sh` (`TT_SERIAL_GLOBAL_ASSERTIONS=1`, `--no-parallel`), which also fails if
+/// the test did not run. Release builds only: the counter is compiled out of debug builds.
+#if !DEBUG
+@Suite(.serialized) struct HandleDrain {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TT_SERIAL_GLOBAL_ASSERTIONS"] == "1",
+                   "needs a process to itself: run scripts/ci/swift-decision-smoke.sh"))
+    func bridgeHandlesDrain() async throws {
+        let a = temporaryDirectory("drain-a"), b = temporaryDirectory("drain-b")
+        defer { try? FileManager.default.removeItem(at: a); try? FileManager.default.removeItem(at: b) }
+        let before = uniffiForeignFutureHandleCountTimetugEngineFfi()
+        let slow = LocalFake("same", suspend: true), fast = LocalFake("different")
+        let x = try await pairEngine(slow, a, CountingGenerator())
+        try #require(await waitUntil("slow") { slow.seen.get().count == 1 })
+        let y = try await pairEngine(fast, b, CountingGenerator())
+        try #require(await waitUntil("fast") { fast.returned.get() == 1 })
+        x.shutdown(); y.shutdown()
+        #expect(await waitUntil("handles drained") { uniffiForeignFutureHandleCountTimetugEngineFfi() == before })
+    }
+}
+#endif

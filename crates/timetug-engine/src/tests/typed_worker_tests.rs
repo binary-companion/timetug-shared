@@ -2227,6 +2227,8 @@ mod owned_request {
         )
     }
 
+    // Mutation record (Task 10a): accepting two items (`let [evidence, ..]`) and accepting none (a substituted empty item)
+    // each make this test fail, at the `two` and `none` request respectively.
     #[tokio::test(start_paused = true)]
     async fn a_request_that_is_not_exactly_one_evidence_item_is_refused_without_a_call() {
         let (provider, recorder) = provider();

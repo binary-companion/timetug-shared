@@ -181,3 +181,11 @@ private func fold(_ line: String) -> [String] {
     result.append(result.isEmpty ? current : " " + current)
     return result
 }
+
+/// Collects what a host's `DiagnosticSink` receives.
+final class CollectingSink: DiagnosticSink {
+    let lines = Locked<[EngineDiagnostic]>([])
+    let events = Locked<[DiagnosticEvent]>([])
+    func log(diagnostic: EngineDiagnostic) { lines.update { $0.append(diagnostic) } }
+    func record(event: DiagnosticEvent) { events.update { $0.append(event) } }
+}
