@@ -1740,3 +1740,116 @@ mod engine_id_format_link {
         assert!(!is_typed_engine_id(truncated), "{truncated:?}");
     }
 }
+
+/// The production timer (`DecisionTimer::System`) on a paused tokio clock: time is virtual, so an answer that takes N
+/// seconds takes exactly N virtual seconds. The real registry already ends a request at the deadline, so the boundary
+/// is exercised through the `Dispatch` seam (an answer the registry would not produce), which is what proves
+/// `judge_as`'s own post-await expiry check under the production timer.
+mod system_timer {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use async_trait::async_trait;
+    use inference_connectors::{
+        BoxFuture, DecisionOutcome, DecisionProvider, DecisionRequest, ProviderDescriptor,
+        RequestError,
+    };
+    use timetug_core::dedup::adjudication::{DuplicateAdjudicator, VerdictAnswer};
+
+    use super::judge_guards::pair;
+    use super::{chose, descriptor};
+    use crate::clock::DecisionTimer;
+    use crate::inference::same_appointment::request;
+    use crate::inference::same_appointment::worker::{Dispatch, Registration};
+
+    /// Delivers `same` after `delay` of virtual time, whatever the budget says.
+    struct Slow(Duration);
+
+    #[async_trait]
+    impl Dispatch for Slow {
+        async fn decide(
+            &self,
+            _: &str,
+            _: &DecisionRequest,
+        ) -> Result<DecisionOutcome, RequestError> {
+            tokio::time::sleep(self.0).await;
+            Ok(chose("same"))
+        }
+    }
+
+    fn adjudicator(delay: Duration) -> Arc<dyn DuplicateAdjudicator> {
+        Registration {
+            provider: super::Fake::new(descriptor(), chose("same")),
+            dispatch: Some(Box::new(Slow(delay))),
+        }
+        .adjudicator(request, DecisionTimer::System)
+        .unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pass_that_reaches_the_deadline_has_no_vote() {
+        for seconds in [30, 31] {
+            let verdicts = adjudicator(Duration::from_secs(seconds))
+                .judge(&[pair("p1")])
+                .await;
+            assert!(verdicts.is_empty(), "{seconds} s");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_in_budget_pass_has_its_vote() {
+        let verdicts = adjudicator(Duration::from_secs(29))
+            .judge(&[pair("p1")])
+            .await;
+        assert_eq!(verdicts.len(), 1);
+        assert_eq!(verdicts[0].answer, VerdictAnswer::Same);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_budget_is_shared_by_the_pairs_of_a_pass() {
+        // 10 s each: the third answer lands exactly at 30 s and the pass ends with the first two votes.
+        let verdicts = adjudicator(Duration::from_secs(10))
+            .judge(&[pair("p1"), pair("p2"), pair("p3"), pair("p4")])
+            .await;
+        assert_eq!(verdicts.len(), 2);
+    }
+
+    /// Through the real registry: a provider that never answers ends at the budget with no vote, and a prompt one votes.
+    #[tokio::test(start_paused = true)]
+    async fn the_registry_path_ends_at_the_budget_and_votes_in_time() {
+        struct Provider(Option<Duration>);
+        impl DecisionProvider for Provider {
+            fn descriptor(&self) -> ProviderDescriptor {
+                descriptor()
+            }
+            fn decide<'a>(&'a self, _: &'a DecisionRequest) -> BoxFuture<'a, DecisionOutcome> {
+                let delay = self.0;
+                Box::pin(async move {
+                    match delay {
+                        Some(delay) => {
+                            tokio::time::sleep(delay).await;
+                            chose("same")
+                        }
+                        None => std::future::pending().await,
+                    }
+                })
+            }
+        }
+        let build = |delay| {
+            Registration {
+                provider: Arc::new(Provider(delay)),
+                dispatch: None,
+            }
+            .adjudicator(request, DecisionTimer::System)
+            .unwrap()
+        };
+        assert!(build(None).judge(&[pair("p1")]).await.is_empty());
+        assert_eq!(
+            build(Some(Duration::from_secs(5)))
+                .judge(&[pair("p1")])
+                .await
+                .len(),
+            1
+        );
+    }
+}
