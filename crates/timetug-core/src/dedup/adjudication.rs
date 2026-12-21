@@ -557,19 +557,68 @@ impl VerdictCache {
         self.entries
             .retain(|_, entry| seconds_between(entry.decided_at, now) <= Self::RETENTION);
         if self.entries.len() > Self::MAX_ENTRIES {
-            let mut oldest_first: Vec<(Timestamp, String)> = self
+            // Typed verdicts go first so that a flood of model/revision keys cannot push out legacy entries; within
+            // each class the order is the existing deterministic one, oldest then key.
+            let mut drop_order: Vec<(bool, Timestamp, String)> = self
                 .entries
                 .iter()
-                .map(|(key, entry)| (entry.decided_at, key.clone()))
+                .map(|(key, entry)| {
+                    (
+                        !is_typed_engine_id(&entry.engine.id),
+                        entry.decided_at,
+                        key.clone(),
+                    )
+                })
                 .collect();
-            oldest_first.sort();
+            drop_order.sort();
             let excess = self.entries.len() - Self::MAX_ENTRIES;
-            for (_, key) in oldest_first.into_iter().take(excess) {
+            for (_, _, key) in drop_order.into_iter().take(excess) {
                 self.entries.remove(&key);
             }
         }
         self.entries.len() != before
     }
+}
+
+/// True for the engine id a typed adjudicator builds: `typed:` then, each as `<byte length>:<text>` or a tagged
+/// token, the decision, `r<revision>`, `f<16 hex digits>`, the provider and the model, with nothing after. A legacy
+/// host may name its engine anything, including something starting `typed:`, so only the whole shape counts.
+fn is_typed_engine_id(id: &str) -> bool {
+    fn prefixed(rest: &str) -> Option<&str> {
+        let (length, rest) = rest.split_once(':')?;
+        if length.is_empty()
+            || !length.bytes().all(|b| b.is_ascii_digit())
+            || (length.len() > 1 && length.starts_with('0'))
+        {
+            return None;
+        }
+        let length: usize = length.parse().ok()?;
+        rest.get(length..)
+    }
+    fn tagged(rest: &str, tag: char, digits: impl Fn(&str) -> bool) -> Option<&str> {
+        let rest = rest.strip_prefix(tag)?;
+        let (token, rest) = rest.split_once(':')?;
+        digits(token).then_some(rest)
+    }
+    let Some(rest) = id.strip_prefix("typed:") else {
+        return false;
+    };
+    let parsed = prefixed(rest)
+        .and_then(|rest| rest.strip_prefix(':'))
+        .and_then(|rest| {
+            tagged(rest, 'r', |t| {
+                !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())
+            })
+        })
+        .and_then(|rest| {
+            tagged(rest, 'f', |t| {
+                t.len() == 16 && t.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            })
+        })
+        .and_then(prefixed)
+        .and_then(|rest| rest.strip_prefix(':'))
+        .and_then(prefixed);
+    parsed == Some("")
 }
 
 pub(crate) struct Fingerprint;

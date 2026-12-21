@@ -252,3 +252,117 @@ fn attendees_without_names_are_not_listed() {
             .is_empty()
     );
 }
+
+const TYPED_ENGINE_ID: &str = "typed:27:timetug.same_appointment.v1:r1:fe6c6f978dfd960cd:1:p:1:m";
+
+#[test]
+fn typed_pressure_preserves_existing_legacy_entries() {
+    let mut c = VerdictCache::default();
+    c.store(
+        &verdict("legacy", VerdictAnswer::Different),
+        &engine(),
+        t0(),
+        t0(),
+    );
+    let typed = EngineInfo::new(TYPED_ENGINE_ID, "m", true);
+    for n in 0..VerdictCache::MAX_ENTRIES {
+        c.store(
+            &verdict(&format!("t{n}"), VerdictAnswer::Same),
+            &typed,
+            t0(),
+            add_seconds(t0(), 1.0),
+        );
+    }
+    assert!(c.prune(add_seconds(t0(), 2.0)));
+    assert!(c.entry_for("legacy").is_some());
+    assert_eq!(c.entries().len(), VerdictCache::MAX_ENTRIES);
+    assert!(c.prune(add_seconds(t0(), VerdictCache::RETENTION + 2.0)));
+    assert!(c.entries().is_empty());
+}
+
+#[test]
+fn typed_pressure_drops_expired_first_then_oldest_typed_by_timestamp_and_key() {
+    let mut c = VerdictCache::default();
+    let typed = EngineInfo::new(TYPED_ENGINE_ID, "m", true);
+    // One expired typed entry, then 1000 live typed entries (oldest first by timestamp), and a legacy entry
+    // older than all of them.
+    c.store(&verdict("expired", VerdictAnswer::Same), &typed, t0(), t0());
+    c.store(
+        &verdict("legacy", VerdictAnswer::Same),
+        &engine(),
+        t0(),
+        add_seconds(t0(), VerdictCache::RETENTION),
+    );
+    for n in 0..VerdictCache::MAX_ENTRIES {
+        c.store(
+            &verdict(&format!("t{n:04}"), VerdictAnswer::Same),
+            &typed,
+            t0(),
+            add_seconds(t0(), VerdictCache::RETENTION + n as f64),
+        );
+    }
+    let now = add_seconds(
+        t0(),
+        VerdictCache::RETENTION + 1.0 + VerdictCache::MAX_ENTRIES as f64,
+    );
+    assert!(c.prune(now));
+    assert!(c.entry_for("expired").is_none());
+    assert!(c.entry_for("legacy").is_some());
+    assert!(c.entry_for("t0000").is_none(), "oldest typed goes first");
+    assert!(c.entry_for("t0001").is_some());
+    assert_eq!(c.entries().len(), VerdictCache::MAX_ENTRIES);
+}
+
+#[test]
+fn a_legacy_engine_named_like_a_typed_prefix_is_still_legacy() {
+    let mut c = VerdictCache::default();
+    for (index, id) in [
+        "typed:custom",
+        "typed:27:short",
+        "typed:27:timetug.same_appointment.v1:r1",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        c.store(
+            &verdict(&format!("legacy{index}"), VerdictAnswer::Same),
+            &EngineInfo::new(id, "Custom", true),
+            t0(),
+            t0(),
+        );
+    }
+    let typed = EngineInfo::new(TYPED_ENGINE_ID, "m", true);
+    for n in 0..VerdictCache::MAX_ENTRIES {
+        c.store(
+            &verdict(&format!("t{n}"), VerdictAnswer::Same),
+            &typed,
+            t0(),
+            add_seconds(t0(), 1.0),
+        );
+    }
+    assert!(c.prune(add_seconds(t0(), 2.0)));
+    for index in 0..3 {
+        assert!(
+            c.entry_for(&format!("legacy{index}")).is_some(),
+            "legacy{index}"
+        );
+    }
+    assert_eq!(c.entries().len(), VerdictCache::MAX_ENTRIES);
+}
+
+#[test]
+fn all_legacy_overflow_still_drops_oldest_first_with_typed_like_ids() {
+    let mut c = VerdictCache::default();
+    for i in 0..(VerdictCache::MAX_ENTRIES + 3) {
+        c.store(
+            &verdict(&format!("r{i}"), VerdictAnswer::Same),
+            &EngineInfo::new("typed:custom", "Custom", true),
+            add_seconds(t0(), 86_400.0),
+            add_seconds(t0(), i as f64),
+        );
+    }
+    c.prune(t0());
+    assert_eq!(c.entries().len(), VerdictCache::MAX_ENTRIES);
+    assert!(c.entry_for("r0").is_none());
+    assert!(c.entry_for("r3").is_some());
+}
