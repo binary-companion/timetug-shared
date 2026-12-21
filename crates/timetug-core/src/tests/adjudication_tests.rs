@@ -281,35 +281,82 @@ fn typed_pressure_preserves_existing_legacy_entries() {
 }
 
 #[test]
-fn typed_pressure_drops_expired_first_then_oldest_typed_by_timestamp_and_key() {
+fn typed_pressure_expiry_runs_before_the_cap_even_when_the_cap_would_pick_another_entry() {
+    // The expired entry is legacy, a class the cap protects, and 1000 typed entries are live. If the cap ran first it
+    // would drop the oldest typed entry (and keep the expired legacy one); expiry first leaves exactly 1000 and
+    // evicts nothing live.
     let mut c = VerdictCache::default();
-    let typed = EngineInfo::new(TYPED_ENGINE_ID, "m", true);
-    // One expired typed entry, then 1000 live typed entries (oldest first by timestamp), and a legacy entry
-    // older than all of them.
-    c.store(&verdict("expired", VerdictAnswer::Same), &typed, t0(), t0());
     c.store(
-        &verdict("legacy", VerdictAnswer::Same),
+        &verdict("expired-legacy", VerdictAnswer::Same),
         &engine(),
         t0(),
-        add_seconds(t0(), VerdictCache::RETENTION),
+        t0(),
     );
+    let start = add_seconds(t0(), VerdictCache::RETENTION);
     for n in 0..VerdictCache::MAX_ENTRIES {
         c.store(
             &verdict(&format!("t{n:04}"), VerdictAnswer::Same),
-            &typed,
+            &typed_info(),
             t0(),
-            add_seconds(t0(), VerdictCache::RETENTION + n as f64),
+            add_seconds(start, n as f64),
         );
     }
-    let now = add_seconds(
-        t0(),
-        VerdictCache::RETENTION + 1.0 + VerdictCache::MAX_ENTRIES as f64,
-    );
+    let now = add_seconds(start, VerdictCache::MAX_ENTRIES as f64);
     assert!(c.prune(now));
-    assert!(c.entry_for("expired").is_none());
-    assert!(c.entry_for("legacy").is_some());
-    assert!(c.entry_for("t0000").is_none(), "oldest typed goes first");
-    assert!(c.entry_for("t0001").is_some());
+    assert!(c.entry_for("expired-legacy").is_none());
+    assert!(
+        c.entry_for("t0000").is_some(),
+        "no live entry is evicted for the expired one"
+    );
+    assert_eq!(c.entries().len(), VerdictCache::MAX_ENTRIES);
+}
+
+#[test]
+fn typed_pressure_equal_timestamps_are_dropped_by_key() {
+    let mut c = VerdictCache::default();
+    // 1002 typed entries, all stored at the same instant, inserted in reverse key order.
+    for n in (0..(VerdictCache::MAX_ENTRIES + 2)).rev() {
+        c.store(
+            &verdict(&format!("t{n:04}"), VerdictAnswer::Same),
+            &typed_info(),
+            t0(),
+            add_seconds(t0(), 1.0),
+        );
+    }
+    assert!(c.prune(add_seconds(t0(), 2.0)));
+    assert!(c.entry_for("t0000").is_none());
+    assert!(c.entry_for("t0001").is_none());
+    assert!(c.entry_for("t0002").is_some());
+    assert_eq!(c.entries().len(), VerdictCache::MAX_ENTRIES);
+}
+
+#[test]
+fn typed_pressure_equal_timestamps_across_classes_are_dropped_by_key() {
+    // Legacy and typed both over their share at the same timestamp: the smaller key goes first.
+    let mut c = VerdictCache::default();
+    let at = add_seconds(t0(), 1.0);
+    for n in 0..(VerdictCache::LEGACY_PROTECTED_MAX + 1) {
+        c.store(
+            &verdict(&format!("l{n:04}"), VerdictAnswer::Same),
+            &engine(),
+            t0(),
+            at,
+        );
+    }
+    let typed_share = VerdictCache::MAX_ENTRIES - VerdictCache::LEGACY_PROTECTED_MAX;
+    for n in 0..(typed_share + 1) {
+        c.store(
+            &verdict(&format!("t{n:04}"), VerdictAnswer::Same),
+            &typed_info(),
+            t0(),
+            at,
+        );
+    }
+    assert!(c.prune(add_seconds(t0(), 2.0)));
+    // Total 1002: both over by one, the two smallest-key heads ("l0000" < "t0000") are dropped.
+    assert!(c.entry_for("l0000").is_none());
+    assert!(c.entry_for("t0000").is_none());
+    assert!(c.entry_for("l0001").is_some() && c.entry_for("t0001").is_some());
     assert_eq!(c.entries().len(), VerdictCache::MAX_ENTRIES);
 }
 
