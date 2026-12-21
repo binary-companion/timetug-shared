@@ -5,8 +5,9 @@ Usage: check-no-clock.py [--root DIR]
 Phase 2 of the Rust engine program: timetug-core and timetug-bridge never read the clock; every function that needs the
 time takes `now: Timestamp`, and nothing reads the environment. Phase 3 adds timetug-engine to the scan with one
 exception: the engine's only wall clock is `SystemClock` in crates/timetug-engine/src/clock.rs, so that one file may
-use `tokio::time` (to sleep) and `SystemTime` (to read the time); everything else in the engine takes its time from
-`EngineClock`. Scans every .rs file under the crates below, in DIR (default: the repository root), and exits 1, naming
+use `tokio::time` (to sleep) and `SystemTime` (to read the time), and it alone may call `Instant::now` (the production
+monotonic decision budget, `DecisionTimer`); everything else in the engine takes its time from `EngineClock`, and
+`Instant::now` stays forbidden in every other file, including timetug-core's and timetug-bridge's `clock.rs`. Scans every .rs file under the crates below, in DIR (default: the repository root), and exits 1, naming
 file, line and token, when code contains one of:
 
   Timestamp::now  SystemTime  Instant::now  Zoned::now  tokio::time  std::env
@@ -23,7 +24,7 @@ from pathlib import Path
 CRATES = [
     ('crates/timetug-core/src', {}, 'take `now: Timestamp` as an argument'),
     ('crates/timetug-bridge/src', {}, 'take `now: Timestamp` as an argument'),
-    ('crates/timetug-engine/src', {'crates/timetug-engine/src/clock.rs': {'tokio::time', 'SystemTime'}},
+    ('crates/timetug-engine/src', {'crates/timetug-engine/src/clock.rs': {'tokio::time', 'SystemTime', 'Instant::now'}},
      'read the time and sleep through `EngineClock` (only `SystemClock` in clock.rs touches the wall clock and tokio::time)'),
 ]
 
