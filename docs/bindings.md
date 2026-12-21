@@ -120,7 +120,8 @@ Swift `Task` is cancelled; a cooperative implementation stops).
 | `SignInPrompting` | `prepare`, `lastNonSecretValues` | async |
 | `SettingsStorage` | `load`, `save` | **synchronous**, like the engine's seam; return quickly |
 | `HttpTransport` | `send` | async; do not follow redirects; throw `HostError.Network` for a transport failure |
-| `TextGenerator` | `availability`, `generate` | async |
+| `TextGenerator` | `availability`, `generate` | async; the legacy route to a model |
+| `LocalDecisionProvider` | `decide` | async; not an `EngineHostInterfaces` slot: passed to `Engine.newWithLocalDecisionProvider` with a registration (see "The local decision provider") |
 | `ExternalTokenSource` | `accessToken`, `signIn` | async |
 | `SystemCalendarSource` | `id`, `displayName`, `capabilities` (sync); `requestAccess`, `calendars`, `eventsIn(start:end:)`, `series`, `create`, `update`, `delete`, `respond`, `setChangeHandler` | async; errors are `FfiError` (`.Source(.needsPermission)`, `.Write(.forbidden(nil))`); the engine calls `setChangeHandler` once, before the first read, and the host calls `eventsChanged`, `calendarsChanged` or `sourceFailed` on the handler it was given |
 | `EngineObserver` | `stateChanged`, `event` | **synchronous**, called from the delivery thread one call at a time, in order; states are coalesced newest-wins, events are never dropped; nothing after `shutdown()` returns |
@@ -219,6 +220,81 @@ Shims (`Sources/TimeTugKit`, each with a test in `Tests/TimeTugKitTests/ShimTest
 Not restored by a shim (the app changes with the cutover, phase 6): argument labels of the host interfaces (`secrets(connectionId:)`
 instead of `secrets(for:)`), the labels of enum payloads that end in `ID` (`.occurrence(seriesId:originalStart:)`), the cases
 of `FfiError`, `HostError` and the other UniFFI error enums, which are upper camel (`.Source`, `.Denied`).
+
+## The local decision provider (Shared #150)
+
+An opt-in route for the engine's duplicate decision ("are these two events the same appointment?") to a model the host runs
+on the device. It is additive: no existing signature, record or persisted format changed.
+
+```swift
+// Generated (UniFFI); the app imports TimeTugKit.
+public static func newWithLocalDecisionProvider(
+    config: EngineConfig, host: EngineHostInterfaces, observer: EngineObserver,
+    registration: LocalDecisionRegistration, provider: LocalDecisionProvider) throws -> Engine
+
+public struct LocalDecisionRegistration {   // providerId, modelId, available, onDevice, supported
+    public var providerId: String; public var modelId: String
+    public var available: Bool; public var onDevice: Bool; public var supported: [String]
+}
+public protocol LocalDecisionProvider: AnyObject, Sendable {
+    /// A choice id, or nil on failure or cancellation. Catch errors locally; nil is never an abstention (`unsure` is a choice).
+    func decide(request: LocalDecisionRequest) async -> String?
+}
+public struct LocalDecisionRequest { decisionId: String; question: String; choices: [LocalDecisionChoice]
+                                      evidence: [String]; remainingMillis: UInt64 }   // LocalDecisionChoice: id, description
+```
+
+- **Opt-in and legacy split.** `Engine(config:host:observer:)` is the legacy engine and behaves as before: it uses the optional
+  `TextGenerator`, and only that. `newWithLocalDecisionProvider` builds an engine whose duplicate decisions go to the
+  provider and never to a `TextGenerator`, even one in `EngineHostInterfaces` (it is not called). Typed and legacy verdicts
+  are cached under different identities (below), so neither answers the other. `Engine.newWithTypedAdjudicator(...)` with a
+  `TypedAdjudicator` is the earlier construction-only probe and stays **inert**: it retains the object, never calls it and
+  routes nothing (`inferenceStatus` is `.noEngine`). It is not the way to get decisions.
+- **Availability is a snapshot, not live.** `LocalDecisionRegistration` is read once, at construction, and kept for the
+  engine's life. Nothing refreshes it: if the provider, model, locality or availability changes (the model goes away, a
+  different one is selected), shut this engine down and build another with a new registration. The engine routes only when
+  the registration is `available`, `onDevice`, has valid identifiers (opaque, at most 128 bytes) and its `supported` list is
+  empty or contains `timetug.same_appointment.v1` (a list with any invalid entry makes the registration ineligible, it is
+  not dropped). Otherwise the engine is rules-only and sends nothing. The user's inference setting stays live: with
+  inference off nothing is sent and an in-flight request is cancelled.
+- **Decision and evidence schema.** One decision, `timetug.same_appointment.v1`. `choices` are, in order, `same`,
+  `different`, `unsure`, each with a non-empty description. `question` tells the model to treat the evidence as data.
+  `evidence` has exactly one item, a JSON object with exactly the keys `titleA`, `titleB`, `startOffsetMinutes`,
+  `endOffsetMinutes`, `overlapMinutes` (titles cut to 256 bytes at a character boundary; offsets and overlap are whole
+  minutes). No notes, locations, calendar names, accounts, URLs, attendees, absolute dates or identifiers are included. A
+  request is refused without a call when it is not exactly that shape. The answer must be exactly one of the choice ids;
+  anything else (different case, trailing space, empty, unknown, `nil`) is no vote and is not persisted.
+  `remainingMillis` is the time left of one 30 s budget that covers a whole pass of at most 20 pairs (whole milliseconds,
+  at least 1, at most 30000; a spent budget is refused without a call).
+- **Trust assumption: on-device only.** The engine cannot verify where a model runs: the host asserts `onDevice`. If it
+  asserts that for a provider that sends data elsewhere, the two event titles go wherever that provider sends them. The
+  engine itself never contacts a model service and has **no credentials and no fallback**: no key, token or account is
+  passed, a provider that is unavailable, remote, unsupported or that fails produces no decision (never a retry against
+  another provider, never the legacy generator), and the events stay as the rules left them. Titles and the evidence are not
+  written to diagnostics (`DiagnosticSink` and the diagnostic events), tested with canary strings.
+- **Executor and cancellation obligations.** `decide` is `async` and is called from the engine, never on the main actor, so
+  do not require it (a main-actor-isolated implementation is allowed but the engine does not wait for the main thread).
+  Do not block a thread for long: a synchronous body occupies one Swift pool thread and one outstanding request per engine
+  (tested to leave the engine responsive). Check cancellation: the engine cancels the Swift `Task` when inference is
+  switched off, the engine shuts down or is dropped, or the 30 s budget ends, and a cooperative provider stops and returns
+  `nil`. A provider that ignores cancellation is not waited for (`shutdown()` returns at once and a late answer is
+  discarded), but it keeps its own task and objects until it returns: that cost is the host's. Work that was queued
+  before generation starts must re-check `Task.isCancelled` after it is released and not generate. After `shutdown()` no new
+  request starts.
+- **Identity, revision and cache policy.** A typed verdict is cached under an identity made of the decision id and version,
+  a revision, the exact `providerId` and `modelId` (never a display name) and a fingerprint of the question, choices and
+  evidence field names. Changing the model, provider, question, choices or evidence keys therefore misses the cache and asks
+  again; the same identity reuses a stored verdict. The revision is bumped by hand only for a change those bytes cannot see
+  (what a value means). The persisted dedup file format is unchanged. Typed and legacy verdicts share the 1000-entry,
+  7-day cache under a per-class quota (legacy 750, typed 250); a typed working set beyond about 250 pairs re-asks, so size
+  it before relying on the route (open follow-up of #150).
+- **No device support is implied.** This library only offers the route. Which devices or OS versions can run an on-device
+  model, how a host builds its provider (for example over a system model) and whether the user may enable it are the host's
+  decisions; nothing here checks or promises support.
+- **How it is tested.** `scripts/ci/swift-decision-smoke.sh` builds a clean package from the tracked sources plus only the
+  three fixture files against the release XCFramework, with no test clock, and runs it serialized (`--no-parallel`); it
+  first requires a build that lacks the constructor to fail, and it is where the process-global foreign-future handle count
+  is asserted (a count that other parallel tests would disturb). The `swift-bindings` CI job runs it after the production build.
 
 ## Threading rules for host implementors
 

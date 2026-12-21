@@ -918,6 +918,31 @@ Added in `2.1.0` for the Mac app (all additive; the C interface, the wire contra
 - `DiagnosticSink.record(event:)`: the connectors' structured diagnostic events, with their private flags (a required method: every
   sink, Swift or Kotlin, implements both `log` and `record`; one that only reads engine lines implements `record` as an empty body).
 
+Added for #150 (additive; the C interface, the wire contract and the persisted-data fixtures are unchanged): an opt-in route for
+the duplicate decision to a model the host runs on the device.
+
+```swift
+let engine = try Engine.newWithLocalDecisionProvider(
+    config: config, host: interfaces, observer: observer,
+    registration: LocalDecisionRegistration(providerId: "com.example.model", modelId: "m1",
+                                            available: true, onDevice: true, supported: []),
+    provider: myProvider)   // LocalDecisionProvider: func decide(request:) async -> String?
+```
+
+- `Engine(config:host:observer:)` is unchanged (legacy, `TextGenerator` only). `newWithLocalDecisionProvider` never calls a
+  `TextGenerator`; `newWithTypedAdjudicator` remains an inert construction probe.
+- The registration is a snapshot taken at construction and not refreshed: to change provider, model, locality or availability,
+  shut the engine down and build another. Only an available, on-device registration that supports
+  `timetug.same_appointment.v1` (or lists no restriction) is used, and only while the user's inference setting is on.
+- The request carries one decision (`timetug.same_appointment.v1`, choices `same`, `different`, `unsure`), one JSON evidence item
+  with the keys `titleA`, `titleB`, `startOffsetMinutes`, `endOffsetMinutes`, `overlapMinutes`, and the milliseconds left of a
+  30 s budget per pass (at most 20 pairs). The provider returns exactly one choice id or `nil`; any other answer is no vote.
+- Trust: the host asserts `onDevice`; the library cannot verify it, and the two titles go wherever the host's provider sends
+  them. There are no credentials and no fallback to another provider. Providers must honour `Task` cancellation; one that does
+  not is not waited for. Verdicts are cached per provider, model and decision revision. This does not imply any device or OS
+  support. Details and limits: [`bindings.md`](bindings.md#the-local-decision-provider-shared-150).
+- CI: `scripts/ci/swift-decision-smoke.sh` runs the bridge fixtures against the release XCFramework without the test clock.
+
 ## 8. Staying current
 
 This page is part of the release checklist: the C and C# sections are proven by tests (the C example is built and run by
