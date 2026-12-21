@@ -73,6 +73,10 @@ use crate::command::EngineCommand;
 use crate::diagnostic::{EngineDiagnostic, Level};
 use crate::event::EngineEvent;
 use crate::host::EngineHost;
+use crate::inference::local_decision::{
+    LocalDecisionProvider, LocalDecisionRegistration, LocalProvider,
+};
+use crate::inference::same_appointment::worker::Registration;
 use crate::inference::same_appointment::{BuildRequest, Mode};
 use crate::inference::text_generator_adjudicator::TextGeneratorAdjudicator;
 use crate::persistence::dedup_state_store::DedupStateStore;
@@ -80,6 +84,7 @@ use crate::persistence::ledger_store::LedgerStore;
 use crate::scheduling::launch_acknowledgement::LaunchAcknowledgement;
 use crate::settings::EngineSettings;
 use crate::state::{AccountKindInfo, EngineState};
+use inference_connectors::DecisionProvider;
 
 mod commands;
 mod dedup;
@@ -367,6 +372,37 @@ impl Engine {
     /// The construction probe has no provider metadata and therefore stays rules-only.
     pub fn new_for_typed_probe(host: EngineHost) -> Arc<Engine> {
         Arc::new_cyclic(|weak| Engine::build(host, weak.clone(), Mode::Typed(None)))
+    }
+
+    /// Builds an engine whose typed duplicate decisions go to the host's local provider, timed by the system's
+    /// monotonic budget. The registration is an immutable capability snapshot: to change provider, model, locality or
+    /// availability the host shuts this engine down and builds another (there is no hot swap). The registration is
+    /// made now, before `start`, even while inference is off, so switching it on later finds it; the store decides
+    /// live, before the cache and before each dispatch, whether anything may be sent. An ineligible or invalid
+    /// registration leaves the engine rules-only: it never falls back to the host's text generator, which this mode
+    /// drops. Like `new`, call it from within a `tokio` runtime.
+    pub fn new_with_local_decision_provider(
+        host: EngineHost,
+        registration: LocalDecisionRegistration,
+        provider: Arc<dyn LocalDecisionProvider>,
+    ) -> Arc<Engine> {
+        let local = LocalProvider::new(&registration, provider);
+        let descriptor = local.as_ref().map(DecisionProvider::descriptor);
+        Arc::new_cyclic(|weak| {
+            Self::build_with_route(
+                host,
+                weak.clone(),
+                Mode::Typed(descriptor.as_ref()),
+                |build| {
+                    Registration {
+                        provider: Arc::new(local?),
+                        #[cfg(test)]
+                        dispatch: None,
+                    }
+                    .adjudicator(build, crate::clock::DecisionTimer::System)
+                },
+            )
+        })
     }
 
     fn build(host: EngineHost, weak: Weak<Engine>, mode: Mode<'_>) -> Engine {

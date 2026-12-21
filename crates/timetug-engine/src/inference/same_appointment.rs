@@ -190,7 +190,4 @@ mod tests {
 #[cfg(test)]
 mod routing_tests;
 
-// TRACKING (remove when production registration constructs a `Registration`): nothing outside tests builds the worker
-// yet, so the module is allowed to be unused; the items it alone uses stay live through it.
-#[allow(dead_code)]
 pub(crate) mod worker;

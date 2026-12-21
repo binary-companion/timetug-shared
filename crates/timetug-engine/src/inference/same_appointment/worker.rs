@@ -1,4 +1,4 @@
-//! Typed same-appointment judging for the existing resolution worker (production code; registration arrives later).
+//! Typed same-appointment judging for the existing resolution worker (production code; `Engine::new_with_local_decision_provider` registers it).
 //!
 //! This is a `DuplicateAdjudicator`, so it runs inside `CalendarStore::resolve_pending` on the engine's one bounded
 //! resolution task: the store picks the batch (at most 20 pairs per pass), the engine caps the passes, and the store
@@ -12,7 +12,9 @@
 //! verdict never answers a legacy engine, another model, another provider or another revision, and the persisted
 //! format is unchanged. Each request re-reads the provider: one that is no longer the eligible provider the pass
 //! started with (another model, gone remote, unavailable, even if it changed back) ends the pass with no verdicts, and
-//! an answer given under another identity is no vote. Nothing registers a provider in production yet (`Engine::with_test_provider` is test-only).
+//! an answer given under another identity is no vote. In production `Engine::new_with_local_decision_provider` registers the host's one immutable local provider, timed
+//! by `DecisionTimer::System`, even while inference is off: whether anything is sent is decided live by the store before
+//! the cache and before each dispatch. The provider's `decide` is inert until the boundary is crossed (Task 7).
 //!
 //! Budget: one 30 s monotonic budget (`DecisionTimer`) covers a whole pass of at most 20 pairs, never one per pair and
 //! never derived from the calendar `Timestamp`. An answer that lands at or after the deadline is not a vote.
@@ -61,6 +63,8 @@ pub(crate) struct Registration {
 }
 
 impl Registration {
+    /// Test seam only: production reads the descriptor from the host's immutable registration snapshot.
+    #[cfg(test)]
     pub(crate) fn descriptor(&self) -> ProviderDescriptor {
         self.provider.descriptor()
     }

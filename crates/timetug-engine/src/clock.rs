@@ -67,9 +67,6 @@ pub(crate) async fn sleep_in_chunks(
 /// for `Engine::with_test_provider`; the production constructor never selects it.
 #[derive(Clone)]
 pub(crate) enum DecisionTimer {
-    // TRACKING (remove when production registration selects it): only tests construct it until Task 6 wires the
-    // production constructor.
-    #[cfg_attr(not(test), allow(dead_code))]
     System,
     #[cfg(test)]
     Manual {

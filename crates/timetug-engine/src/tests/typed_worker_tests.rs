@@ -1853,3 +1853,104 @@ mod system_timer {
         );
     }
 }
+
+/// `Engine::new_with_local_decision_provider`: the public constructor's registration is dormant until enabled, exact,
+/// immutable, never a legacy fallback, and (until the boundary is crossed) never calls the host.
+mod local_registration {
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
+    use timetug_core::InferenceStatus;
+
+    use super::super::support::LockedBox;
+    use super::super::support::engine_harness::{
+        EngineHarness, FakeEngineGenerator, HarnessOptions,
+    };
+    use super::{look_alikes, set_inference};
+    use crate::command::EngineCommand;
+    use crate::inference::local_decision::{
+        LocalDecisionProvider, LocalDecisionRegistration, LocalDecisionRequest,
+    };
+    use crate::inference::text_generator::TextGenerator;
+
+    struct Counting(LockedBox<usize>);
+
+    #[async_trait]
+    impl LocalDecisionProvider for Counting {
+        async fn decide(&self, _: LocalDecisionRequest) -> Option<String> {
+            self.0.mutate(|n| *n += 1);
+            Some("same".into())
+        }
+    }
+
+    fn registration() -> LocalDecisionRegistration {
+        LocalDecisionRegistration {
+            provider_id: "fixture".into(),
+            model_id: "synthetic".into(),
+            available: true,
+            on_device: true,
+            supported: Vec::new(),
+        }
+    }
+
+    async fn run(
+        registration: LocalDecisionRegistration,
+        enabled: bool,
+    ) -> (EngineHarness, Arc<Counting>, Arc<FakeEngineGenerator>) {
+        let callback = Arc::new(Counting(LockedBox::new(0)));
+        let legacy = FakeEngineGenerator::new(Some("same"));
+        let h = EngineHarness::with(HarnessOptions {
+            accounts: look_alikes(2),
+            local: Some((registration, callback.clone())),
+            text_generator: Some(legacy.clone() as Arc<dyn TextGenerator>),
+            inference_enabled: enabled,
+            ..HarnessOptions::default()
+        })
+        .await;
+        h.engine.send(EngineCommand::Start).await;
+        h.wait_for_state(|s| s.statuses.len() == 2).await;
+        (h, callback, legacy)
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_registration_made_while_disabled_is_active_after_enable_and_never_legacy() {
+        let (h, callback, legacy) = run(registration(), false).await;
+        h.settle().await;
+        assert!(matches!(
+            h.engine.current_state().inference_status,
+            InferenceStatus::Disabled
+        ));
+        h.engine.send(set_inference(true)).await;
+        h.settle().await;
+        assert!(matches!(
+            h.engine.current_state().inference_status,
+            InferenceStatus::Active(ref info) if info.is_on_device
+        ));
+        assert_eq!(legacy.calls.get(), 0, "the legacy generator is never kept");
+        assert_eq!(callback.0.get(), 0, "the boundary is not crossed yet");
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn an_ineligible_registration_is_inert_and_never_falls_back() {
+        let mut remote = registration();
+        remote.on_device = false;
+        let mut unavailable = registration();
+        unavailable.available = false;
+        let mut bad_id = registration();
+        bad_id.supported = vec!["timetug.same_appointment.v1".into(), "bad id".into()];
+        let mut empty_model = registration();
+        empty_model.model_id.clear();
+        for ineligible in [remote, unavailable, bad_id, empty_model] {
+            let (h, callback, legacy) = run(ineligible, true).await;
+            h.engine.send(EngineCommand::Refresh).await;
+            h.settle().await;
+            assert!(matches!(
+                h.engine.current_state().inference_status,
+                InferenceStatus::NoEngine
+            ));
+            assert_eq!(legacy.calls.get(), 0);
+            assert_eq!(callback.0.get(), 0);
+            assert_eq!(h.engine.current_state().events.len(), 2);
+        }
+    }
+}

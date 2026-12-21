@@ -62,6 +62,11 @@ pub(crate) fn sample_for(id: &str, starts_in: f64, duration: f64) -> CalendarEve
 #[derive(Default)]
 pub(crate) struct HarnessOptions {
     pub(crate) typed: Option<crate::inference::same_appointment::worker::Registration>,
+    /// Built through the public local-decision constructor (system timer), not the test seam.
+    pub(crate) local: Option<(
+        crate::inference::local_decision::LocalDecisionRegistration,
+        Arc<dyn crate::inference::local_decision::LocalDecisionProvider>,
+    )>,
     pub(crate) events: Vec<CalendarEvent>,
     pub(crate) accounts: BTreeMap<String, Vec<CalendarEvent>>,
     pub(crate) failures: BTreeMap<String, SourceError>,
@@ -231,9 +236,12 @@ impl EngineHarness {
         host.clock = clock.clone() as Arc<dyn EngineClock>;
         let zone = host_zone.clone();
         host.zone = Arc::new(move || zone.get());
-        let engine = match options.typed {
-            Some(registration) => Engine::with_test_provider(host, registration),
-            None => Engine::new(host),
+        let engine = match (options.typed, options.local) {
+            (Some(registration), _) => Engine::with_test_provider(host, registration),
+            (None, Some((registration, callback))) => {
+                Engine::new_with_local_decision_provider(host, registration, callback)
+            }
+            (None, None) => Engine::new(host),
         };
         let mut stream = engine.events();
         let captured = emitted.clone();
