@@ -1827,7 +1827,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_timetug_engine_ffi_checksum_constructor_engine_new() and 0xFFFF) != 20203) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_local_decision_provider() and 0xFFFF) != 32806) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_local_decision_provider() and 0xFFFF) != 19728) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_typed_adjudicator() and 0xFFFF) != 16685) {
@@ -4197,7 +4197,10 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
     companion object {
         
     /**
-     * Construction-only probe: retains the local provider without routing requests.
+     * Routes the engine's typed duplicate decisions to the host's local provider. `registration` is an immutable
+     * snapshot of what the provider is; to change provider, model, locality or availability, shut this engine down
+     * and build another. Only an available on-device registration is used (anything else leaves the engine
+     * rules-only), and it is used only while inference is switched on.
      */
     @Throws(FfiException::class) fun `newWithLocalDecisionProvider`(`config`: EngineConfig, `host`: EngineHostInterfaces, `observer`: EngineObserver, `registration`: LocalDecisionRegistration, `provider`: LocalDecisionProvider): Engine {
             return FfiConverterTypeEngine.lift(

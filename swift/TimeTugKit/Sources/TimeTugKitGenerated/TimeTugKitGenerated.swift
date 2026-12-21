@@ -1822,7 +1822,10 @@ public convenience init(config: EngineConfig, host: EngineHostInterfaces, observ
 
     
     /**
-     * Construction-only probe: retains the local provider without routing requests.
+     * Routes the engine's typed duplicate decisions to the host's local provider. `registration` is an immutable
+     * snapshot of what the provider is; to change provider, model, locality or availability, shut this engine down
+     * and build another. Only an available on-device registration is used (anything else leaves the engine
+     * rules-only), and it is used only while inference is switched on.
      */
 public static func newWithLocalDecisionProvider(config: EngineConfig, host: EngineHostInterfaces, observer: EngineObserver, registration: LocalDecisionRegistration, provider: LocalDecisionProvider)throws  -> Engine  {
     return try  FfiConverterTypeEngine_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
@@ -17181,7 +17184,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_timetug_engine_ffi_checksum_constructor_engine_new() != 20203) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_local_decision_provider() != 32806) {
+    if (uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_local_decision_provider() != 19728) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_typed_adjudicator() != 16685) {
