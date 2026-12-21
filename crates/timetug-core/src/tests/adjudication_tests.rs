@@ -520,3 +520,142 @@ fn typed_pressure_a_typed_flood_still_cannot_evict_legacy_below_its_protection()
         "typed overflow drops its own oldest"
     );
 }
+
+mod typed_engine_id_parser {
+    use crate::dedup::adjudication::is_typed_engine_id;
+
+    const VALID: &str = "typed:27:timetug.same_appointment.v1:r1:fe6c6f978dfd960cd:1:p:1:m";
+
+    #[test]
+    fn the_valid_shape_is_typed() {
+        assert!(is_typed_engine_id(VALID));
+    }
+
+    #[test]
+    fn empty_provider_and_model_are_typed() {
+        assert!(is_typed_engine_id("typed:3:abc:r1:f0123456789abcdef:0::0:"));
+    }
+
+    #[test]
+    fn non_ascii_provider_and_model_are_skipped_by_byte_length() {
+        // "é" is 2 bytes, "日本" is 6.
+        assert!(is_typed_engine_id(
+            "typed:1:d:r1:f0123456789abcdef:2:é:6:日本"
+        ));
+        assert!(!is_typed_engine_id(
+            "typed:1:d:r1:f0123456789abcdef:1:é:6:日本"
+        ));
+        assert!(!is_typed_engine_id(
+            "typed:1:日:r1:f0123456789abcdef:1:p:1:m"
+        ));
+    }
+
+    #[test]
+    fn a_length_that_splits_a_multibyte_character_is_legacy_and_does_not_panic() {
+        // 1 byte into "é"; and a decision length ending inside "日".
+        assert!(!is_typed_engine_id(
+            "typed:1:é:r1:f0123456789abcdef:1:p:1:m"
+        ));
+        assert!(!is_typed_engine_id(
+            "typed:2:日:r1:f0123456789abcdef:1:p:1:m"
+        ));
+        assert!(!is_typed_engine_id(
+            "typed:1:d:r1:f0123456789abcdef:1:p:1:日"
+        ));
+    }
+
+    #[test]
+    fn uppercase_hex_is_legacy() {
+        assert!(!is_typed_engine_id(
+            "typed:1:d:r1:f0123456789ABCDEF:1:p:1:m"
+        ));
+        assert!(is_typed_engine_id("typed:1:d:r1:f0123456789abcdef:1:p:1:m"));
+    }
+
+    #[test]
+    fn fingerprint_of_the_wrong_width_is_legacy() {
+        assert!(!is_typed_engine_id("typed:1:d:r1:f0123456789abcde:1:p:1:m"));
+        assert!(!is_typed_engine_id(
+            "typed:1:d:r1:f0123456789abcdef0:1:p:1:m"
+        ));
+    }
+
+    #[test]
+    fn a_leading_zero_length_is_legacy() {
+        assert!(!is_typed_engine_id(
+            "typed:01:d:r1:f0123456789abcdef:1:p:1:m"
+        ));
+        assert!(!is_typed_engine_id(
+            "typed:1:d:r1:f0123456789abcdef:01:p:1:m"
+        ));
+    }
+
+    #[test]
+    fn trailing_garbage_is_legacy() {
+        assert!(!is_typed_engine_id(
+            "typed:1:d:r1:f0123456789abcdef:1:p:1:mx"
+        ));
+        assert!(!is_typed_engine_id(
+            "typed:1:d:r1:f0123456789abcdef:1:p:1:m:"
+        ));
+        assert!(!is_typed_engine_id(
+            "typed:1:d:r1:f0123456789abcdef:1:p:1:m "
+        ));
+    }
+
+    #[test]
+    fn huge_or_overflowing_lengths_are_legacy_and_do_not_panic() {
+        for length in [
+            "18446744073709551615",
+            "18446744073709551616",
+            "99999999999999999999999999999999",
+            "4294967296",
+        ] {
+            assert!(!is_typed_engine_id(&format!(
+                "typed:{length}:d:r1:f0123456789abcdef:1:p:1:m"
+            )));
+            assert!(!is_typed_engine_id(&format!(
+                "typed:1:d:r1:f0123456789abcdef:{length}:p:1:m"
+            )));
+        }
+    }
+
+    #[test]
+    fn malformed_prefixes_and_tags_are_legacy() {
+        for id in [
+            "",
+            "typed:",
+            "typed",
+            "typed::d:r1:f0123456789abcdef:1:p:1:m",
+            "typed:-1:d:r1:f0123456789abcdef:1:p:1:m",
+            "typed:+1:d:r1:f0123456789abcdef:1:p:1:m",
+            "typed:1:d:r:f0123456789abcdef:1:p:1:m",
+            "typed:1:d:rx:f0123456789abcdef:1:p:1:m",
+            "typed:1:d:r1:g0123456789abcdef:1:p:1:m",
+            "Typed:1:d:r1:f0123456789abcdef:1:p:1:m",
+            "typed:1:d:r1:f0123456789abcdef",
+        ] {
+            assert!(!is_typed_engine_id(id), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn a_very_large_id_is_classified_without_panicking() {
+        let big = "x".repeat(200_000);
+        assert!(!is_typed_engine_id(&big));
+        assert!(!is_typed_engine_id(&format!("typed:{big}")));
+        let provider = "p".repeat(100_000);
+        let id = format!(
+            "typed:1:d:r1:f0123456789abcdef:{}:{provider}:1:m",
+            provider.len()
+        );
+        assert!(is_typed_engine_id(&id));
+        assert!(!is_typed_engine_id(&format!("{id}{big}")));
+        let multibyte = "日".repeat(30_000);
+        let id = format!(
+            "typed:1:d:r1:f0123456789abcdef:{}:{multibyte}:1:m",
+            multibyte.len()
+        );
+        assert!(is_typed_engine_id(&id));
+    }
+}

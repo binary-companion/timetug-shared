@@ -613,7 +613,9 @@ impl VerdictCache {
 /// True for the engine id a typed adjudicator builds: `typed:` then, each as `<byte length>:<text>` or a tagged
 /// token, the decision, `r<revision>`, `f<16 hex digits>`, the provider and the model, with nothing after. A legacy
 /// host may name its engine anything, including something starting `typed:`, so only the whole shape counts.
-fn is_typed_engine_id(id: &str) -> bool {
+/// Public only so the engine crate, which builds these ids, can test that its format stays recognised; not an API.
+#[doc(hidden)]
+pub fn is_typed_engine_id(id: &str) -> bool {
     fn prefixed(rest: &str) -> Option<&str> {
         let (length, rest) = rest.split_once(':')?;
         if length.is_empty()
