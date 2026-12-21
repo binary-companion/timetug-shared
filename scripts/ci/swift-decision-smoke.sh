@@ -20,13 +20,24 @@ fail() { echo "swift-decision-smoke: FAIL: $*" >&2; exit 1; }
 [ -f "$xcf/Info.plist" ] || fail "$xcf has no Info.plist"
 lib=$(find "$xcf" -path '*macos*' -name 'libtimetug_engine_ffi.a' | head -1)
 [ -n "$lib" ] || fail "$xcf has no macOS slice"
-# The test-clock feature exports these; a library that has them is not the production build.
-if nm -g "$lib" 2>/dev/null | grep -qiE 'advance_clock|new_for_testing'; then
-  fail "the XCFramework was built with the test-clock feature"
-fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+
+# The test-clock feature exports these; a library that has them is not the production build.
+# `nm` without --no-llvm-bc fails on these Rust archives (LLVM version mismatch), and under `set -o pipefail` that
+# failure used to read as a clean result. Symbols are read with --no-llvm-bc and the read itself must succeed, so a
+# broken tool or wrong archive fails closed instead of silently passing.
+syms="$work/symbols.txt"
+if ! nm --no-llvm-bc -g "$lib" > "$syms" 2>"$work/nm.err"; then
+  fail "could not read symbols from $lib: $(head -1 "$work/nm.err")"
+fi
+if grep -qiE 'advance_clock|new_for_testing' "$syms"; then
+  fail "the XCFramework was built with the test-clock feature"
+fi
+# A production archive must actually export the new local-decision constructor this script is here to exercise.
+grep -q 'new_with_local_decision_provider' "$syms" \
+  || fail "the XCFramework does not export the local decision constructor"
 
 # Archive: tracked files only (a stray untracked or build file never gets in), tests reduced to the three fixtures.
 archive() {
