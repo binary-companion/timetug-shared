@@ -14,10 +14,13 @@
 //! started with (another model, gone remote, unavailable, even if it changed back) ends the pass with no verdicts, and
 //! an answer given under another identity is no vote. Still not production wiring (registration stays test-only).
 //!
-//! Open B5 follow-ups (not done; both must be resolved before a production registration path exists):
-//! - Typed verdicts share the existing `VerdictCache` 1000-entry cap and 7-day retention with legacy entries, and
-//!   that policy is not typed-aware, so many distinct model/revision keys can crowd out legacy entries.
-//! - The revision fingerprint (`definition_fingerprint`, `current_fingerprint`) is now production code, so the question,
+//! Open B5 follow-ups (both must be resolved before a production registration path exists):
+//! - Typed verdicts share the existing `VerdictCache` 1000-entry cap and 7-day retention with legacy entries. The cap
+//!   is a per-class quota (`VerdictCache::prune`): legacy keeps 750 slots, typed 250, and only a class over its share
+//!   loses entries, so neither can starve the other. Typed ids are recognised by core's `is_typed_engine_id`, tied to
+//!   `engine_id_at` by `engine_id_format_link` in the tests. Left to decide: whether 250 typed slots suffice once
+//!   typed is the main route, and whether a rejected typed store should back off.
+//! - The revision fingerprint (`definition_fingerprint`, `current_fingerprint`) is production code, so the question,
 //!   choices and evidence field names miss the cache by themselves; `REVISION` is bumped by hand only for a change
 //!   those bytes cannot see.
 
