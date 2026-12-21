@@ -1613,3 +1613,54 @@ mod isolation {
         super::judge_guards::pair("pin")
     }
 }
+
+/// The cache's typed-versus-legacy quota (`VerdictCache::prune`) classifies engine ids with core's
+/// `is_typed_engine_id`, which cannot depend on this crate. This is the only link between the two: if the producer's
+/// format changes, typed ids would silently count as legacy again (and starve), so this must fail first.
+mod engine_id_format_link {
+    use inference_connectors::ProviderIdentity;
+    use timetug_core::dedup::adjudication::is_typed_engine_id;
+
+    use crate::inference::same_appointment::worker::{engine_id, engine_id_at};
+
+    fn identity(provider: &str, model: &str) -> ProviderIdentity {
+        ProviderIdentity {
+            provider_id: provider.into(),
+            model_id: model.into(),
+        }
+    }
+
+    #[test]
+    fn the_production_engine_id_is_classified_as_typed() {
+        for (provider, model) in [
+            ("p", "m"),
+            ("fixture", "synthetic"),
+            ("", ""),
+            ("apple:foundation", "ünï-模型:1"),
+            ("a:b:c", "r1:f0123456789abcdef"),
+        ] {
+            let id = engine_id(&identity(provider, model));
+            assert!(is_typed_engine_id(&id), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn engine_id_at_stays_typed_for_other_revisions_and_fingerprints() {
+        for (revision, fingerprint) in [
+            (0, 0),
+            (1, 1),
+            (7, u64::MAX),
+            (u32::MAX, 0xfedc_ba98_7654_3210),
+        ] {
+            let id = engine_id_at(&identity("p", "m"), revision, fingerprint);
+            assert!(is_typed_engine_id(&id), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn a_legacy_looking_id_with_a_dropped_part_is_not_typed() {
+        let id = engine_id(&identity("p", "m"));
+        let truncated = id.rsplit_once(':').unwrap().0;
+        assert!(!is_typed_engine_id(truncated), "{truncated:?}");
+    }
+}

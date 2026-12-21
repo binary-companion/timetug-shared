@@ -225,7 +225,7 @@ pub(crate) fn engine_id(identity: &ProviderIdentity) -> String {
     engine_id_at(identity, REVISION, current_fingerprint())
 }
 
-fn engine_id_at(identity: &ProviderIdentity, revision: u32, fingerprint: u64) -> String {
+pub(crate) fn engine_id_at(identity: &ProviderIdentity, revision: u32, fingerprint: u64) -> String {
     let part = |text: &str| format!("{}:{text}", text.len());
     format!(
         "typed:{}:r{revision}:f{fingerprint:016x}:{}:{}",
