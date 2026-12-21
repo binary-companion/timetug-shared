@@ -12,6 +12,7 @@ pub mod credentials;
 pub mod diagnostics;
 pub mod external_tokens;
 pub mod http;
+pub mod local_decision;
 pub mod observer;
 pub mod settings_storage;
 pub mod sign_in;

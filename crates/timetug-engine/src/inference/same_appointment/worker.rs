@@ -1,4 +1,4 @@
-//! Typed same-appointment judging for the existing resolution worker (staged, test-only).
+//! Typed same-appointment judging for the existing resolution worker (production code; `Engine::new_with_local_decision_provider` registers it).
 //!
 //! This is a `DuplicateAdjudicator`, so it runs inside `CalendarStore::resolve_pending` on the engine's one bounded
 //! resolution task: the store picks the batch (at most 20 pairs per pass), the engine caps the passes, and the store
@@ -12,20 +12,31 @@
 //! verdict never answers a legacy engine, another model, another provider or another revision, and the persisted
 //! format is unchanged. Each request re-reads the provider: one that is no longer the eligible provider the pass
 //! started with (another model, gone remote, unavailable, even if it changed back) ends the pass with no verdicts, and
-//! an answer given under another identity is no vote. Still not production wiring (registration stays test-only).
+//! an answer given under another identity is no vote. In production `Engine::new_with_local_decision_provider` registers the host's one immutable local provider, timed
+//! by `DecisionTimer::System`, even while inference is off: whether anything is sent is decided live by the store before
+//! the cache and before each dispatch, and again by this adjudicator, from the engine's live inference flag, before it
+//! builds any evidence and after every answer (the store cancels a switched-off pass's task only after it flips its own
+//! switch). `LocalProvider::decide` (`local_decision.rs`) is the one place a request crosses to the host.
 //!
-//! Open B5 follow-ups (not done; both must be resolved before a production registration path exists):
-//! - Typed verdicts share the existing `VerdictCache` 1000-entry cap and 7-day retention with legacy entries, and
-//!   that policy is not typed-aware, so many distinct model/revision keys can crowd out legacy entries.
-//! - The revision fingerprint (`definition_fingerprint`, `current_fingerprint`) is `#[cfg(test)]` only, so production
-//!   has no automatic cache miss when the question, choices or evidence fields change; until that becomes production
-//!   code, `REVISION` must be bumped by hand.
+//! Budget: one 30 s monotonic budget (`DecisionTimer`) covers a whole pass of at most 20 pairs, never one per pair and
+//! never derived from the calendar `Timestamp`. An answer that lands at or after the deadline is not a vote.
+//!
+//! Open B5 follow-up (to be resolved before a production registration path exists):
+//! - Typed verdicts share the existing `VerdictCache` 1000-entry cap and 7-day retention with legacy entries. The cap
+//!   is a per-class quota (`VerdictCache::prune`): legacy keeps 750 slots, typed 250, and only a class over its share
+//!   loses entries, so neither can starve the other. Typed ids are recognised by core's `is_typed_engine_id`, tied to
+//!   `engine_id_at` by `engine_id_format_link` in the tests. Left to decide: whether 250 typed slots suffice once
+//!   typed is the main route, and whether a rejected typed store should back off.
+//!
+//! The revision fingerprint (`definition_fingerprint`, `current_fingerprint`) is production code, so the question,
+//! choices and evidence field names miss the cache by themselves; `REVISION` is bumped by hand only for a change
+//! those bytes cannot see.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use calendar_core::time::add_seconds;
 use inference_connectors::{
     BoxFuture, DecisionOutcome, DecisionProvider, DecisionRequest, ProviderDescriptor,
     ProviderIdentity, RequestControl, RequestError, RequestPolicy, SendRegistry,
@@ -37,7 +48,9 @@ use timetug_core::dedup::adjudication::{
 
 use super::{BuildRequest, DECISION, current_fingerprint, eligible};
 use crate::accounts::cancellation::{CancelToken, current_token};
-use crate::clock::{EngineClock, MonotonicAnchor};
+use crate::clock::DecisionTimer;
+#[cfg(test)]
+use crate::clock::EngineClock;
 
 /// Revision for a change a fingerprint cannot see (what an evidence value means, how a choice is read). The question,
 /// the choices and the evidence field names are covered without it: their fingerprint is part of every typed cache
@@ -53,14 +66,28 @@ pub(crate) struct Registration {
 }
 
 impl Registration {
+    /// Test seam only: production reads the descriptor from the host's immutable registration snapshot.
+    #[cfg(test)]
     pub(crate) fn descriptor(&self) -> ProviderDescriptor {
         self.provider.descriptor()
     }
 
+    /// A test adjudicator whose inference switch is always on (tests of the pass itself, not of the switch).
+    #[cfg(test)]
     pub(crate) fn adjudicator(
         self,
         build: BuildRequest,
-        clock: Arc<dyn EngineClock>,
+        timer: DecisionTimer,
+    ) -> Option<Arc<dyn DuplicateAdjudicator>> {
+        self.gated_adjudicator(build, timer, Arc::new(AtomicBool::new(true)))
+    }
+
+    /// `enabled` is the engine's live inference switch (see `TypedAdjudicator::still_enabled`).
+    pub(crate) fn gated_adjudicator(
+        self,
+        build: BuildRequest,
+        timer: DecisionTimer,
+        enabled: Arc<AtomicBool>,
     ) -> Option<Arc<dyn DuplicateAdjudicator>> {
         let provider_id = self.provider.descriptor().identity.provider_id;
         let mut registry = SendRegistry::default();
@@ -75,8 +102,8 @@ impl Registration {
             provider: self.provider,
             provider_id,
             build,
-            anchor: MonotonicAnchor::capture(clock.as_ref()),
-            clock,
+            timer,
+            enabled,
         }))
     }
 }
@@ -102,10 +129,9 @@ impl DecisionProvider for Shared {
 /// stays complete) when the request ended for any reason (answered, timed out, dropped with the engine) or when the
 /// resolution task it runs in was cancelled (`stop`, or inference switched off), so a host that kept the control can
 /// stop its own work. *Invalidating* is `judge`: whatever a request returns after its task was cancelled is thrown
-/// away before the store sees it. The deadline is slept on the engine clock, the only place the engine reads time.
+/// away before the store sees it. The deadline is slept on the pass's `DecisionTimer`, the one monotonic budget.
 struct Control {
-    clock: Arc<dyn EngineClock>,
-    anchor: MonotonicAnchor,
+    timer: DecisionTimer,
     /// Cancelled when this request ends, however it ends.
     request: CancelToken,
     /// The resolution task's token (`stop`, a settings change), when judging runs inside one.
@@ -127,10 +153,7 @@ impl RequestControl for Control {
 
     fn sleep_until(&self, deadline: Instant) -> BoxFuture<'_, ()> {
         Box::pin(async move {
-            let at = self.anchor.timestamp_at(deadline);
-            if self.clock.sleep_until(at).await.is_err() {
-                std::future::pending::<()>().await;
-            }
+            self.timer.sleep_until(deadline).await;
         })
     }
 }
@@ -171,8 +194,11 @@ pub(crate) struct TypedAdjudicator {
     provider: Arc<dyn DecisionProvider + Send + Sync>,
     provider_id: String,
     build: BuildRequest,
-    clock: Arc<dyn EngineClock>,
-    anchor: MonotonicAnchor,
+    timer: DecisionTimer,
+    /// The engine's live inference switch, set before the store's own is. Read before any evidence is built and again
+    /// after every host answer: the store discards what a switched-off pass returns, but it cancels the pass's task
+    /// only after it flips its own switch, and nothing may be sent to the host in that gap.
+    enabled: Arc<AtomicBool>,
 }
 
 impl TypedAdjudicator {
@@ -188,13 +214,24 @@ impl TypedAdjudicator {
             provider_id: provider.descriptor().identity.provider_id,
             provider,
             build,
-            anchor: MonotonicAnchor::capture(clock.as_ref()),
-            clock,
+            timer: DecisionTimer::manual(clock),
+            enabled: Arc::new(AtomicBool::new(true)),
         }
     }
 
+    /// The same, with a switch the test flips itself.
+    #[cfg(test)]
+    pub(crate) fn with_enabled(mut self, enabled: Arc<AtomicBool>) -> TypedAdjudicator {
+        self.enabled = enabled;
+        self
+    }
+
+    fn still_enabled(&self) -> bool {
+        self.enabled.load(Ordering::SeqCst)
+    }
+
     /// Seconds one `judge` call may take in total, as for the legacy adjudicator.
-    const DEADLINE: u64 = 30;
+    pub(crate) const DEADLINE: u64 = 30;
     /// Most requests one `judge` call sends, as for the legacy adjudicator.
     const MAX_REQUESTS: usize = 20;
 }
@@ -225,7 +262,7 @@ pub(crate) fn engine_id(identity: &ProviderIdentity) -> String {
     engine_id_at(identity, REVISION, current_fingerprint())
 }
 
-fn engine_id_at(identity: &ProviderIdentity, revision: u32, fingerprint: u64) -> String {
+pub(crate) fn engine_id_at(identity: &ProviderIdentity, revision: u32, fingerprint: u64) -> String {
     let part = |text: &str| format!("{}:{text}", text.len());
     format!(
         "typed:{}:r{revision}:f{fingerprint:016x}:{}:{}",
@@ -280,21 +317,28 @@ impl DuplicateAdjudicator for TypedAdjudicator {
     ) -> Vec<AdjudicationVerdict> {
         // What this pass is: the keyed provider and model, eligible. One read gives both the engine and the identity
         // the answers are checked against, so they cannot disagree.
+        if !self.still_enabled() {
+            return Vec::new();
+        }
         let Ok((started, expected)) = self.live() else {
             return Vec::new();
         };
         if started != *keyed {
             return Vec::new();
         }
-        // The budget is kept on the engine clock, like the legacy adjudicator's.
-        let budget_end = add_seconds(self.clock.now(), Self::DEADLINE as f64);
-        let deadline = self.anchor.instant_at(budget_end);
+        // One monotonic budget for the whole pass (at most `MAX_REQUESTS` pairs), started here and never reset.
+        let deadline = self.timer.now() + Duration::from_secs(Self::DEADLINE);
         let task = current_token();
         let invalidated = || task.as_ref().is_some_and(CancelToken::is_cancelled);
         let mut verdicts = Vec::new();
         for pair in requests.iter().take(Self::MAX_REQUESTS) {
-            if invalidated() || self.clock.now() >= budget_end {
+            if invalidated() || self.timer.now() >= deadline {
                 break;
+            }
+            // Read live, before any evidence is built or generation starts: inference switched off (even if the
+            // pass's task is not cancelled yet) or a provider that is no longer the eligible one sends nothing.
+            if !self.still_enabled() {
+                return Vec::new();
             }
             // Evidence goes only to the provider this pass started with, still eligible. If it changed (another
             // model, gone remote, unavailable, even if it changed back since), the pass is stale: no more evidence is
@@ -305,8 +349,7 @@ impl DuplicateAdjudicator for TypedAdjudicator {
             let request_token = CancelToken::new();
             let _end = EndRequest(request_token.clone());
             let control = Arc::new(Control {
-                clock: self.clock.clone(),
-                anchor: self.anchor,
+                timer: self.timer.clone(),
                 request: request_token,
                 task: task.clone(),
             });
@@ -317,13 +360,26 @@ impl DuplicateAdjudicator for TypedAdjudicator {
             let Ok(outcome) = self.dispatch.decide(&self.provider_id, &request).await else {
                 continue;
             };
+            // After the await, as before it: a pass that was cancelled, whose provider changed, or whose budget is spent
+            // (an answer at the deadline itself loses) takes nothing from this answer. Cancellation and a changed
+            // provider invalidate the whole pass; a spent budget only drops this answer and ends the pass, so votes
+            // that arrived in time stay.
+            if invalidated() || !self.still_enabled() {
+                return Vec::new();
+            }
+            if self.availability() != AdjudicatorAvailability::Available(started.clone()) {
+                return Vec::new();
+            }
+            if self.timer.now() >= deadline {
+                break;
+            }
             if let Some(answer) = vote(&outcome, &expected) {
                 verdicts.push(AdjudicationVerdict::new(pair.id.clone(), answer));
             }
         }
         // Checked once more after the last answer, so no verdict of a pass whose task was cancelled (stopped, switched
         // off) escapes, however late it landed. The check before each request keeps a cancelled pass from sending more.
-        if invalidated() {
+        if invalidated() || !self.still_enabled() {
             // Stopped or switched off while the host worked: nothing it answered counts.
             return Vec::new();
         }

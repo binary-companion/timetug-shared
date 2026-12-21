@@ -2,14 +2,6 @@ import Foundation
 import Testing
 import TimeTugKit
 
-/// Collects what a host's `DiagnosticSink` receives.
-final class CollectingSink: DiagnosticSink {
-    let lines = Locked<[EngineDiagnostic]>([])
-    let events = Locked<[DiagnosticEvent]>([])
-    func log(diagnostic: EngineDiagnostic) { lines.update { $0.append(diagnostic) } }
-    func record(event: DiagnosticEvent) { events.update { $0.append(event) } }
-}
-
 /// What phase 6 needs from the library beyond the types: the engine's own ids, the pending start, connector diagnostics and
 /// the write checks.
 @Suite(.serialized) struct GapTests {

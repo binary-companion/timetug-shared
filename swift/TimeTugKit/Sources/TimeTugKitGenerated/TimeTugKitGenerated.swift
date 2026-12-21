@@ -1822,6 +1822,25 @@ public convenience init(config: EngineConfig, host: EngineHostInterfaces, observ
 
     
     /**
+     * Routes the engine's typed duplicate decisions to the host's local provider. `registration` is an immutable
+     * snapshot of what the provider is; to change provider, model, locality or availability, shut this engine down
+     * and build another. Only an available on-device registration is used (anything else leaves the engine
+     * rules-only), and it is used only while inference is switched on.
+     */
+public static func newWithLocalDecisionProvider(config: EngineConfig, host: EngineHostInterfaces, observer: EngineObserver, registration: LocalDecisionRegistration, provider: LocalDecisionProvider)throws  -> Engine  {
+    return try  FfiConverterTypeEngine_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_timetug_engine_ffi_fn_constructor_engine_new_with_local_decision_provider(
+        FfiConverterTypeEngineConfig_lower(config),
+        FfiConverterTypeEngineHostInterfaces_lower(host),
+        FfiConverterTypeEngineObserver_lower(observer),
+        FfiConverterTypeLocalDecisionRegistration_lower(registration),
+        FfiConverterTypeLocalDecisionProvider_lower(provider),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Construction-only probe: retains the separate callback but performs no inference.
      */
 public static func newWithTypedAdjudicator(config: EngineConfig, host: EngineHostInterfaces, observer: EngineObserver, adjudicator: TypedAdjudicator)throws  -> Engine  {
@@ -2813,6 +2832,236 @@ public func FfiConverterTypeHttpTransport_lift(_ handle: UInt64) throws -> HttpT
 #endif
 public func FfiConverterTypeHttpTransport_lower(_ value: HttpTransport) -> UInt64 {
     return FfiConverterTypeHttpTransport.lower(value)
+}
+
+
+
+
+
+
+public protocol LocalDecisionProvider: AnyObject, Sendable {
+    
+    /**
+     * Return a choice ID. Catch errors locally and return None on failure or cancellation.
+     */
+    func decide(request: LocalDecisionRequest) async  -> String?
+    
+}
+open class LocalDecisionProviderImpl: LocalDecisionProvider, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_timetug_engine_ffi_fn_clone_localdecisionprovider(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_timetug_engine_ffi_fn_free_localdecisionprovider(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Return a choice ID. Catch errors locally and return None on failure or cancellation.
+     */
+open func decide(request: LocalDecisionRequest)async  -> String?  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_timetug_engine_ffi_fn_method_localdecisionprovider_decide(
+                        self.uniffiCloneHandle(),FfiConverterTypeLocalDecisionRequest_lower(request)
+                )
+            },
+            pollFunc: ffi_timetug_engine_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_timetug_engine_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_timetug_engine_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionString.lift,
+            errorHandler: nil
+            
+        )
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceLocalDecisionProvider {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceLocalDecisionProvider = UniffiVTableCallbackInterfaceLocalDecisionProvider(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeLocalDecisionProvider.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface LocalDecisionProvider: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeLocalDecisionProvider.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface LocalDecisionProvider: handle missing in uniffiClone")
+            }
+        },
+        decide: { (
+            uniffiHandle: UInt64,
+            request: RustBuffer,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            let makeCall = {
+                () async throws -> String? in
+                guard let uniffiObj = try? FfiConverterTypeLocalDecisionProvider.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return await uniffiObj.decide(
+                     request: try FfiConverterTypeLocalDecisionRequest_lift(request)
+                )
+            }
+
+            let uniffiHandleSuccess = { (returnValue: String?) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: FfiConverterOptionString.lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: RustBuffer.empty(),
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsync(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceLocalDecisionProvider> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceLocalDecisionProvider>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitLocalDecisionProvider() {
+    uniffi_timetug_engine_ffi_fn_init_callback_vtable_localdecisionprovider(UniffiCallbackInterfaceLocalDecisionProvider.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLocalDecisionProvider: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<LocalDecisionProvider>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = LocalDecisionProvider
+
+    public static func lift(_ handle: UInt64) throws -> LocalDecisionProvider {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return LocalDecisionProviderImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: LocalDecisionProvider) -> UInt64 {
+         if let rustImpl = value as? LocalDecisionProviderImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LocalDecisionProvider {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: LocalDecisionProvider, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLocalDecisionProvider_lift(_ handle: UInt64) throws -> LocalDecisionProvider {
+    return try FfiConverterTypeLocalDecisionProvider.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLocalDecisionProvider_lower(_ value: LocalDecisionProvider) -> UInt64 {
+    return FfiConverterTypeLocalDecisionProvider.lower(value)
 }
 
 
@@ -8285,6 +8534,192 @@ public func FfiConverterTypeHttpResponse_lift(_ buf: RustBuffer) throws -> HttpR
 #endif
 public func FfiConverterTypeHttpResponse_lower(_ value: HttpResponse) -> RustBuffer {
     return FfiConverterTypeHttpResponse.lower(value)
+}
+
+
+public struct LocalDecisionChoice: Equatable, Hashable {
+    public var id: String
+    public var description: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, description: String) {
+        self.id = id
+        self.description = description
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension LocalDecisionChoice: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLocalDecisionChoice: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LocalDecisionChoice {
+        return
+            try LocalDecisionChoice(
+                id: FfiConverterString.read(from: &buf), 
+                description: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LocalDecisionChoice, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.description, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLocalDecisionChoice_lift(_ buf: RustBuffer) throws -> LocalDecisionChoice {
+    return try FfiConverterTypeLocalDecisionChoice.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLocalDecisionChoice_lower(_ value: LocalDecisionChoice) -> RustBuffer {
+    return FfiConverterTypeLocalDecisionChoice.lower(value)
+}
+
+
+public struct LocalDecisionRegistration: Equatable, Hashable {
+    public var providerId: String
+    public var modelId: String
+    public var available: Bool
+    public var onDevice: Bool
+    public var supported: [String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(providerId: String, modelId: String, available: Bool, onDevice: Bool, supported: [String]) {
+        self.providerId = providerId
+        self.modelId = modelId
+        self.available = available
+        self.onDevice = onDevice
+        self.supported = supported
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension LocalDecisionRegistration: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLocalDecisionRegistration: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LocalDecisionRegistration {
+        return
+            try LocalDecisionRegistration(
+                providerId: FfiConverterString.read(from: &buf), 
+                modelId: FfiConverterString.read(from: &buf), 
+                available: FfiConverterBool.read(from: &buf), 
+                onDevice: FfiConverterBool.read(from: &buf), 
+                supported: FfiConverterSequenceString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LocalDecisionRegistration, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.providerId, into: &buf)
+        FfiConverterString.write(value.modelId, into: &buf)
+        FfiConverterBool.write(value.available, into: &buf)
+        FfiConverterBool.write(value.onDevice, into: &buf)
+        FfiConverterSequenceString.write(value.supported, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLocalDecisionRegistration_lift(_ buf: RustBuffer) throws -> LocalDecisionRegistration {
+    return try FfiConverterTypeLocalDecisionRegistration.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLocalDecisionRegistration_lower(_ value: LocalDecisionRegistration) -> RustBuffer {
+    return FfiConverterTypeLocalDecisionRegistration.lower(value)
+}
+
+
+public struct LocalDecisionRequest: Equatable, Hashable {
+    public var decisionId: String
+    public var question: String
+    public var choices: [LocalDecisionChoice]
+    public var evidence: [String]
+    public var remainingMillis: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(decisionId: String, question: String, choices: [LocalDecisionChoice], evidence: [String], remainingMillis: UInt64) {
+        self.decisionId = decisionId
+        self.question = question
+        self.choices = choices
+        self.evidence = evidence
+        self.remainingMillis = remainingMillis
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension LocalDecisionRequest: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLocalDecisionRequest: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LocalDecisionRequest {
+        return
+            try LocalDecisionRequest(
+                decisionId: FfiConverterString.read(from: &buf), 
+                question: FfiConverterString.read(from: &buf), 
+                choices: FfiConverterSequenceTypeLocalDecisionChoice.read(from: &buf), 
+                evidence: FfiConverterSequenceString.read(from: &buf), 
+                remainingMillis: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LocalDecisionRequest, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.decisionId, into: &buf)
+        FfiConverterString.write(value.question, into: &buf)
+        FfiConverterSequenceTypeLocalDecisionChoice.write(value.choices, into: &buf)
+        FfiConverterSequenceString.write(value.evidence, into: &buf)
+        FfiConverterUInt64.write(value.remainingMillis, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLocalDecisionRequest_lift(_ buf: RustBuffer) throws -> LocalDecisionRequest {
+    return try FfiConverterTypeLocalDecisionRequest.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLocalDecisionRequest_lower(_ value: LocalDecisionRequest) -> RustBuffer {
+    return FfiConverterTypeLocalDecisionRequest.lower(value)
 }
 
 
@@ -15530,6 +15965,31 @@ fileprivate struct FfiConverterSequenceTypeDiagnosticField: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeLocalDecisionChoice: FfiConverterRustBuffer {
+    typealias SwiftType = [LocalDecisionChoice]
+
+    public static func write(_ value: [LocalDecisionChoice], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeLocalDecisionChoice.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [LocalDecisionChoice] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [LocalDecisionChoice]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeLocalDecisionChoice.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeMergedMember: FfiConverterRustBuffer {
     typealias SwiftType = [MergedMember]
 
@@ -16649,6 +17109,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_timetug_engine_ffi_checksum_method_httptransport_send() != 16859) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_timetug_engine_ffi_checksum_method_localdecisionprovider_decide() != 26782) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_timetug_engine_ffi_checksum_method_engineobserver_state_changed() != 60893) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -16721,6 +17184,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_timetug_engine_ffi_checksum_constructor_engine_new() != 20203) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_local_decision_provider() != 19728) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_typed_adjudicator() != 16685) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -16731,6 +17197,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitEngineObserver()
     uniffiCallbackInitExternalTokenSource()
     uniffiCallbackInitHttpTransport()
+    uniffiCallbackInitLocalDecisionProvider()
     uniffiCallbackInitOAuthRedirectSession()
     uniffiCallbackInitSettingsStorage()
     uniffiCallbackInitSignInPrompting()

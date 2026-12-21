@@ -238,10 +238,8 @@ impl Engine {
                 let mut inner = engine.lock();
                 // await points (Engine.swift:562, 563): the store is synchronous in Rust.
                 inner.inference_status = engine.store.inference_status();
-                let snapshot = engine.store.set_inference_enabled(
-                    inner.settings.inference_enabled,
-                    engine.host.clock.now(),
-                );
+                let snapshot = engine
+                    .set_store_inference(inner.settings.inference_enabled, engine.host.clock.now());
                 engine.apply(&mut inner, snapshot);
             }
         }
@@ -293,9 +291,7 @@ impl Engine {
         {
             let mut inner = self.lock();
             // await point (Engine.swift:585): `store.setInferenceEnabled` is synchronous in Rust.
-            let snapshot = self
-                .store
-                .set_inference_enabled(enabled, self.host.clock.now());
+            let snapshot = self.set_store_inference(enabled, self.host.clock.now());
             self.apply(&mut inner, snapshot);
             // Switching inference off ends the round in flight, typed or legacy: its host is told (typed), and what
             // it still answers is discarded by the store's generation (cancelling is cooperative, so the round ends

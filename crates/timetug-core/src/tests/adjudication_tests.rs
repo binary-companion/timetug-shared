@@ -252,3 +252,410 @@ fn attendees_without_names_are_not_listed() {
             .is_empty()
     );
 }
+
+const TYPED_ENGINE_ID: &str = "typed:27:timetug.same_appointment.v1:r1:fe6c6f978dfd960cd:1:p:1:m";
+
+#[test]
+fn typed_pressure_preserves_existing_legacy_entries() {
+    let mut c = VerdictCache::default();
+    c.store(
+        &verdict("legacy", VerdictAnswer::Different),
+        &engine(),
+        t0(),
+        t0(),
+    );
+    let typed = EngineInfo::new(TYPED_ENGINE_ID, "m", true);
+    for n in 0..VerdictCache::MAX_ENTRIES {
+        c.store(
+            &verdict(&format!("t{n}"), VerdictAnswer::Same),
+            &typed,
+            t0(),
+            add_seconds(t0(), 1.0),
+        );
+    }
+    assert!(c.prune(add_seconds(t0(), 2.0)));
+    assert!(c.entry_for("legacy").is_some());
+    assert_eq!(c.entries().len(), VerdictCache::MAX_ENTRIES);
+    assert!(c.prune(add_seconds(t0(), VerdictCache::RETENTION + 2.0)));
+    assert!(c.entries().is_empty());
+}
+
+#[test]
+fn typed_pressure_expiry_runs_before_the_cap_even_when_the_cap_would_pick_another_entry() {
+    // The expired entry is legacy, a class the cap protects, and 1000 typed entries are live. If the cap ran first it
+    // would drop the oldest typed entry (and keep the expired legacy one); expiry first leaves exactly 1000 and
+    // evicts nothing live.
+    let mut c = VerdictCache::default();
+    c.store(
+        &verdict("expired-legacy", VerdictAnswer::Same),
+        &engine(),
+        t0(),
+        t0(),
+    );
+    let start = add_seconds(t0(), VerdictCache::RETENTION);
+    for n in 0..VerdictCache::MAX_ENTRIES {
+        c.store(
+            &verdict(&format!("t{n:04}"), VerdictAnswer::Same),
+            &typed_info(),
+            t0(),
+            add_seconds(start, n as f64),
+        );
+    }
+    let now = add_seconds(start, VerdictCache::MAX_ENTRIES as f64);
+    assert!(c.prune(now));
+    assert!(c.entry_for("expired-legacy").is_none());
+    assert!(
+        c.entry_for("t0000").is_some(),
+        "no live entry is evicted for the expired one"
+    );
+    assert_eq!(c.entries().len(), VerdictCache::MAX_ENTRIES);
+}
+
+#[test]
+fn typed_pressure_equal_timestamps_are_dropped_by_key() {
+    let mut c = VerdictCache::default();
+    // 1002 typed entries, all stored at the same instant, inserted in reverse key order.
+    for n in (0..(VerdictCache::MAX_ENTRIES + 2)).rev() {
+        c.store(
+            &verdict(&format!("t{n:04}"), VerdictAnswer::Same),
+            &typed_info(),
+            t0(),
+            add_seconds(t0(), 1.0),
+        );
+    }
+    assert!(c.prune(add_seconds(t0(), 2.0)));
+    assert!(c.entry_for("t0000").is_none());
+    assert!(c.entry_for("t0001").is_none());
+    assert!(c.entry_for("t0002").is_some());
+    assert_eq!(c.entries().len(), VerdictCache::MAX_ENTRIES);
+}
+
+#[test]
+fn typed_pressure_equal_timestamps_across_classes_are_dropped_by_key() {
+    // Legacy and typed both over their share at the same timestamp: the smaller key goes first.
+    let mut c = VerdictCache::default();
+    let at = add_seconds(t0(), 1.0);
+    for n in 0..(VerdictCache::LEGACY_PROTECTED_MAX + 1) {
+        c.store(
+            &verdict(&format!("l{n:04}"), VerdictAnswer::Same),
+            &engine(),
+            t0(),
+            at,
+        );
+    }
+    let typed_share = VerdictCache::MAX_ENTRIES - VerdictCache::LEGACY_PROTECTED_MAX;
+    for n in 0..(typed_share + 1) {
+        c.store(
+            &verdict(&format!("t{n:04}"), VerdictAnswer::Same),
+            &typed_info(),
+            t0(),
+            at,
+        );
+    }
+    assert!(c.prune(add_seconds(t0(), 2.0)));
+    // Total 1002: both over by one, the two smallest-key heads ("l0000" < "t0000") are dropped.
+    assert!(c.entry_for("l0000").is_none());
+    assert!(c.entry_for("t0000").is_none());
+    assert!(c.entry_for("l0001").is_some() && c.entry_for("t0001").is_some());
+    assert_eq!(c.entries().len(), VerdictCache::MAX_ENTRIES);
+}
+
+#[test]
+fn a_legacy_engine_named_like_a_typed_prefix_is_still_legacy() {
+    let mut c = VerdictCache::default();
+    for (index, id) in [
+        "typed:custom",
+        "typed:27:short",
+        "typed:27:timetug.same_appointment.v1:r1",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        c.store(
+            &verdict(&format!("legacy{index}"), VerdictAnswer::Same),
+            &EngineInfo::new(id, "Custom", true),
+            t0(),
+            t0(),
+        );
+    }
+    let typed = EngineInfo::new(TYPED_ENGINE_ID, "m", true);
+    for n in 0..VerdictCache::MAX_ENTRIES {
+        c.store(
+            &verdict(&format!("t{n}"), VerdictAnswer::Same),
+            &typed,
+            t0(),
+            add_seconds(t0(), 1.0),
+        );
+    }
+    assert!(c.prune(add_seconds(t0(), 2.0)));
+    for index in 0..3 {
+        assert!(
+            c.entry_for(&format!("legacy{index}")).is_some(),
+            "legacy{index}"
+        );
+    }
+    assert_eq!(c.entries().len(), VerdictCache::MAX_ENTRIES);
+}
+
+#[test]
+fn all_legacy_overflow_still_drops_oldest_first_with_typed_like_ids() {
+    let mut c = VerdictCache::default();
+    for i in 0..(VerdictCache::MAX_ENTRIES + 3) {
+        c.store(
+            &verdict(&format!("r{i}"), VerdictAnswer::Same),
+            &EngineInfo::new("typed:custom", "Custom", true),
+            add_seconds(t0(), 86_400.0),
+            add_seconds(t0(), i as f64),
+        );
+    }
+    c.prune(t0());
+    assert_eq!(c.entries().len(), VerdictCache::MAX_ENTRIES);
+    assert!(c.entry_for("r0").is_none());
+    assert!(c.entry_for("r3").is_some());
+}
+
+fn typed_info() -> EngineInfo {
+    EngineInfo::new(TYPED_ENGINE_ID, "m", true)
+}
+
+fn count_typed(c: &VerdictCache) -> usize {
+    c.entries()
+        .values()
+        .filter(|entry| entry.engine.id == TYPED_ENGINE_ID)
+        .count()
+}
+
+#[test]
+fn typed_pressure_a_full_legacy_cache_cannot_evict_a_new_typed_verdict() {
+    let mut c = VerdictCache::default();
+    for n in 0..VerdictCache::MAX_ENTRIES {
+        c.store(
+            &verdict(&format!("l{n:04}"), VerdictAnswer::Same),
+            &engine(),
+            t0(),
+            add_seconds(t0(), n as f64),
+        );
+    }
+    c.store(
+        &verdict("typed-new", VerdictAnswer::Same),
+        &typed_info(),
+        t0(),
+        add_seconds(t0(), 5_000.0),
+    );
+    assert!(c.prune(add_seconds(t0(), 5_001.0)));
+    assert!(
+        c.entry_for("typed-new").is_some(),
+        "the new typed verdict survives"
+    );
+    assert!(
+        c.entry_for("l0000").is_none(),
+        "the oldest legacy entry goes instead"
+    );
+    assert!(c.entry_for("l0001").is_some());
+    assert_eq!(c.entries().len(), VerdictCache::MAX_ENTRIES);
+}
+
+#[test]
+fn typed_pressure_the_re_judge_loop_terminates_and_legacy_settles_at_its_cap() {
+    // Each pass judges and stores one typed verdict, then prunes. Once the typed floor is filled, nothing typed is
+    // evicted any more, so no pair is judged twice.
+    let mut c = VerdictCache::default();
+    for n in 0..VerdictCache::MAX_ENTRIES {
+        c.store(
+            &verdict(&format!("l{n:04}"), VerdictAnswer::Same),
+            &engine(),
+            t0(),
+            add_seconds(t0(), n as f64),
+        );
+    }
+    let floor = VerdictCache::MAX_ENTRIES - VerdictCache::LEGACY_PROTECTED_MAX;
+    for n in 0..floor {
+        let now = add_seconds(t0(), 10_000.0 + n as f64);
+        c.store(
+            &verdict(&format!("t{n:04}"), VerdictAnswer::Same),
+            &typed_info(),
+            t0(),
+            now,
+        );
+        c.prune(now);
+        assert_eq!(
+            count_typed(&c),
+            n + 1,
+            "no typed verdict is evicted (pass {n})"
+        );
+    }
+    assert_eq!(
+        c.entries().len() - count_typed(&c),
+        VerdictCache::LEGACY_PROTECTED_MAX
+    );
+}
+
+#[test]
+fn typed_pressure_a_typed_flood_still_cannot_evict_legacy_below_its_protection() {
+    let mut c = VerdictCache::default();
+    for n in 0..VerdictCache::LEGACY_PROTECTED_MAX {
+        c.store(
+            &verdict(&format!("l{n:04}"), VerdictAnswer::Same),
+            &engine(),
+            t0(),
+            t0(),
+        );
+    }
+    for n in 0..(2 * VerdictCache::MAX_ENTRIES) {
+        c.store(
+            &verdict(&format!("t{n:05}"), VerdictAnswer::Same),
+            &typed_info(),
+            t0(),
+            add_seconds(t0(), 1.0 + n as f64),
+        );
+    }
+    assert!(c.prune(add_seconds(t0(), 10_000.0)));
+    assert_eq!(c.entries().len(), VerdictCache::MAX_ENTRIES);
+    assert_eq!(
+        c.entries().len() - count_typed(&c),
+        VerdictCache::LEGACY_PROTECTED_MAX
+    );
+    assert!(
+        c.entry_for("t00000").is_none(),
+        "typed overflow drops its own oldest"
+    );
+}
+
+mod typed_engine_id_parser {
+    use crate::dedup::adjudication::is_typed_engine_id;
+
+    const VALID: &str = "typed:27:timetug.same_appointment.v1:r1:fe6c6f978dfd960cd:1:p:1:m";
+
+    #[test]
+    fn the_valid_shape_is_typed() {
+        assert!(is_typed_engine_id(VALID));
+    }
+
+    #[test]
+    fn empty_provider_and_model_are_typed() {
+        assert!(is_typed_engine_id("typed:3:abc:r1:f0123456789abcdef:0::0:"));
+    }
+
+    #[test]
+    fn non_ascii_provider_and_model_are_skipped_by_byte_length() {
+        // "é" is 2 bytes, "日本" is 6.
+        assert!(is_typed_engine_id(
+            "typed:1:d:r1:f0123456789abcdef:2:é:6:日本"
+        ));
+        assert!(!is_typed_engine_id(
+            "typed:1:d:r1:f0123456789abcdef:1:é:6:日本"
+        ));
+        assert!(!is_typed_engine_id(
+            "typed:1:日:r1:f0123456789abcdef:1:p:1:m"
+        ));
+    }
+
+    #[test]
+    fn a_length_that_splits_a_multibyte_character_is_legacy_and_does_not_panic() {
+        // 1 byte into "é"; and a decision length ending inside "日".
+        assert!(!is_typed_engine_id(
+            "typed:1:é:r1:f0123456789abcdef:1:p:1:m"
+        ));
+        assert!(!is_typed_engine_id(
+            "typed:2:日:r1:f0123456789abcdef:1:p:1:m"
+        ));
+        assert!(!is_typed_engine_id(
+            "typed:1:d:r1:f0123456789abcdef:1:p:1:日"
+        ));
+    }
+
+    #[test]
+    fn uppercase_hex_is_legacy() {
+        assert!(!is_typed_engine_id(
+            "typed:1:d:r1:f0123456789ABCDEF:1:p:1:m"
+        ));
+        assert!(is_typed_engine_id("typed:1:d:r1:f0123456789abcdef:1:p:1:m"));
+    }
+
+    #[test]
+    fn fingerprint_of_the_wrong_width_is_legacy() {
+        assert!(!is_typed_engine_id("typed:1:d:r1:f0123456789abcde:1:p:1:m"));
+        assert!(!is_typed_engine_id(
+            "typed:1:d:r1:f0123456789abcdef0:1:p:1:m"
+        ));
+    }
+
+    #[test]
+    fn a_leading_zero_length_is_legacy() {
+        assert!(!is_typed_engine_id(
+            "typed:01:d:r1:f0123456789abcdef:1:p:1:m"
+        ));
+        assert!(!is_typed_engine_id(
+            "typed:1:d:r1:f0123456789abcdef:01:p:1:m"
+        ));
+    }
+
+    #[test]
+    fn trailing_garbage_is_legacy() {
+        assert!(!is_typed_engine_id(
+            "typed:1:d:r1:f0123456789abcdef:1:p:1:mx"
+        ));
+        assert!(!is_typed_engine_id(
+            "typed:1:d:r1:f0123456789abcdef:1:p:1:m:"
+        ));
+        assert!(!is_typed_engine_id(
+            "typed:1:d:r1:f0123456789abcdef:1:p:1:m "
+        ));
+    }
+
+    #[test]
+    fn huge_or_overflowing_lengths_are_legacy_and_do_not_panic() {
+        for length in [
+            "18446744073709551615",
+            "18446744073709551616",
+            "99999999999999999999999999999999",
+            "4294967296",
+        ] {
+            assert!(!is_typed_engine_id(&format!(
+                "typed:{length}:d:r1:f0123456789abcdef:1:p:1:m"
+            )));
+            assert!(!is_typed_engine_id(&format!(
+                "typed:1:d:r1:f0123456789abcdef:{length}:p:1:m"
+            )));
+        }
+    }
+
+    #[test]
+    fn malformed_prefixes_and_tags_are_legacy() {
+        for id in [
+            "",
+            "typed:",
+            "typed",
+            "typed::d:r1:f0123456789abcdef:1:p:1:m",
+            "typed:-1:d:r1:f0123456789abcdef:1:p:1:m",
+            "typed:+1:d:r1:f0123456789abcdef:1:p:1:m",
+            "typed:1:d:r:f0123456789abcdef:1:p:1:m",
+            "typed:1:d:rx:f0123456789abcdef:1:p:1:m",
+            "typed:1:d:r1:g0123456789abcdef:1:p:1:m",
+            "Typed:1:d:r1:f0123456789abcdef:1:p:1:m",
+            "typed:1:d:r1:f0123456789abcdef",
+        ] {
+            assert!(!is_typed_engine_id(id), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn a_very_large_id_is_classified_without_panicking() {
+        let big = "x".repeat(200_000);
+        assert!(!is_typed_engine_id(&big));
+        assert!(!is_typed_engine_id(&format!("typed:{big}")));
+        let provider = "p".repeat(100_000);
+        let id = format!(
+            "typed:1:d:r1:f0123456789abcdef:{}:{provider}:1:m",
+            provider.len()
+        );
+        assert!(is_typed_engine_id(&id));
+        assert!(!is_typed_engine_id(&format!("{id}{big}")));
+        let multibyte = "日".repeat(30_000);
+        let id = format!(
+            "typed:1:d:r1:f0123456789abcdef:{}:{multibyte}:1:m",
+            multibyte.len()
+        );
+        assert!(is_typed_engine_id(&id));
+    }
+}

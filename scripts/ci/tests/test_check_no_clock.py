@@ -127,9 +127,18 @@ class NoClockTests(unittest.TestCase):
         )
         code, output = run({'crates/timetug-engine/src/clock.rs': text})
         self.assertEqual(code, 1, output)
-        for token in ['std::env', 'Timestamp::now', 'Instant::now', 'Zoned::now']:
+        for token in ['std::env', 'Timestamp::now', 'Zoned::now']:
             self.assertIn(f'`{token}`', output)
         self.assertNotIn('`tokio::time`', output)
+        self.assertNotIn('`Instant::now`', output)
+
+    def test_monotonic_engine_boundary(self):
+        code = 'fn tick() { let _ = std::time::Instant::now(); }\n'
+        for path, expected in [('crates/timetug-engine/src/clock.rs', 0),
+                               ('crates/timetug-engine/src/inference/other.rs', 1),
+                               ('crates/timetug-core/src/clock.rs', 1)]:
+            status, text = run({path: code})
+            self.assertEqual(status, expected, text)
 
     def test_tests_are_excluded(self):
         files = {

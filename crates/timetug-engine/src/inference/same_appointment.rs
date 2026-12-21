@@ -12,7 +12,6 @@ const CHOICES: [(&str, &str); 3] = [
     ("unsure", "There is not enough information to decide."),
 ];
 /// The keys of the evidence object `request` builds (a test checks they are exactly those).
-#[cfg(test)]
 const EVIDENCE_FIELDS: [&str; 5] = [
     "titleA",
     "titleB",
@@ -25,7 +24,6 @@ const EVIDENCE_FIELDS: [&str; 5] = [
 /// field names. It is part of every typed cache identity, so a change to any of them misses the cache without anyone
 /// remembering to bump a number. FNV-1a over length-prefixed parts (stable across Rust versions, unlike `Hasher`).
 /// The field names are a set: their order does not matter.
-#[cfg(test)]
 pub(crate) fn definition_fingerprint(
     question: &str,
     choices: &[(&str, &str)],
@@ -58,7 +56,6 @@ pub(crate) fn definition_fingerprint(
 }
 
 /// The fingerprint of the definition this build sends.
-#[cfg(test)]
 pub(crate) fn current_fingerprint() -> u64 {
     definition_fingerprint(QUESTION, &CHOICES, &EVIDENCE_FIELDS)
 }
@@ -106,15 +103,14 @@ pub(crate) fn eligible(provider: &ProviderDescriptor) -> bool {
 }
 
 impl Mode<'_> {
-    pub(crate) fn route(
-        self,
-        enabled: bool,
-        legacy: impl FnOnce(),
-        typed: impl FnOnce(BuildRequest),
-    ) {
+    /// Registration lifetime is separate from permission to send: an eligible typed provider is registered whether or
+    /// not inference is switched on now, so enabling later finds it. Whether anything is sent is decided live by the
+    /// store (`active_engine`: enabled, available, on device), before the cache is read and before each dispatch.
+    /// Typed never falls back to `legacy`.
+    pub(crate) fn route(self, legacy: impl FnOnce(), typed: impl FnOnce(BuildRequest)) {
         match self {
             Self::Legacy => legacy(),
-            Self::Typed(Some(provider)) if enabled && eligible(provider) => typed(request),
+            Self::Typed(Some(provider)) if eligible(provider) => typed(request),
             Self::Typed(_) => (),
         }
     }
@@ -194,6 +190,4 @@ mod tests {
 #[cfg(test)]
 mod routing_tests;
 
-// Test-only until host lifetime (B4) and generation/cache isolation (B5) exist.
-#[cfg(test)]
 pub(crate) mod worker;

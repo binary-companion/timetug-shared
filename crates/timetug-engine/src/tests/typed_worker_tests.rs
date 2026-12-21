@@ -540,6 +540,42 @@ async fn turning_inference_off_signals_the_host_and_discards_its_late_answer() {
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn the_engines_own_live_switch_stops_a_pass_that_nothing_cancelled() {
+    use std::sync::atomic::Ordering;
+    let gate = Arc::new(Gate::new());
+    let fake = Fake::gated(chose("same"), &gate);
+    let h = run(&fake, 3, None, true).await; // three look-alikes: three pairs to judge
+    h.wait_until("the suspended request", || gate.is_waiting_now())
+        .await;
+    assert_eq!(fake.requests.get(), 1);
+    // The switch the adjudicator reads, written directly: not `set_inference`, so the store neither cancels the task
+    // nor learns of it. Only the recheck of that very Arc can stop what follows (a different Arc, or no recheck after
+    // the answer, would merge the `same` answer and send the next pairs).
+    assert!(h.engine.inference_flag().load(Ordering::SeqCst));
+    h.engine.inference_flag().store(false, Ordering::SeqCst);
+    gate.open().await;
+    gate.open().await;
+    gate.open().await;
+    h.wait_until("idle", || h.engine.activity().is_idle()).await;
+    h.settle().await;
+    assert_eq!(fake.requests.get(), 1, "no request after the switch");
+    assert_eq!(h.engine.current_state().events.len(), 3, "no vote merged");
+    assert!(!h.dedup_file().exists(), "nothing persisted");
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn the_commands_write_the_same_flag_the_adjudicator_reads() {
+    use std::sync::atomic::Ordering;
+    let fake = Fake::new(descriptor(), chose("different"));
+    let h = run(&fake, 2, None, true).await;
+    assert!(h.engine.inference_flag().load(Ordering::SeqCst));
+    h.engine.send(set_inference(false)).await;
+    assert!(!h.engine.inference_flag().load(Ordering::SeqCst));
+    h.engine.send(set_inference(true)).await;
+    assert!(h.engine.inference_flag().load(Ordering::SeqCst));
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn at_most_one_host_request_is_outstanding() {
     let fake = Fake::new(descriptor(), chose("different"));
     let h = run(&fake, 25, None, true).await;
@@ -552,6 +588,18 @@ async fn at_most_one_host_request_is_outstanding() {
 
 fn set_inference(enabled: bool) -> EngineCommand {
     EngineCommand::ApplySettings(Box::new(move |s| s.inference_enabled = enabled))
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn initially_disabled_registration_survives_enable() {
+    let fake = Fake::new(descriptor(), chose("same"));
+    let h = run(&fake, 2, None, false).await;
+    h.settle().await;
+    assert_eq!(fake.requests.get(), 0);
+    assert!(!h.dedup_file().exists());
+    h.engine.send(set_inference(true)).await;
+    h.wait_for_state(|s| s.events.len() == 1).await;
+    assert_eq!(fake.requests.get(), 1);
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -760,6 +808,67 @@ mod judge_guards {
         Arc::new(ManualClock::new(EngineHarness::epoch()))
     }
 
+    /// Delivers its answer after the manual clock moved by `seconds` since the pass began.
+    struct AtLimit(Arc<ManualClock>, f64, Arc<LockedBox<usize>>);
+
+    #[async_trait]
+    impl Dispatch for AtLimit {
+        async fn decide(
+            &self,
+            _: &str,
+            _: &DecisionRequest,
+        ) -> Result<DecisionOutcome, RequestError> {
+            self.2.mutate(|n| *n += 1);
+            self.0.advance(self.1).await;
+            Ok(chose("same"))
+        }
+    }
+
+    fn at_limit(seconds: f64, c: &Arc<ManualClock>) -> TypedAdjudicator {
+        TypedAdjudicator::with_dispatch(
+            Box::new(AtLimit(c.clone(), seconds, Arc::new(LockedBox::new(0)))),
+            Fake::new(descriptor(), chose("same")),
+            request,
+            c.clone(),
+        )
+    }
+
+    #[tokio::test]
+    async fn answer_at_deadline_is_not_a_vote() {
+        let c = clock();
+        assert!(at_limit(30.0, &c).judge(&pairs(1)).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_answer_just_before_the_deadline_is_a_vote() {
+        let c = clock();
+        assert_eq!(at_limit(29.0, &c).judge(&pairs(1)).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn one_budget_covers_all_pairs_and_the_late_one_is_dropped_but_earlier_votes_stay() {
+        // Each answer takes 10 s of the one shared budget: the third lands exactly at 30 s and does not count, and the
+        // fourth is never sent.
+        let c = clock();
+        let verdicts = at_limit(10.0, &c).judge(&pairs(4)).await;
+        assert_eq!(verdicts.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_expired_budget_sends_nothing_further() {
+        // Expiry is observed before dispatch: after the first answer consumed the whole budget, no second request.
+        let c = clock();
+        let calls = Arc::new(LockedBox::new(0));
+        let a = TypedAdjudicator::with_dispatch(
+            Box::new(AtLimit(c.clone(), 31.0, calls.clone())),
+            Fake::new(descriptor(), chose("same")),
+            request,
+            c.clone(),
+        );
+        assert!(a.judge(&pairs(3)).await.is_empty());
+        assert_eq!(calls.get(), 1);
+    }
+
     #[tokio::test]
     async fn without_a_cancellation_every_answer_is_a_verdict() {
         let late = LateAnswer::new(usize::MAX);
@@ -794,6 +903,72 @@ mod judge_guards {
         )
         .await;
         assert_eq!(late.seen.get(), 2, "the third and fourth are never sent");
+        assert!(verdicts.is_empty(), "the whole pass is invalidated");
+    }
+
+    /// Answers `same`; switches the engine's inference flag off (and does not cancel the task) during its
+    /// `off_on`th request. This is the gap between the engine's switch and the store cancelling the pass's task.
+    struct SwitchOff {
+        off_on: usize,
+        flag: Arc<std::sync::atomic::AtomicBool>,
+        seen: LockedBox<usize>,
+    }
+
+    #[async_trait]
+    impl Dispatch for Arc<SwitchOff> {
+        async fn decide(
+            &self,
+            _: &str,
+            _: &DecisionRequest,
+        ) -> Result<DecisionOutcome, RequestError> {
+            let number = self.seen.mutate(|n| {
+                *n += 1;
+                *n
+            });
+            if number == self.off_on {
+                self.flag.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+            Ok(chose("same"))
+        }
+    }
+
+    fn switchable(
+        off_on: usize,
+        enabled: bool,
+    ) -> (Arc<SwitchOff>, TypedAdjudicator, Arc<ManualClock>) {
+        let flag = Arc::new(std::sync::atomic::AtomicBool::new(enabled));
+        let dispatch = Arc::new(SwitchOff {
+            off_on,
+            flag: flag.clone(),
+            seen: LockedBox::new(0),
+        });
+        let c = clock();
+        let a = TypedAdjudicator::with_dispatch(
+            Box::new(dispatch.clone()),
+            Fake::new(descriptor(), chose("same")),
+            request,
+            c.clone(),
+        )
+        .with_enabled(flag);
+        (dispatch, a, c)
+    }
+
+    #[tokio::test]
+    async fn a_pass_that_starts_switched_off_reads_no_evidence_and_sends_nothing() {
+        let (dispatch, a, _c) = switchable(usize::MAX, false);
+        let verdicts = run_in_task(CancelToken::new(), a.judge(&pairs(2))).await;
+        assert_eq!(dispatch.seen.get(), 0);
+        assert!(verdicts.is_empty());
+    }
+
+    #[tokio::test]
+    async fn switched_off_before_the_task_is_cancelled_sends_nothing_further_and_drops_every_answer()
+     {
+        // The task token is never cancelled: only the live flag knows. Request 1 is answered, then the flag goes off
+        // while request 2 is in flight; request 3 and 4 are never built or sent, and no answer counts.
+        let (dispatch, a, _c) = switchable(2, true);
+        let verdicts = run_in_task(CancelToken::new(), a.judge(&pairs(4))).await;
+        assert_eq!(dispatch.seen.get(), 2, "nothing is sent after the switch");
         assert!(verdicts.is_empty(), "the whole pass is invalidated");
     }
 
@@ -1104,7 +1279,10 @@ mod isolation {
             let fake = Switch::new(provider, model);
             let adjudicator = fake
                 .registration()
-                .adjudicator(crate::inference::same_appointment::request, test_clock())
+                .adjudicator(
+                    crate::inference::same_appointment::request,
+                    crate::clock::DecisionTimer::manual(test_clock()),
+                )
                 .unwrap();
             match adjudicator.availability() {
                 timetug_core::dedup::adjudication::AdjudicatorAvailability::Available(info) => {
@@ -1567,6 +1745,11 @@ mod isolation {
             .map(String::as_str)
             .collect();
         let actual = definition_fingerprint(&request.question, &choices, &fields);
+        assert_eq!(actual, 0xe6c6_f978_dfd9_60cd);
+        assert_eq!(
+            actual,
+            crate::inference::same_appointment::current_fingerprint()
+        );
 
         // What the adjudicator puts in every typed cache identity is that, with nothing to bump by hand.
         let id = crate::inference::same_appointment::worker::engine_id(
@@ -1606,5 +1789,509 @@ mod isolation {
 
     fn pair_for_pin() -> timetug_core::dedup::adjudication::AdjudicationRequest {
         super::judge_guards::pair("pin")
+    }
+}
+
+/// The cache's typed-versus-legacy quota (`VerdictCache::prune`) classifies engine ids with core's
+/// `is_typed_engine_id`, which cannot depend on this crate. This is the only link between the two: if the producer's
+/// format changes, typed ids would silently count as legacy again (and starve), so this must fail first.
+mod engine_id_format_link {
+    use inference_connectors::ProviderIdentity;
+    use timetug_core::dedup::adjudication::is_typed_engine_id;
+
+    use crate::inference::same_appointment::worker::{engine_id, engine_id_at};
+
+    fn identity(provider: &str, model: &str) -> ProviderIdentity {
+        ProviderIdentity {
+            provider_id: provider.into(),
+            model_id: model.into(),
+        }
+    }
+
+    #[test]
+    fn the_production_engine_id_is_classified_as_typed() {
+        for (provider, model) in [
+            ("p", "m"),
+            ("fixture", "synthetic"),
+            ("", ""),
+            ("apple:foundation", "ünï-模型:1"),
+            ("a:b:c", "r1:f0123456789abcdef"),
+        ] {
+            let id = engine_id(&identity(provider, model));
+            assert!(is_typed_engine_id(&id), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn engine_id_at_stays_typed_for_other_revisions_and_fingerprints() {
+        for (revision, fingerprint) in [
+            (0, 0),
+            (1, 1),
+            (7, u64::MAX),
+            (u32::MAX, 0xfedc_ba98_7654_3210),
+        ] {
+            let id = engine_id_at(&identity("p", "m"), revision, fingerprint);
+            assert!(is_typed_engine_id(&id), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn a_legacy_looking_id_with_a_dropped_part_is_not_typed() {
+        let id = engine_id(&identity("p", "m"));
+        let truncated = id.rsplit_once(':').unwrap().0;
+        assert!(!is_typed_engine_id(truncated), "{truncated:?}");
+    }
+}
+
+/// The production timer (`DecisionTimer::System`) on a paused tokio clock: time is virtual, so an answer that takes N
+/// seconds takes exactly N virtual seconds. The real registry already ends a request at the deadline, so the boundary
+/// is exercised through the `Dispatch` seam (an answer the registry would not produce), which is what proves
+/// `judge_as`'s own post-await expiry check under the production timer.
+mod system_timer {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use async_trait::async_trait;
+    use inference_connectors::{
+        BoxFuture, DecisionOutcome, DecisionProvider, DecisionRequest, ProviderDescriptor,
+        RequestError,
+    };
+    use timetug_core::dedup::adjudication::{DuplicateAdjudicator, VerdictAnswer};
+
+    use super::judge_guards::pair;
+    use super::{chose, descriptor};
+    use crate::clock::DecisionTimer;
+    use crate::inference::same_appointment::request;
+    use crate::inference::same_appointment::worker::{Dispatch, Registration};
+
+    /// Delivers `same` after `delay` of virtual time, whatever the budget says.
+    struct Slow(Duration);
+
+    #[async_trait]
+    impl Dispatch for Slow {
+        async fn decide(
+            &self,
+            _: &str,
+            _: &DecisionRequest,
+        ) -> Result<DecisionOutcome, RequestError> {
+            tokio::time::sleep(self.0).await;
+            Ok(chose("same"))
+        }
+    }
+
+    fn adjudicator(delay: Duration) -> Arc<dyn DuplicateAdjudicator> {
+        Registration {
+            provider: super::Fake::new(descriptor(), chose("same")),
+            dispatch: Some(Box::new(Slow(delay))),
+        }
+        .adjudicator(request, DecisionTimer::System)
+        .unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pass_that_reaches_the_deadline_has_no_vote() {
+        for seconds in [30, 31] {
+            let verdicts = adjudicator(Duration::from_secs(seconds))
+                .judge(&[pair("p1")])
+                .await;
+            assert!(verdicts.is_empty(), "{seconds} s");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_in_budget_pass_has_its_vote() {
+        let verdicts = adjudicator(Duration::from_secs(29))
+            .judge(&[pair("p1")])
+            .await;
+        assert_eq!(verdicts.len(), 1);
+        assert_eq!(verdicts[0].answer, VerdictAnswer::Same);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_budget_is_shared_by_the_pairs_of_a_pass() {
+        // 10 s each: the third answer lands exactly at 30 s and the pass ends with the first two votes.
+        let verdicts = adjudicator(Duration::from_secs(10))
+            .judge(&[pair("p1"), pair("p2"), pair("p3"), pair("p4")])
+            .await;
+        assert_eq!(verdicts.len(), 2);
+    }
+
+    /// Through the real registry: a provider that never answers ends at the budget with no vote, and a prompt one votes.
+    #[tokio::test(start_paused = true)]
+    async fn the_registry_path_ends_at_the_budget_and_votes_in_time() {
+        struct Provider(Option<Duration>);
+        impl DecisionProvider for Provider {
+            fn descriptor(&self) -> ProviderDescriptor {
+                descriptor()
+            }
+            fn decide<'a>(&'a self, _: &'a DecisionRequest) -> BoxFuture<'a, DecisionOutcome> {
+                let delay = self.0;
+                Box::pin(async move {
+                    match delay {
+                        Some(delay) => {
+                            tokio::time::sleep(delay).await;
+                            chose("same")
+                        }
+                        None => std::future::pending().await,
+                    }
+                })
+            }
+        }
+        let build = |delay| {
+            Registration {
+                provider: Arc::new(Provider(delay)),
+                dispatch: None,
+            }
+            .adjudicator(request, DecisionTimer::System)
+            .unwrap()
+        };
+        assert!(build(None).judge(&[pair("p1")]).await.is_empty());
+        assert_eq!(
+            build(Some(Duration::from_secs(5)))
+                .judge(&[pair("p1")])
+                .await
+                .len(),
+            1
+        );
+    }
+}
+
+/// `Engine::new_with_local_decision_provider`: the public constructor's registration is dormant until enabled, exact,
+/// immutable, never a legacy fallback, and (Task 7) really crosses to the host: one owned request out, one exact
+/// choice id back.
+mod local_registration {
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
+    use timetug_core::InferenceStatus;
+
+    use super::super::support::LockedBox;
+    use super::super::support::engine_harness::{
+        EngineHarness, FakeEngineGenerator, HarnessOptions,
+    };
+    use super::{look_alikes, set_inference};
+    use crate::command::EngineCommand;
+    use crate::inference::local_decision::{
+        LocalDecisionProvider, LocalDecisionRegistration, LocalDecisionRequest,
+    };
+    use crate::inference::text_generator::TextGenerator;
+
+    /// Records every request and answers with `answer` (`None` is the host's failure or cancellation).
+    struct Scripted {
+        seen: LockedBox<Vec<LocalDecisionRequest>>,
+        answer: Option<String>,
+    }
+
+    impl Scripted {
+        fn new(answer: Option<&str>) -> Arc<Scripted> {
+            Arc::new(Scripted {
+                seen: LockedBox::new(Vec::new()),
+                answer: answer.map(str::to_owned),
+            })
+        }
+    }
+
+    #[async_trait]
+    impl LocalDecisionProvider for Scripted {
+        async fn decide(&self, request: LocalDecisionRequest) -> Option<String> {
+            self.seen.mutate(|all| all.push(request));
+            self.answer.clone()
+        }
+    }
+
+    fn registration() -> LocalDecisionRegistration {
+        LocalDecisionRegistration {
+            provider_id: "fixture".into(),
+            model_id: "synthetic".into(),
+            available: true,
+            on_device: true,
+            supported: Vec::new(),
+        }
+    }
+
+    async fn run(
+        registration: LocalDecisionRegistration,
+        enabled: bool,
+        answer: Option<&str>,
+    ) -> (EngineHarness, Arc<Scripted>, Arc<FakeEngineGenerator>) {
+        let callback = Scripted::new(answer);
+        let legacy = FakeEngineGenerator::new(Some("same"));
+        let h = EngineHarness::with(HarnessOptions {
+            accounts: look_alikes(2),
+            local: Some((registration, callback.clone())),
+            text_generator: Some(legacy.clone() as Arc<dyn TextGenerator>),
+            inference_enabled: enabled,
+            ..HarnessOptions::default()
+        })
+        .await;
+        h.engine.send(EngineCommand::Start).await;
+        h.wait_for_state(|s| s.statuses.len() == 2).await;
+        (h, callback, legacy)
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_registration_made_while_disabled_is_active_after_enable_and_never_legacy() {
+        let (h, callback, legacy) = run(registration(), false, Some("same")).await;
+        h.settle().await;
+        assert!(matches!(
+            h.engine.current_state().inference_status,
+            InferenceStatus::Disabled
+        ));
+        assert_eq!(callback.seen.get().len(), 0, "nothing is sent while off");
+        h.engine.send(set_inference(true)).await;
+        h.settle().await;
+        assert!(matches!(
+            h.engine.current_state().inference_status,
+            InferenceStatus::Active(ref info) if info.is_on_device
+        ));
+        assert_eq!(legacy.calls.get(), 0, "the legacy generator is never kept");
+        assert_eq!(callback.seen.get().len(), 1, "the boundary is crossed once");
+        assert_eq!(
+            h.engine.current_state().events.len(),
+            1,
+            "an exact `same` merges"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn the_host_gets_only_the_allowlisted_owned_request() {
+        let (h, callback, _) = run(registration(), true, Some("same")).await;
+        h.settle().await;
+        let seen = callback.seen.get();
+        assert_eq!(seen.len(), 1);
+        let request = &seen[0];
+        assert_eq!(request.decision_id, "timetug.same_appointment.v1");
+        let ids: Vec<_> = request.choices.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["same", "different", "unsure"], "in order");
+        assert!(request.choices.iter().all(|c| !c.description.is_empty()));
+        assert!(
+            !request.question.contains("Meeting"),
+            "the question carries no event text"
+        );
+        assert!(request.remaining_millis > 0 && request.remaining_millis <= 30_000);
+        assert_eq!(request.evidence.len(), 1);
+        let evidence: serde_json::Value = serde_json::from_str(&request.evidence[0]).unwrap();
+        let mut keys: Vec<_> = evidence.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "endOffsetMinutes",
+                "overlapMinutes",
+                "startOffsetMinutes",
+                "titleA",
+                "titleB"
+            ]
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn only_an_exact_offered_choice_id_is_a_vote() {
+        for answer in ["different", "unsure"] {
+            let (h, callback, legacy) = run(registration(), true, Some(answer)).await;
+            h.settle().await;
+            assert_eq!(callback.seen.get().len(), 1, "{answer}");
+            assert_eq!(
+                h.engine.current_state().events.len(),
+                2,
+                "{answer} never merges"
+            );
+            assert!(h.dedup_file().exists(), "{answer} is a recorded verdict");
+            assert_eq!(legacy.calls.get(), 0);
+        }
+        // Not a vote: the pair stays pending and nothing is saved. `Same`, trailing space, empty, unknown, JSON-ish
+        // and a canary that must not be echoed anywhere.
+        for answer in [
+            None,
+            Some("Same"),
+            Some("same "),
+            Some(" same"),
+            Some(""),
+            Some("unknown"),
+            Some("{\"choice\":\"same\"}"),
+            Some("INVALID_OUTPUT_CANARY"),
+        ] {
+            let (h, callback, legacy) = run(registration(), true, answer).await;
+            h.settle().await;
+            assert!(!callback.seen.get().is_empty(), "{answer:?}");
+            assert_eq!(h.engine.current_state().events.len(), 2, "{answer:?}");
+            assert!(!h.dedup_file().exists(), "{answer:?} is not a verdict");
+            assert_eq!(legacy.calls.get(), 0);
+            let logged = format!("{:?}", h.diagnostics.get());
+            for leaked in ["Meeting", "INVALID_OUTPUT_CANARY", "titleA"] {
+                assert!(
+                    !logged.contains(leaked),
+                    "{answer:?} leaked {leaked}: {logged}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn an_ineligible_registration_is_inert_and_never_falls_back() {
+        let mut remote = registration();
+        remote.on_device = false;
+        let mut unavailable = registration();
+        unavailable.available = false;
+        let mut bad_id = registration();
+        bad_id.supported = vec!["timetug.same_appointment.v1".into(), "bad id".into()];
+        let mut empty_model = registration();
+        empty_model.model_id.clear();
+        let mut unsupported = registration();
+        unsupported.supported = vec!["other.example.v1".into()];
+        for ineligible in [remote, unavailable, bad_id, empty_model, unsupported] {
+            let (h, callback, legacy) = run(ineligible, true, Some("same")).await;
+            h.engine.send(EngineCommand::Refresh).await;
+            h.settle().await;
+            assert!(matches!(
+                h.engine.current_state().inference_status,
+                InferenceStatus::NoEngine
+            ));
+            assert_eq!(legacy.calls.get(), 0);
+            assert_eq!(callback.seen.get().len(), 0);
+            assert_eq!(h.engine.current_state().events.len(), 2);
+        }
+    }
+}
+
+/// `LocalProvider::owned` (through `decide`, its only caller): what crosses is exactly one allowlisted evidence item and
+/// the whole milliseconds left of the one monotonic budget. Any other shape, or a spent budget, is a `Refused` non-vote
+/// that never reaches the host.
+mod owned_request {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use async_trait::async_trait;
+    use inference_connectors::{
+        BoxFuture, DecisionOutcome, DecisionProvider, DecisionRequest, EvidenceItem, FailureReason,
+        RequestControl, RequestPolicy,
+    };
+
+    use super::super::support::LockedBox;
+    use super::judge_guards::pair;
+    use crate::clock::DecisionTimer;
+    use crate::inference::local_decision::{
+        LocalDecisionProvider, LocalDecisionRegistration, LocalDecisionRequest, LocalProvider,
+    };
+    use crate::inference::same_appointment::request;
+
+    struct Recorder(LockedBox<Vec<LocalDecisionRequest>>);
+
+    #[async_trait]
+    impl LocalDecisionProvider for Recorder {
+        async fn decide(&self, request: LocalDecisionRequest) -> Option<String> {
+            self.0.mutate(|all| all.push(request));
+            Some("different".into())
+        }
+    }
+
+    struct Never;
+    impl RequestControl for Never {
+        fn cancelled(&self) -> BoxFuture<'_, ()> {
+            Box::pin(std::future::pending())
+        }
+        fn sleep_until(&self, _: Instant) -> BoxFuture<'_, ()> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    fn provider() -> (LocalProvider, Arc<Recorder>) {
+        let recorder = Arc::new(Recorder(LockedBox::new(Vec::new())));
+        let registration = LocalDecisionRegistration {
+            provider_id: "fixture".into(),
+            model_id: "synthetic".into(),
+            available: true,
+            on_device: true,
+            supported: Vec::new(),
+        };
+        let provider = LocalProvider::new(&registration, recorder.clone(), DecisionTimer::System)
+            .expect("eligible");
+        (provider, recorder)
+    }
+
+    fn built(deadline: Instant) -> DecisionRequest {
+        request(&pair("p"), RequestPolicy::new(deadline, Arc::new(Never))).unwrap()
+    }
+
+    fn now() -> Instant {
+        tokio::time::Instant::now().into_std()
+    }
+
+    fn refused(outcome: &DecisionOutcome) -> bool {
+        matches!(
+            outcome,
+            DecisionOutcome::Failed {
+                reason: FailureReason::Refused,
+                ..
+            }
+        )
+    }
+
+    // Mutation record (Task 10a): accepting two items (`let [evidence, ..]`) and accepting none (a substituted empty item)
+    // each make this test fail, at the `two` and `none` request respectively.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_that_is_not_exactly_one_evidence_item_is_refused_without_a_call() {
+        let (provider, recorder) = provider();
+        let mut none = built(now() + Duration::from_secs(30));
+        none.evidence.clear();
+        let mut two = built(now() + Duration::from_secs(30));
+        two.evidence.push(EvidenceItem("{}".into()));
+        for bad in [&none, &two] {
+            assert!(refused(&provider.decide(bad).await));
+        }
+        assert!(recorder.0.get().is_empty(), "nothing crossed");
+        // The same provider still answers a well-formed request.
+        let good = built(now() + Duration::from_secs(30));
+        assert!(matches!(
+            provider.decide(&good).await,
+            DecisionOutcome::Chosen { .. }
+        ));
+        assert_eq!(recorder.0.get().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_spent_or_sub_millisecond_budget_is_refused_without_a_call() {
+        let (provider, recorder) = provider();
+        let at = now();
+        let past = built(at); // exactly now: nothing left
+        let sooner = built(at + Duration::from_micros(999)); // less than one whole millisecond
+        for bad in [&past, &sooner] {
+            assert!(refused(&provider.decide(bad).await));
+        }
+        assert!(recorder.0.get().is_empty());
+        let one = built(at + Duration::from_millis(1));
+        assert!(matches!(
+            provider.decide(&one).await,
+            DecisionOutcome::Chosen { .. }
+        ));
+        assert_eq!(recorder.0.get()[0].remaining_millis, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_milliseconds_are_clamped_to_the_budget() {
+        let (provider, recorder) = provider();
+        let far = built(now() + Duration::from_secs(600));
+        provider.decide(&far).await;
+        assert_eq!(recorder.0.get()[0].remaining_millis, 30_000);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_milliseconds_shrink_as_one_budget_is_spent_and_end_in_a_refusal() {
+        let (provider, recorder) = provider();
+        let deadline = now() + Duration::from_secs(30);
+        for advance in [0, 10, 15] {
+            tokio::time::advance(Duration::from_secs(advance)).await;
+            provider.decide(&built(deadline)).await;
+        }
+        let left: Vec<u64> = recorder
+            .0
+            .get()
+            .iter()
+            .map(|r| r.remaining_millis)
+            .collect();
+        assert_eq!(left, [30_000, 20_000, 5_000]);
+        tokio::time::advance(Duration::from_secs(6)).await;
+        assert!(refused(&provider.decide(&built(deadline)).await));
+        assert_eq!(recorder.0.get().len(), 3, "the spent pair never crossed");
     }
 }

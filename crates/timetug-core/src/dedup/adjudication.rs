@@ -513,8 +513,13 @@ pub struct VerdictCache {
 impl VerdictCache {
     /// Seconds a verdict is kept (7 days).
     pub const RETENTION: f64 = 7.0 * 24.0 * 60.0 * 60.0;
-    /// The most verdicts kept; the oldest beyond this are dropped.
+    /// The most verdicts kept. Beyond it entries are dropped by a per-class quota, see `prune`.
     pub const MAX_ENTRIES: usize = 1000;
+    /// Slots protected for legacy entries when the cache overflows; the other `MAX_ENTRIES - LEGACY_PROTECTED_MAX`
+    /// (250) are reserved for typed verdicts. Legacy is the larger share because a legacy host judges everything
+    /// through it, while typed keys come only from the one typed decision; the typed floor is big enough for the
+    /// pairs one fetch window holds (at most 20 are judged per pass), and any value keeps the re-judge loop finite.
+    pub const LEGACY_PROTECTED_MAX: usize = 750;
 
     /// All cached verdicts by request id.
     pub fn entries(&self) -> &BTreeMap<String, VerdictEntry> {
@@ -551,25 +556,101 @@ impl VerdictCache {
         self.entries.retain(|key, _| key.starts_with(&prefix));
     }
 
-    /// True if anything was dropped.
+    /// Drops entries older than `RETENTION` first, then, above `MAX_ENTRIES`, the oldest entries of whichever class
+    /// is over its protected share (`LEGACY_PROTECTED_MAX` for legacy, the rest for typed). True if anything was dropped.
     pub fn prune(&mut self, now: Timestamp) -> bool {
         let before = self.entries.len();
         self.entries
             .retain(|_, entry| seconds_between(entry.decided_at, now) <= Self::RETENTION);
         if self.entries.len() > Self::MAX_ENTRIES {
-            let mut oldest_first: Vec<(Timestamp, String)> = self
-                .entries
-                .iter()
-                .map(|(key, entry)| (entry.decided_at, key.clone()))
-                .collect();
-            oldest_first.sort();
-            let excess = self.entries.len() - Self::MAX_ENTRIES;
-            for (_, key) in oldest_first.into_iter().take(excess) {
-                self.entries.remove(&key);
-            }
+            self.evict_overflow();
         }
         self.entries.len() != before
     }
+
+    /// Brings the cache down to `MAX_ENTRIES`, one victim at a time, by a per-class quota: legacy entries are
+    /// protected up to `LEGACY_PROTECTED_MAX`, typed entries up to `MAX_ENTRIES - LEGACY_PROTECTED_MAX`. Only a
+    /// class over its protected share can lose an entry (both can be over at once), and the victim is the oldest of
+    /// those classes' oldest entries, ties broken by key. So neither class can push the other below its share, and
+    /// once typed holds its share a new typed verdict is never the one evicted. Within a class (and for an
+    /// all-legacy or all-typed cache) the order is the old one: oldest, then key. Needs no stored state.
+    fn evict_overflow(&mut self) {
+        let mut legacy: Vec<(Timestamp, String)> = Vec::new();
+        let mut typed: Vec<(Timestamp, String)> = Vec::new();
+        for (key, entry) in &self.entries {
+            let class = if is_typed_engine_id(&entry.engine.id) {
+                &mut typed
+            } else {
+                &mut legacy
+            };
+            class.push((entry.decided_at, key.clone()));
+        }
+        legacy.sort();
+        typed.sort();
+        let typed_share = Self::MAX_ENTRIES - Self::LEGACY_PROTECTED_MAX;
+        let (mut next_legacy, mut next_typed) = (0, 0);
+        while self.entries.len() > Self::MAX_ENTRIES {
+            let legacy_over = legacy.len() - next_legacy > Self::LEGACY_PROTECTED_MAX;
+            let typed_over = typed.len() - next_typed > typed_share;
+            // Total > MAX_ENTRIES = share_legacy + share_typed, so at least one class is over its share.
+            let take_legacy = match (legacy_over, typed_over) {
+                (true, false) => true,
+                (false, true) => false,
+                _ => legacy[next_legacy] <= typed[next_typed],
+            };
+            let key = if take_legacy {
+                next_legacy += 1;
+                &legacy[next_legacy - 1].1
+            } else {
+                next_typed += 1;
+                &typed[next_typed - 1].1
+            };
+            self.entries.remove(key);
+        }
+    }
+}
+
+/// True for the engine id a typed adjudicator builds: `typed:` then, each as `<byte length>:<text>` or a tagged
+/// token, the decision, `r<revision>`, `f<16 hex digits>`, the provider and the model, with nothing after. A legacy
+/// host may name its engine anything, including something starting `typed:`, so only the whole shape counts.
+/// Public only so the engine crate, which builds these ids, can test that its format stays recognised; not an API.
+#[doc(hidden)]
+pub fn is_typed_engine_id(id: &str) -> bool {
+    fn prefixed(rest: &str) -> Option<&str> {
+        let (length, rest) = rest.split_once(':')?;
+        if length.is_empty()
+            || !length.bytes().all(|b| b.is_ascii_digit())
+            || (length.len() > 1 && length.starts_with('0'))
+        {
+            return None;
+        }
+        let length: usize = length.parse().ok()?;
+        rest.get(length..)
+    }
+    fn tagged(rest: &str, tag: char, digits: impl Fn(&str) -> bool) -> Option<&str> {
+        let rest = rest.strip_prefix(tag)?;
+        let (token, rest) = rest.split_once(':')?;
+        digits(token).then_some(rest)
+    }
+    let Some(rest) = id.strip_prefix("typed:") else {
+        return false;
+    };
+    let parsed = prefixed(rest)
+        .and_then(|rest| rest.strip_prefix(':'))
+        .and_then(|rest| {
+            tagged(rest, 'r', |t| {
+                !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())
+            })
+        })
+        .and_then(|rest| {
+            tagged(rest, 'f', |t| {
+                t.len() == 16 && t.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            })
+        })
+        .and_then(prefixed)
+        .and_then(|rest| rest.strip_prefix(':'))
+        .and_then(prefixed);
+    parsed == Some("")
 }
 
 pub(crate) struct Fingerprint;
