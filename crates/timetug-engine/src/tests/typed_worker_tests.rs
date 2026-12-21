@@ -760,6 +760,67 @@ mod judge_guards {
         Arc::new(ManualClock::new(EngineHarness::epoch()))
     }
 
+    /// Delivers its answer after the manual clock moved by `seconds` since the pass began.
+    struct AtLimit(Arc<ManualClock>, f64, Arc<LockedBox<usize>>);
+
+    #[async_trait]
+    impl Dispatch for AtLimit {
+        async fn decide(
+            &self,
+            _: &str,
+            _: &DecisionRequest,
+        ) -> Result<DecisionOutcome, RequestError> {
+            self.2.mutate(|n| *n += 1);
+            self.0.advance(self.1).await;
+            Ok(chose("same"))
+        }
+    }
+
+    fn at_limit(seconds: f64, c: &Arc<ManualClock>) -> TypedAdjudicator {
+        TypedAdjudicator::with_dispatch(
+            Box::new(AtLimit(c.clone(), seconds, Arc::new(LockedBox::new(0)))),
+            Fake::new(descriptor(), chose("same")),
+            request,
+            c.clone(),
+        )
+    }
+
+    #[tokio::test]
+    async fn answer_at_deadline_is_not_a_vote() {
+        let c = clock();
+        assert!(at_limit(30.0, &c).judge(&pairs(1)).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_answer_just_before_the_deadline_is_a_vote() {
+        let c = clock();
+        assert_eq!(at_limit(29.0, &c).judge(&pairs(1)).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn one_budget_covers_all_pairs_and_the_late_one_is_dropped_but_earlier_votes_stay() {
+        // Each answer takes 10 s of the one shared budget: the third lands exactly at 30 s and does not count, and the
+        // fourth is never sent.
+        let c = clock();
+        let verdicts = at_limit(10.0, &c).judge(&pairs(4)).await;
+        assert_eq!(verdicts.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_expired_budget_sends_nothing_further() {
+        // Expiry is observed before dispatch: after the first answer consumed the whole budget, no second request.
+        let c = clock();
+        let calls = Arc::new(LockedBox::new(0));
+        let a = TypedAdjudicator::with_dispatch(
+            Box::new(AtLimit(c.clone(), 31.0, calls.clone())),
+            Fake::new(descriptor(), chose("same")),
+            request,
+            c.clone(),
+        );
+        assert!(a.judge(&pairs(3)).await.is_empty());
+        assert_eq!(calls.get(), 1);
+    }
+
     #[tokio::test]
     async fn without_a_cancellation_every_answer_is_a_verdict() {
         let late = LateAnswer::new(usize::MAX);

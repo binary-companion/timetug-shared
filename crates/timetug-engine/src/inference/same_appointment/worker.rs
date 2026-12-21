@@ -316,6 +316,19 @@ impl DuplicateAdjudicator for TypedAdjudicator {
             let Ok(outcome) = self.dispatch.decide(&self.provider_id, &request).await else {
                 continue;
             };
+            // After the await, as before it: a pass that was cancelled, whose provider changed, or whose budget is spent
+            // (an answer at the deadline itself loses) takes nothing from this answer. Cancellation and a changed
+            // provider invalidate the whole pass; a spent budget only drops this answer and ends the pass, so votes
+            // that arrived in time stay.
+            if invalidated() {
+                return Vec::new();
+            }
+            if self.availability() != AdjudicatorAvailability::Available(started.clone()) {
+                return Vec::new();
+            }
+            if self.timer.now() >= deadline {
+                break;
+            }
             if let Some(answer) = vote(&outcome, &expected) {
                 verdicts.push(AdjudicationVerdict::new(pair.id.clone(), answer));
             }
