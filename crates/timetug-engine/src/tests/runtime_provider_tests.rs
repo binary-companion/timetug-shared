@@ -1127,3 +1127,80 @@ async fn a_never_removed_instance_is_unaffected_and_has_nothing_owed() {
         "served from the persisted verdict, as in 3.2.0"
     );
 }
+
+// ---- A dedup state file that exists but cannot be read at Start ----
+
+/// The warnings the dedup store reported so far.
+fn dedup_warnings(h: &EngineHarness) -> usize {
+    h.diagnostics
+        .get()
+        .iter()
+        .filter(|d| d.category == "dedup" && d.message.contains("could not be read"))
+        .count()
+}
+
+/// An unreadable (not missing, not corrupt) state file at `Start` is an unknown baseline: a first-instance removal
+/// that has nothing in memory to drop must not report `Durable` before a write has really replaced the file.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn an_unreadable_state_file_at_start_is_not_durable_until_a_write_succeeds() {
+    let (h1, kept) = with_persisted_verdict().await;
+    let h2 = unstarted_after(&h1).await;
+    break_disk(&h2); // a directory where the file goes: it exists, and reading it fails
+    h2.engine.send(EngineCommand::Start).await;
+    h2.wait_for_state(|s| s.statuses.len() == 2).await;
+    h2.settle().await;
+    register(&h2, "p1", &[("m1", true)], &Fake::new("same"));
+    assert_eq!(
+        h2.engine.remove_runtime_provider("p1").unwrap(),
+        RuntimeProviderChange::PurgePending,
+        "nothing was read, so nothing proves the old verdict is gone"
+    );
+    assert_eq!(
+        h2.engine.flush_runtime_provider_purge().unwrap(),
+        RuntimeProviderChange::PurgePending
+    );
+    heal_disk(&h2, &kept); // the disk recovers still holding the old verdict
+    assert_eq!(
+        h2.engine.flush_runtime_provider_purge().unwrap(),
+        RuntimeProviderChange::Durable
+    );
+    assert!(!saved(&h2).contains("\"same\""), "the write replaced it");
+    // (b) a restart after that completes does not replay the old verdict
+    assert!(restart_calls_the_fresh_provider(&h2).await);
+}
+
+/// A missing file keeps today's behaviour: nothing is owed, the removal is `Durable`, and nothing was written.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_missing_state_file_at_start_keeps_a_removal_durable() {
+    let h = run(true, None).await;
+    assert!(!h.dedup_file().exists());
+    register(&h, "p1", &[("m1", true)], &Fake::new("same"));
+    assert_eq!(
+        h.engine.remove_runtime_provider("p1").unwrap(),
+        RuntimeProviderChange::Durable
+    );
+    assert_eq!(dedup_warnings(&h), 0);
+}
+
+/// A corrupt file is reported as today and is not fatal; the engine runs and the next persist replaces the corrupt
+/// bytes with valid state (it cannot bring back anything: nothing was read from it).
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_corrupt_state_file_is_reported_not_fatal_and_is_rewritten() {
+    let (h1, _) = with_persisted_verdict().await;
+    let h2 = unstarted_after(&h1).await;
+    std::fs::write(h2.dedup_file(), "{ not json").unwrap();
+    h2.engine.send(EngineCommand::Start).await;
+    h2.wait_for_state(|s| s.statuses.len() == 2).await;
+    h2.settle().await;
+    assert_eq!(dedup_warnings(&h2), 1, "reported once, as before");
+    register(&h2, "p1", &[("m1", true)], &Fake::new("same"));
+    assert_eq!(
+        h2.engine.remove_runtime_provider("p1").unwrap(),
+        RuntimeProviderChange::Durable,
+        "Start already replaced the corrupt file"
+    );
+    let text = saved(&h2);
+    assert!(serde_json::from_str::<serde_json::Value>(&text).is_ok());
+    assert!(!text.contains("\"same\""));
+    assert!(restart_calls_the_fresh_provider(&h2).await);
+}

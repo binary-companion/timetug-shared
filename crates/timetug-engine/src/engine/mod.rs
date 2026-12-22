@@ -748,8 +748,10 @@ impl Engine {
                 &format!("ledger loaded with {keys} keys"),
             );
             self.persist_ledger(&mut inner);
-            let dedup = self.dedup_store.load();
-            inner.last_saved_dedup_state = Some(dedup.clone());
+            // A file that exists but could not be read leaves the baseline unknown, so the first persist really
+            // writes and `Durable` never rests on a state the disk may not hold.
+            let (dedup, known) = self.dedup_store.load_checked();
+            inner.last_saved_dedup_state = known.then(|| dedup.clone());
             // await point (Engine.swift:196): `store.load` is synchronous in Rust.
             self.store.load(dedup);
             // Providers removed or replaced before `Start` could not purge what was not loaded yet.
