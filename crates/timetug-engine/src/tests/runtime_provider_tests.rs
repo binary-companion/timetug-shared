@@ -1073,6 +1073,8 @@ async fn a_removal_before_start_is_pending_until_start_has_written_the_purge() {
 }
 
 /// Makes the dedup file readable but every write fail (its directory is read-only); returns the permissions to restore.
+/// Unix only: the behaviour under test (a failed write at `Start`) does not depend on the platform.
+#[cfg(unix)]
 fn lock_directory(h: &EngineHarness) -> std::fs::Permissions {
     use std::os::unix::fs::PermissionsExt;
     let directory = h.dedup_file().parent().unwrap().to_path_buf();
