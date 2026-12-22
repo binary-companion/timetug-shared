@@ -1731,21 +1731,31 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func currentSummary()  -> EngineStateSummary
     
     /**
+     * Retries the write of a pending purge and reports what the disk holds: `durable` only when the saved state
+     * equals the purged state. After `stop` it never writes and reports whether the last write caught up.
+     */
+    func flushRuntimeProviderPurge() throws  -> RuntimeProviderChange
+    
+    /**
      * Adds a provider instance to a runtime-provider engine. Throws `RuntimeProviderError.Duplicate` for an
      * identifier that is registered already. Never calls `callback`.
      */
     func registerRuntimeProvider(provider: RuntimeProviderRegistration, callback: LocalDecisionProvider) throws 
     
     /**
-     * Removes a provider instance. A selection of it is cleared and its in-flight work is cancelled.
+     * Removes a provider instance. A selection of it is cleared and its in-flight work is cancelled. The result says
+     * whether the persisted verdicts are gone (`durable`) or the write is still owed (`purgePending`: a failed write,
+     * or the engine has not started); a thrown error means nothing changed, including `stopped`.
      */
-    func removeRuntimeProvider(providerId: String) throws 
+    func removeRuntimeProvider(providerId: String) throws  -> RuntimeProviderChange
     
     /**
      * Replaces a provider instance; its revision must be greater than the registered one. In-flight work for the
-     * selected model is cancelled and its late answers are discarded.
+     * selected model is cancelled and its late answers are discarded. The result says whether the old instance's
+     * persisted verdicts are gone (`durable`) or the write is still owed (`purgePending`: call
+     * `flushRuntimeProviderPurge`); a thrown error means nothing changed, including `stopped`.
      */
-    func replaceRuntimeProvider(provider: RuntimeProviderRegistration, callback: LocalDecisionProvider) throws 
+    func replaceRuntimeProvider(provider: RuntimeProviderRegistration, callback: LocalDecisionProvider) throws  -> RuntimeProviderChange
     
     /**
      * What is registered and selected now (no callbacks, no evidence).
@@ -1984,6 +1994,19 @@ open func currentSummary() -> EngineStateSummary  {
 }
     
     /**
+     * Retries the write of a pending purge and reports what the disk holds: `durable` only when the saved state
+     * equals the purged state. After `stop` it never writes and reports whether the last write caught up.
+     */
+open func flushRuntimeProviderPurge()throws  -> RuntimeProviderChange  {
+    return try  FfiConverterTypeRuntimeProviderChange_lift(try rustCallWithError(FfiConverterTypeRuntimeProviderError_lift) {
+        uniffiCallStatus in
+    uniffi_timetug_engine_ffi_fn_method_engine_flush_runtime_provider_purge(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Adds a provider instance to a runtime-provider engine. Throws `RuntimeProviderError.Duplicate` for an
      * identifier that is registered already. Never calls `callback`.
      */
@@ -1998,29 +2021,35 @@ open func registerRuntimeProvider(provider: RuntimeProviderRegistration, callbac
 }
     
     /**
-     * Removes a provider instance. A selection of it is cleared and its in-flight work is cancelled.
+     * Removes a provider instance. A selection of it is cleared and its in-flight work is cancelled. The result says
+     * whether the persisted verdicts are gone (`durable`) or the write is still owed (`purgePending`: a failed write,
+     * or the engine has not started); a thrown error means nothing changed, including `stopped`.
      */
-open func removeRuntimeProvider(providerId: String)throws   {try rustCallWithError(FfiConverterTypeRuntimeProviderError_lift) {
+open func removeRuntimeProvider(providerId: String)throws  -> RuntimeProviderChange  {
+    return try  FfiConverterTypeRuntimeProviderChange_lift(try rustCallWithError(FfiConverterTypeRuntimeProviderError_lift) {
         uniffiCallStatus in
     uniffi_timetug_engine_ffi_fn_method_engine_remove_runtime_provider(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(providerId),uniffiCallStatus
     )
-}
+})
 }
     
     /**
      * Replaces a provider instance; its revision must be greater than the registered one. In-flight work for the
-     * selected model is cancelled and its late answers are discarded.
+     * selected model is cancelled and its late answers are discarded. The result says whether the old instance's
+     * persisted verdicts are gone (`durable`) or the write is still owed (`purgePending`: call
+     * `flushRuntimeProviderPurge`); a thrown error means nothing changed, including `stopped`.
      */
-open func replaceRuntimeProvider(provider: RuntimeProviderRegistration, callback: LocalDecisionProvider)throws   {try rustCallWithError(FfiConverterTypeRuntimeProviderError_lift) {
+open func replaceRuntimeProvider(provider: RuntimeProviderRegistration, callback: LocalDecisionProvider)throws  -> RuntimeProviderChange  {
+    return try  FfiConverterTypeRuntimeProviderChange_lift(try rustCallWithError(FfiConverterTypeRuntimeProviderError_lift) {
         uniffiCallStatus in
     uniffi_timetug_engine_ffi_fn_method_engine_replace_runtime_provider(
             self.uniffiCloneHandle(),
         FfiConverterTypeRuntimeProviderRegistration_lower(provider),
         FfiConverterTypeLocalDecisionProvider_lower(callback),uniffiCallStatus
     )
-}
+})
 }
     
     /**
@@ -14032,6 +14061,84 @@ public func FfiConverterTypeRuleEnd_lower(_ value: RuleEnd) -> RustBuffer {
 
 
 /**
+ * What a successful removal, replacement or flush says about the persisted verdicts of the provider. The registry
+ * change is always complete; only the disk is in question.
+ */
+
+public enum RuntimeProviderChange: Equatable, Hashable {
+    
+    /**
+     * The persisted state was written (or already matched) after the purge: a restart cannot replay the removed
+     * instance's verdicts.
+     */
+    case durable
+    /**
+     * The purge is done in memory (or remembered, before `start`) but the disk may still hold the old verdicts.
+     * Call `flushRuntimeProviderPurge` until it returns `durable`.
+     */
+    case purgePending
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension RuntimeProviderChange: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRuntimeProviderChange: FfiConverterRustBuffer {
+    typealias SwiftType = RuntimeProviderChange
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RuntimeProviderChange {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .durable
+        
+        case 2: return .purgePending
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: RuntimeProviderChange, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .durable:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .purgePending:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRuntimeProviderChange_lift(_ buf: RustBuffer) throws -> RuntimeProviderChange {
+    return try FfiConverterTypeRuntimeProviderChange.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRuntimeProviderChange_lower(_ value: RuntimeProviderChange) -> RustBuffer {
+    return FfiConverterTypeRuntimeProviderChange.lower(value)
+}
+
+
+
+/**
  * Why a runtime provider operation was refused. A refused operation changes nothing.
  */
 public 
@@ -14071,6 +14178,10 @@ enum RuntimeProviderError: Swift.Error, Equatable, Hashable, Foundation.Localize
      * The engine was not built with `newWithRuntimeProviders`.
      */
     case NotRuntimeEngine
+    /**
+     * The engine was stopped; removing or replacing a provider is refused and changes nothing.
+     */
+    case Stopped
 
     
 
@@ -14108,6 +14219,7 @@ public struct FfiConverterTypeRuntimeProviderError: FfiConverterRustBuffer {
         case 6: return .RemoteNotSupported
         case 7: return .Unsupported
         case 8: return .NotRuntimeEngine
+        case 9: return .Stopped
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -14150,6 +14262,10 @@ public struct FfiConverterTypeRuntimeProviderError: FfiConverterRustBuffer {
         
         case .NotRuntimeEngine:
             writeInt(&buf, Int32(8))
+        
+        
+        case .Stopped:
+            writeInt(&buf, Int32(9))
         
         }
     }
@@ -17716,13 +17832,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_timetug_engine_ffi_checksum_method_engine_current_summary() != 40265) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_flush_runtime_provider_purge() != 43043) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_timetug_engine_ffi_checksum_method_engine_register_runtime_provider() != 53885) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_timetug_engine_ffi_checksum_method_engine_remove_runtime_provider() != 46876) {
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_remove_runtime_provider() != 33618) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_timetug_engine_ffi_checksum_method_engine_replace_runtime_provider() != 20092) {
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_replace_runtime_provider() != 38820) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_timetug_engine_ffi_checksum_method_engine_runtime_provider_snapshot() != 19902) {

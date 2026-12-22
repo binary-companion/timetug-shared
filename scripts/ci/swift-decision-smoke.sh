@@ -115,7 +115,7 @@ for t in legacyConstruction typedConstruction bridgeConstruction bridgeRoundTrip
          bridgeQueuedWorkWithoutTheGuardGeneratesButIsDiscarded bridgeBlockingProviderDoesNotStallTheEngine \
          bridgeNeverReturningProviderIsShutDownWithoutWaiting bridgeHandlesDrain \
          runtimeProviderRoundTrip runtimeProviderNoSendBeforeOptIn runtimeProviderRemovalCancelsAndDiscardsLateAnswers \
-         runtimeProviderErrorsAreThrown; do
+         runtimeProviderErrorsAreThrown runtimeProviderRemovalReportsDurability; do
   grep -Eq "Test $t\(.*\) (with [0-9]+ test cases )?passed" "$log" || fail "expected test did not pass: $t"
 done
 grep -Eq 'Test bridgeHandlesDrain.*(skipped|disabled)' "$log" && fail "bridgeHandlesDrain was skipped"

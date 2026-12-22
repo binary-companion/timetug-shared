@@ -941,8 +941,8 @@ mod runtime_providers {
     use super::*;
     use crate::host::local_decision::{LocalDecisionProvider, LocalDecisionRequest};
     use crate::host::runtime_providers::{
-        RuntimeModelRegistration, RuntimeProviderError, RuntimeProviderRegistration,
-        RuntimeSelection,
+        RuntimeModelRegistration, RuntimeProviderChange, RuntimeProviderError,
+        RuntimeProviderRegistration, RuntimeSelection,
     };
 
     struct Counting(AtomicUsize);
@@ -1031,6 +1031,58 @@ mod runtime_providers {
                 .unwrap()
                 .providers
                 .is_empty()
+        );
+        engine.shutdown();
+    }
+
+    #[test]
+    fn removal_and_replacement_report_the_disk_and_a_stopped_engine_refuses_them() {
+        let (engine, _dir) = runtime_engine("runtime-durable");
+        let callback = Arc::new(Counting(AtomicUsize::new(0)));
+        // Before start nothing is loaded: pending, and a flush says so.
+        engine
+            .register_runtime_provider(registration("p1", 0, true), callback.clone())
+            .unwrap();
+        assert_eq!(
+            engine.remove_runtime_provider("p1".into()),
+            Ok(RuntimeProviderChange::PurgePending)
+        );
+        assert_eq!(
+            engine.flush_runtime_provider_purge(),
+            Ok(RuntimeProviderChange::PurgePending)
+        );
+        block_on(engine.start());
+        assert_eq!(
+            engine.flush_runtime_provider_purge(),
+            Ok(RuntimeProviderChange::Durable)
+        );
+        engine
+            .register_runtime_provider(registration("p2", 0, true), callback.clone())
+            .unwrap();
+        assert_eq!(
+            engine.replace_runtime_provider(registration("p2", 1, true), callback.clone()),
+            Ok(RuntimeProviderChange::Durable)
+        );
+        assert_eq!(
+            engine.remove_runtime_provider("p2".into()),
+            Ok(RuntimeProviderChange::Durable)
+        );
+        // Refusals change nothing.
+        engine
+            .register_runtime_provider(registration("p3", 0, true), callback.clone())
+            .unwrap();
+        engine.shutdown();
+        assert_eq!(
+            engine.remove_runtime_provider("p3".into()),
+            Err(RuntimeProviderError::Stopped)
+        );
+        assert_eq!(
+            engine.replace_runtime_provider(registration("p3", 1, true), callback.clone()),
+            Err(RuntimeProviderError::Stopped)
+        );
+        assert_eq!(
+            engine.runtime_provider_snapshot().unwrap().providers.len(),
+            1
         );
         engine.shutdown();
     }

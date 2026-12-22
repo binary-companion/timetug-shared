@@ -452,7 +452,7 @@ private func runtimeEngine(_ dir: URL, _ old: CountingGenerator, enabled: Bool =
         try #require(await waitUntil("started") { slow.seen.get().count == 1 })
         try e.registerRuntimeProvider(provider: runtimeRegistration("fast"), callback: fast)
         #expect(slow.cancelled.get() == 0, "adding another provider must not cancel the selected one's work")
-        try e.removeRuntimeProvider(providerId: "slow")
+        _ = try e.removeRuntimeProvider(providerId: "slow")
         #expect(await waitUntil("cancel and hostile return") { slow.cancelled.get() == 1 && slow.returned.get() == 1 })
         #expect(e.currentEvents().count == 2); #expect(!persisted(dir))
         try e.selectRuntimeModel(providerId: "fast", modelId: "m1")
@@ -471,5 +471,23 @@ private func runtimeEngine(_ dir: URL, _ old: CountingGenerator, enabled: Bool =
         #expect(throws: RuntimeProviderError.StaleRevision) { try e.replaceRuntimeProvider(provider: runtimeRegistration("p1"), callback: p) }
         #expect(throws: RuntimeProviderError.UnknownModel) { try e.selectRuntimeModel(providerId: "p1", modelId: "zz") }
         #expect(p.seen.get().isEmpty)
+    }
+
+    // The durable outcome crosses the boundary: a healthy removal and replacement are `.durable`, a flush agrees, and a
+    // stopped engine refuses both with `.Stopped` and changes nothing.
+    @Test func runtimeProviderRemovalReportsDurability() async throws {
+        let dir = temporaryDirectory("runtime-durable"), old = CountingGenerator()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let e = try await runtimeEngine(dir, old, enabled: false); defer { e.shutdown() }
+        let p = LocalFake("same")
+        try e.registerRuntimeProvider(provider: runtimeRegistration("p1"), callback: p)
+        #expect(try e.replaceRuntimeProvider(provider: runtimeRegistration("p1", revision: 1), callback: p) == .durable)
+        #expect(try e.removeRuntimeProvider(providerId: "p1") == .durable)
+        #expect(try e.flushRuntimeProviderPurge() == .durable)
+        try e.registerRuntimeProvider(provider: runtimeRegistration("p2"), callback: p)
+        e.shutdown()
+        #expect(throws: RuntimeProviderError.Stopped) { try e.removeRuntimeProvider(providerId: "p2") }
+        #expect(throws: RuntimeProviderError.Stopped) { try e.replaceRuntimeProvider(provider: runtimeRegistration("p2", revision: 1), callback: p) }
+        #expect(try e.runtimeProviderSnapshot().providers.count == 1)
     }
 }

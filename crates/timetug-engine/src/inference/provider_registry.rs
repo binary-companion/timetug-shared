@@ -101,6 +101,23 @@ pub enum RuntimeProviderError {
     Unsupported,
     /// The engine was not built with `new_with_runtime_providers`.
     NotRuntimeEngine,
+    /// The engine was stopped. `remove_runtime_provider` and `replace_runtime_provider` are refused (nothing changes):
+    /// a stopped engine never writes again, so it could not make their purge durable.
+    Stopped,
+}
+
+/// What a successful `remove_runtime_provider`, `replace_runtime_provider` or `flush_runtime_provider_purge` can say
+/// about the persisted verdicts of the provider. The registry change itself is always complete; only the disk is in
+/// question. An `Err` means nothing changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeProviderChange {
+    /// The persisted dedup state was written (or already matched) after the purge: a restart cannot replay the removed
+    /// instance's verdicts.
+    Durable,
+    /// The in-memory purge is done (or, before `Start`, remembered) but the disk may still hold the old verdicts: the
+    /// write failed, or the engine has not started. A restart could replay them until a later
+    /// `flush_runtime_provider_purge` returns `Durable`.
+    PurgePending,
 }
 
 /// The eligible selection at one instant, with what a pass needs to send and to recognise itself later.

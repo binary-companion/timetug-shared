@@ -960,8 +960,20 @@ try engine.updateRuntimeModelAvailability(providerId: "com.example.model", model
   Nothing is selected by default and registering, selecting or an availability update never switches inference on. A supported
   model that is unavailable stays registered; when the host reports it available the same engine uses it (no reconstruction).
 - Also `replaceRuntimeProvider` (the `revision` must be greater; a new revision is a new cache identity), `removeRuntimeProvider`,
-  `clearRuntimeSelection` and `runtimeProviderSnapshot`. Errors are `RuntimeProviderError`. None of them calls the provider,
+  `flushRuntimeProviderPurge`, `clearRuntimeSelection` and `runtimeProviderSnapshot`. Errors are `RuntimeProviderError`. None of them calls the provider,
   builds evidence or carries credentials; an availability update is a bool.
+- `replaceRuntimeProvider`, `removeRuntimeProvider` and `flushRuntimeProviderPurge` return a `RuntimeProviderChange`. The registry
+  change is always complete when one returns; the value says only whether the removed or replaced instance's persisted verdicts
+  are gone from disk. `durable`: the saved state was written (or already matched) after the purge, so a restart cannot replay
+  them. `purgePending`: the write failed, or the engine has not started (`start` applies it and writes), so the old verdict may
+  still be on disk and a fresh registration of the same provider, model and revision after a restart could read it. A thrown
+  error means nothing changed; `RuntimeProviderError.Stopped` is thrown for a removal or replacement after `shutdown`.
+  Host handling of `purgePending`: call `flushRuntimeProviderPurge` (after `start`, with backoff, and before quitting) until it
+  returns `durable`. Quitting calls `shutdown`, which makes one last write; a stopped engine never writes again, so if the flush
+  after `shutdown` is still `purgePending`, the next process must register that provider with a `revision` greater than any it
+  used before (kept in the host's own durable counter): revision 0 is the published identity and a higher revision is a
+  different cache identity. `durable` after a `shutdown` means the last write covered it. Registering and removing never touch
+  consent.
 - No send and no cache read unless the selected model is registered, available, on device, supports the decision and inference
   is on. Losing that (removal, replacement, deselection, unavailability, a new selection) cancels the affected request and
   discards its late answer, even if the same model comes back; changes to other providers do not cancel anything. Verdicts are

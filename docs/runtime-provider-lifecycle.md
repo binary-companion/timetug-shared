@@ -65,23 +65,32 @@ The legacy constructors (`Engine::new`, `new_for_typed_probe`, `new_with_local_d
   above (this is the intended 3.2.0 compatibility: a host that registers the same configuration after a restart reads
   its persisted verdicts). Registering an id that was registered before in this lifetime and removed since creates a new
   instance, whose engine id also carries an unguessable per-process tag plus a counter. Removal therefore never lets the
-  re-registered instance (even with the same provider id, model id and revision) read the old instance's verdicts, in
-  memory or persisted, and because the tag is random per process, a counter that restarts with the engine cannot alias a
-  verdict a previous lifetime persisted. A `replace` keeps its instance. Past 1024 distinct provider ids in one lifetime
+  re-registered instance (even with the same provider id, model id and revision) read the old instance's verdicts in
+  memory, and (see "Durable purge" below) not from disk once the removal was `Durable`. Because the tag is random per
+  process, a counter that restarts with the engine cannot alias a verdict a previous lifetime persisted. A `replace` keeps its instance. Past 1024 distinct provider ids in one lifetime
   every further new id is treated as a re-registration (safe: it only costs cache reuse). Host responsibility: a changed
   configuration or backend that keeps its ids across an engine restart must bump `revision`; the engine cannot tell
   that apart from the same configuration.
 - **Durable purge on removal.** `remove_runtime_provider` and `replace_runtime_provider` also drop the cached typed
-  verdicts of that provider id from the store, for every model, revision and instance tag, and the engine saves the
-  smaller state at once. A first instance that was removed can therefore not regain its persisted verdict after a
-  restart and a fresh registration of the same provider, model and revision. Only that provider's typed entries go:
-  other providers and legacy entries stay. The purge runs after the registry changed and takes the engine lock, then
-  the store's lock (no registry lock): a pass that answered under the removed instance is either refused by the epoch
-  check under the store's lock or recorded before the purge and dropped by it. A removal or replacement before `Start`
-  is remembered and applied when `Start` loads the persisted state. The persisted format is unchanged (entries are only
-  deleted). If the write fails, the in-memory cache is already purged and the next successful dedup save carries it; a
-  process that dies before that save, with a failed disk, leaves the old verdict on disk. A removed and re-registered
-  unchanged configuration is judged again once (safe, not a regression of the never-removed case).
+  verdicts of that provider id from the store, for every model, revision and instance tag, and save the smaller state at
+  once. Only that provider's typed entries go: other providers and legacy entries stay. The operation takes the engine
+  lock before it changes the registry, then the store's lock inside the purge (the registry's leaf mutex is never held
+  across either): a pass that answered under the removed instance is either refused by the epoch check under the store's
+  lock or recorded before the purge and dropped by it. The persisted format is unchanged (entries are only deleted).
+  Whether the disk caught up is reported, not assumed: both return `RuntimeProviderChange`. `Durable` means the persisted
+  dedup state was written, or already equalled the purged state, so a restart cannot replay the removed instance's
+  verdicts. `PurgePending` means the registry change is complete and the in-memory cache purged but the disk may still
+  hold the old verdicts: the write failed, or the engine has not started (a removal before `Start` is remembered and
+  `Start` applies it after loading, then writes). `Err` still means nothing changed. `flush_runtime_provider_purge`
+  retries the write and answers from the actual saved state (`Durable` only when saved equals purged; before `Start`
+  it is `PurgePending` while a removal is remembered). Any later successful dedup save also catches the disk up, and
+  `Stop` makes one last attempt. After `Stop` the engine never writes again (it must not overwrite what a newer engine
+  saved), so `remove_runtime_provider` and `replace_runtime_provider` are refused with `Stopped` and change nothing, and
+  a flush only reports whether the earlier writes covered the purge. Host handling: on `PurgePending`, flush with backoff
+  and before quitting; if a flush after `Stop` is still `PurgePending`, the next process must register that provider
+  with a `revision` greater than any it used before, from a counter the host keeps durably (revision 0 is the published
+  identity; a higher revision is a different cache identity). A removed and re-registered unchanged configuration is
+  judged again once (safe, not a regression of the never-removed case).
 - **Final write.** The adjudicator re-checks the epoch after every await, but the store records verdicts later, under
   its own lock. `DuplicateAdjudicator::lifecycle_epoch` (additive, default 0) lets the store read the epoch under that
   same lock, in the existing order (store lock, then the registry's leaf mutex, no `.await` held), when the pass starts
@@ -98,12 +107,16 @@ The legacy constructors (`Engine::new`, `new_for_typed_probe`, `new_with_local_d
 - **Engine reaction.** After a change that affects the selection's eligibility the engine, outside every lock the
   registry holds, re-snapshots through the store (pending requests are re-keyed to the new engine id), republishes the
   inference status and, when inference is on, schedules resolution.
-- **Lock order.** `CalendarStore` state lock, then the registry's leaf mutex. The registry never calls the store, the
+- **Lock order.** The engine lock, then `CalendarStore`'s state lock, then the registry's leaf mutex (the engine takes the
+  registry's leaf mutex directly only for a call that returns at once, never across a store call or a host callback).
+  `remove_runtime_provider` and `replace_runtime_provider` hold the engine lock across the registry change, the purge and
+  the re-resolution, so `Stop` cannot slip in between.
+  Within the store the order is unchanged: its state lock, then the registry's leaf mutex. The registry never calls the store, the
   engine or a host callback while holding its mutex.
 
 ## Compatibility
 
-Additive only: new Rust items, new UniFFI records, one new error enum, one constructor and the new object methods.
+Additive only: new Rust items, new UniFFI records and one new outcome enum (`RuntimeProviderChange`), one new error enum, one constructor and the new object methods.
 `include/timetug_engine.h` and the `tt_engine_*` C ABI are untouched. The `compat`, `compat-swift` and `compat-dotnet`
 jobs are the gate; the generated Swift and Kotlin sources are regenerated and committed.
 

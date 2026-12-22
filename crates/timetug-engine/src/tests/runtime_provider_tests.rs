@@ -15,7 +15,7 @@ use crate::command::EngineCommand;
 use crate::engine::Engine;
 use crate::inference::local_decision::{LocalDecisionProvider, LocalDecisionRequest};
 use crate::inference::provider_registry::{
-    RuntimeModel, RuntimeProvider, RuntimeProviderError, RuntimeSelection,
+    RuntimeModel, RuntimeProvider, RuntimeProviderChange, RuntimeProviderError, RuntimeSelection,
 };
 use crate::inference::text_generator::TextGenerator;
 
@@ -292,14 +292,17 @@ async fn removal_replacement_and_deselection_cancel_in_flight_work_and_discard_l
         h.wait_until("the suspended request", || gate.is_waiting_now())
             .await;
         match action {
-            "remove" => h.engine.remove_runtime_provider("p1").unwrap(),
-            "replace" => h
-                .engine
-                .replace_runtime_provider(
-                    provider("p1", 1, &[("m1", true), ("m2", true)]),
-                    replacement.clone(),
-                )
-                .unwrap(),
+            "remove" => {
+                h.engine.remove_runtime_provider("p1").unwrap();
+            }
+            "replace" => {
+                h.engine
+                    .replace_runtime_provider(
+                        provider("p1", 1, &[("m1", true), ("m2", true)]),
+                        replacement.clone(),
+                    )
+                    .unwrap();
+            }
             "clear" => h.engine.clear_runtime_selection().unwrap(),
             _ => h.engine.select_runtime_model("p1", "m2").unwrap(),
         }
@@ -869,4 +872,256 @@ async fn a_removal_before_start_purges_the_persisted_verdict_when_it_loads() {
     h2.wait_for_state(|s| s.statuses.len() == 2).await;
     h2.settle().await;
     assert!(!saved(&h2).contains("\"same\""), "purged at load");
+}
+
+// ---- Durability of a removal (Durable / PurgePending, flush, Stop, before Start) ----
+
+/// A first instance with a persisted verdict "same" for `p1`/`m1`, on a running engine over `look_alikes(2)`.
+async fn with_persisted_verdict() -> (EngineHarness, String) {
+    let h = run(true, None).await;
+    let old = Fake::new("same");
+    register(&h, "p1", &[("m1", true)], &old);
+    h.engine.select_runtime_model("p1", "m1").unwrap();
+    h.wait_for_state(|s| s.events.len() == 1).await;
+    h.settle().await;
+    let kept = saved(&h);
+    assert!(kept.contains("\"same\""), "the old verdict is persisted");
+    (h, kept)
+}
+
+/// Makes every write of the dedup file fail: a directory sits where the file goes.
+fn break_disk(h: &EngineHarness) {
+    let file = h.dedup_file();
+    let _ = std::fs::remove_file(&file);
+    std::fs::create_dir(&file).unwrap();
+}
+
+/// The disk recovers, holding `content` (what an earlier successful write left).
+fn heal_disk(h: &EngineHarness, content: &str) {
+    let file = h.dedup_file();
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::write(&file, content).unwrap();
+}
+
+/// A fresh engine on the same data directory registers the same ids with a different provider and selects it; true
+/// when that provider was really called (the removed instance's verdict was not replayed).
+async fn restart_calls_the_fresh_provider(previous: &EngineHarness) -> bool {
+    let h2 = restart(previous).await;
+    let fresh = Fake::new("different");
+    register(&h2, "p1", &[("m1", true)], &fresh);
+    h2.engine.select_runtime_model("p1", "m1").unwrap();
+    h2.wait_for_state(|s| !s.events.is_empty()).await;
+    h2.settle().await;
+    fresh.requests() == 1
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_healthy_removal_is_durable_and_a_restart_calls_the_fresh_provider() {
+    let (h, _) = with_persisted_verdict().await;
+    assert_eq!(
+        h.engine.remove_runtime_provider("p1").unwrap(),
+        RuntimeProviderChange::Durable
+    );
+    assert!(!saved(&h).contains("\"same\""));
+    assert_eq!(
+        h.engine.flush_runtime_provider_purge().unwrap(),
+        RuntimeProviderChange::Durable
+    );
+    assert!(restart_calls_the_fresh_provider(&h).await);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_healthy_replacement_is_durable_and_purges() {
+    let (h, _) = with_persisted_verdict().await;
+    let next = Fake::new("different");
+    assert_eq!(
+        h.engine
+            .replace_runtime_provider(provider("p1", 1, &[("m1", true)]), next)
+            .unwrap(),
+        RuntimeProviderChange::Durable
+    );
+    assert!(!saved(&h).contains("\"same\""));
+    assert!(restart_calls_the_fresh_provider(&h).await);
+}
+
+/// A failed write is `PurgePending`, never `Durable`: the registry change is complete (live no-vote, selection cleared,
+/// in-memory purge) and a plain `Err` is not used for a partly applied change.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_failed_save_is_pending_not_durable_and_a_later_flush_makes_it_durable() {
+    let (h, kept) = with_persisted_verdict().await;
+    break_disk(&h);
+    let removed = h.engine.remove_runtime_provider("p1").unwrap();
+    assert_eq!(removed, RuntimeProviderChange::PurgePending);
+    let snapshot = h.engine.runtime_provider_snapshot().unwrap();
+    assert!(snapshot.providers.is_empty() && snapshot.selection.is_none());
+    assert_eq!(h.engine.current_state().events.len(), 2, "purged in memory");
+    // Still failing: the flush says so and does not claim success.
+    assert_eq!(
+        h.engine.flush_runtime_provider_purge().unwrap(),
+        RuntimeProviderChange::PurgePending
+    );
+    heal_disk(&h, &kept);
+    assert_eq!(
+        h.engine.flush_runtime_provider_purge().unwrap(),
+        RuntimeProviderChange::Durable
+    );
+    assert!(!saved(&h).contains("\"same\""));
+    assert!(restart_calls_the_fresh_provider(&h).await);
+}
+
+/// The reviewer's probe 1: a failed write, then an orderly Stop and a restart, is never acknowledged `Durable`.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_failed_save_followed_by_stop_is_never_acknowledged_durable() {
+    let (h, kept) = with_persisted_verdict().await;
+    break_disk(&h);
+    assert_eq!(
+        h.engine.remove_runtime_provider("p1").unwrap(),
+        RuntimeProviderChange::PurgePending
+    );
+    h.engine.send(EngineCommand::Stop).await;
+    // The final write failed too; the disk recovers but a stopped engine never writes again.
+    heal_disk(&h, &kept);
+    assert_eq!(
+        h.engine.flush_runtime_provider_purge().unwrap(),
+        RuntimeProviderChange::PurgePending,
+        "a stopped engine cannot make the purge durable and must not say it did"
+    );
+    assert!(saved(&h).contains("\"same\""), "nothing was written");
+}
+
+/// Stop tries a final write: when the disk recovered before Stop, the pending purge becomes durable.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn stop_makes_a_pending_purge_durable_when_the_disk_has_recovered() {
+    let (h, kept) = with_persisted_verdict().await;
+    break_disk(&h);
+    assert_eq!(
+        h.engine.remove_runtime_provider("p1").unwrap(),
+        RuntimeProviderChange::PurgePending
+    );
+    heal_disk(&h, &kept);
+    h.engine.send(EngineCommand::Stop).await;
+    assert!(!saved(&h).contains("\"same\""), "the final write landed");
+    assert_eq!(
+        h.engine.flush_runtime_provider_purge().unwrap(),
+        RuntimeProviderChange::Durable
+    );
+    assert!(restart_calls_the_fresh_provider(&h).await);
+}
+
+/// After Stop a removal or replacement is refused with no change at all.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn removal_and_replacement_after_stop_are_refused_without_effect() {
+    let (h, _) = with_persisted_verdict().await;
+    h.engine.send(EngineCommand::Stop).await;
+    let before = h.engine.runtime_provider_snapshot().unwrap();
+    assert_eq!(
+        h.engine.remove_runtime_provider("p1"),
+        Err(RuntimeProviderError::Stopped)
+    );
+    assert_eq!(
+        h.engine
+            .replace_runtime_provider(provider("p1", 1, &[("m1", true)]), Fake::new("x")),
+        Err(RuntimeProviderError::Stopped)
+    );
+    assert_eq!(h.engine.runtime_provider_snapshot().unwrap(), before);
+    assert!(saved(&h).contains("\"same\""), "nothing was purged");
+    assert_eq!(
+        h.engine.flush_runtime_provider_purge().unwrap(),
+        RuntimeProviderChange::Durable,
+        "nothing is owed: the refused calls changed nothing"
+    );
+}
+
+/// A second engine on the previous one's data directory that has not been started.
+async fn unstarted_after(previous: &EngineHarness) -> EngineHarness {
+    previous.engine.send(EngineCommand::Stop).await;
+    EngineHarness::with(HarnessOptions {
+        runtime_providers: true,
+        inference_enabled: true,
+        directory: Some(previous.directory.clone()),
+        accounts: look_alikes(2),
+        ..HarnessOptions::default()
+    })
+    .await
+}
+
+/// Before `Start` nothing is loaded, so a removal is `PurgePending` and so is a flush, until `Start` has loaded and
+/// written the purged state.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_removal_before_start_is_pending_until_start_has_written_the_purge() {
+    let (h1, _) = with_persisted_verdict().await;
+    let h2 = unstarted_after(&h1).await;
+    register(&h2, "p1", &[("m1", true)], &Fake::new("same"));
+    assert_eq!(
+        h2.engine.remove_runtime_provider("p1").unwrap(),
+        RuntimeProviderChange::PurgePending
+    );
+    assert_eq!(
+        h2.engine.flush_runtime_provider_purge().unwrap(),
+        RuntimeProviderChange::PurgePending
+    );
+    assert!(saved(&h2).contains("\"same\""), "nothing loaded yet");
+    h2.engine.send(EngineCommand::Start).await;
+    h2.wait_for_state(|s| s.statuses.len() == 2).await;
+    h2.settle().await;
+    assert_eq!(
+        h2.engine.flush_runtime_provider_purge().unwrap(),
+        RuntimeProviderChange::Durable
+    );
+    assert!(!saved(&h2).contains("\"same\""));
+    assert!(restart_calls_the_fresh_provider(&h2).await);
+}
+
+/// Makes the dedup file readable but every write fail (its directory is read-only); returns the permissions to restore.
+fn lock_directory(h: &EngineHarness) -> std::fs::Permissions {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = h.dedup_file().parent().unwrap().to_path_buf();
+    let original = std::fs::metadata(&directory).unwrap().permissions();
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o555)).unwrap();
+    original
+}
+
+/// A failed write at `Start` keeps the pre-start removal pending until a flush gets through.
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_failed_write_at_start_keeps_a_pre_start_removal_pending() {
+    let (h1, _) = with_persisted_verdict().await;
+    let h2 = unstarted_after(&h1).await;
+    register(&h2, "p1", &[("m1", true)], &Fake::new("same"));
+    assert_eq!(
+        h2.engine.remove_runtime_provider("p1").unwrap(),
+        RuntimeProviderChange::PurgePending
+    );
+    let original = lock_directory(&h2);
+    h2.engine.send(EngineCommand::Start).await;
+    h2.wait_for_state(|s| s.statuses.len() == 2).await;
+    h2.settle().await;
+    assert!(saved(&h2).contains("\"same\""), "Start could not write");
+    assert_eq!(
+        h2.engine.flush_runtime_provider_purge().unwrap(),
+        RuntimeProviderChange::PurgePending
+    );
+    let directory = h2.dedup_file().parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&directory, original).unwrap();
+    assert_eq!(
+        h2.engine.flush_runtime_provider_purge().unwrap(),
+        RuntimeProviderChange::Durable
+    );
+    assert!(!saved(&h2).contains("\"same\""));
+    assert!(restart_calls_the_fresh_provider(&h2).await);
+}
+
+/// The same instance that was never removed keeps the published identity across a restart (compat), and a flush on an
+/// engine with nothing owed is `Durable`.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_never_removed_instance_is_unaffected_and_has_nothing_owed() {
+    let (h, _) = with_persisted_verdict().await;
+    assert_eq!(
+        h.engine.flush_runtime_provider_purge().unwrap(),
+        RuntimeProviderChange::Durable
+    );
+    assert!(
+        !restart_calls_the_fresh_provider(&h).await,
+        "served from the persisted verdict, as in 3.2.0"
+    );
 }

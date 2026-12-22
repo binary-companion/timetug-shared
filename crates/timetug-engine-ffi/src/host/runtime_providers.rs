@@ -72,6 +72,30 @@ pub enum RuntimeProviderError {
     /// The engine was not built with `newWithRuntimeProviders`.
     #[error("the engine was not built with runtime providers")]
     NotRuntimeEngine,
+    /// The engine was stopped; removing or replacing a provider is refused and changes nothing.
+    #[error("the engine was stopped")]
+    Stopped,
+}
+
+/// What a successful removal, replacement or flush says about the persisted verdicts of the provider. The registry
+/// change is always complete; only the disk is in question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum RuntimeProviderChange {
+    /// The persisted state was written (or already matched) after the purge: a restart cannot replay the removed
+    /// instance's verdicts.
+    Durable,
+    /// The purge is done in memory (or remembered, before `start`) but the disk may still hold the old verdicts.
+    /// Call `flushRuntimeProviderPurge` until it returns `durable`.
+    PurgePending,
+}
+
+impl From<engine::RuntimeProviderChange> for RuntimeProviderChange {
+    fn from(change: engine::RuntimeProviderChange) -> RuntimeProviderChange {
+        match change {
+            engine::RuntimeProviderChange::Durable => RuntimeProviderChange::Durable,
+            engine::RuntimeProviderChange::PurgePending => RuntimeProviderChange::PurgePending,
+        }
+    }
 }
 
 impl From<engine::RuntimeProviderError> for RuntimeProviderError {
@@ -86,6 +110,7 @@ impl From<engine::RuntimeProviderError> for RuntimeProviderError {
             E::RemoteNotSupported => RuntimeProviderError::RemoteNotSupported,
             E::Unsupported => RuntimeProviderError::Unsupported,
             E::NotRuntimeEngine => RuntimeProviderError::NotRuntimeEngine,
+            E::Stopped => RuntimeProviderError::Stopped,
         }
     }
 }

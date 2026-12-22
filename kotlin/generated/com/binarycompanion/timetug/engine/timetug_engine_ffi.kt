@@ -1158,6 +1158,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_current_summary(
     ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_engine_flush_runtime_provider_purge(
+    ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_register_runtime_provider(
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_remove_runtime_provider(
@@ -1323,12 +1325,14 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_timetug_engine_ffi_fn_method_engine_current_summary(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_flush_runtime_provider_purge(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_timetug_engine_ffi_fn_method_engine_register_runtime_provider(`ptr`: Long,`provider`: RustBuffer.ByValue,`callback`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_method_engine_remove_runtime_provider(`ptr`: Long,`providerId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
+    ): RustBuffer.ByValue
     external fun uniffi_timetug_engine_ffi_fn_method_engine_replace_runtime_provider(`ptr`: Long,`provider`: RustBuffer.ByValue,`callback`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
+    ): RustBuffer.ByValue
     external fun uniffi_timetug_engine_ffi_fn_method_engine_runtime_provider_snapshot(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_timetug_engine_ffi_fn_method_engine_select_runtime_model(`ptr`: Long,`providerId`: RustBuffer.ByValue,`modelId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1727,13 +1731,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_current_summary() and 0xFFFF) != 40265) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_flush_runtime_provider_purge() and 0xFFFF) != 43043) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_register_runtime_provider() and 0xFFFF) != 53885) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_remove_runtime_provider() and 0xFFFF) != 46876) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_remove_runtime_provider() and 0xFFFF) != 33618) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_replace_runtime_provider() and 0xFFFF) != 20092) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_replace_runtime_provider() and 0xFFFF) != 38820) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_runtime_provider_snapshot() and 0xFFFF) != 19902) {
@@ -3934,21 +3941,31 @@ public interface EngineInterface {
     fun `currentSummary`(): EngineStateSummary
     
     /**
+     * Retries the write of a pending purge and reports what the disk holds: `durable` only when the saved state
+     * equals the purged state. After `stop` it never writes and reports whether the last write caught up.
+     */
+    fun `flushRuntimeProviderPurge`(): RuntimeProviderChange
+    
+    /**
      * Adds a provider instance to a runtime-provider engine. Throws `RuntimeProviderError.Duplicate` for an
      * identifier that is registered already. Never calls `callback`.
      */
     fun `registerRuntimeProvider`(`provider`: RuntimeProviderRegistration, `callback`: LocalDecisionProvider)
     
     /**
-     * Removes a provider instance. A selection of it is cleared and its in-flight work is cancelled.
+     * Removes a provider instance. A selection of it is cleared and its in-flight work is cancelled. The result says
+     * whether the persisted verdicts are gone (`durable`) or the write is still owed (`purgePending`: a failed write,
+     * or the engine has not started); a thrown error means nothing changed, including `stopped`.
      */
-    fun `removeRuntimeProvider`(`providerId`: kotlin.String)
+    fun `removeRuntimeProvider`(`providerId`: kotlin.String): RuntimeProviderChange
     
     /**
      * Replaces a provider instance; its revision must be greater than the registered one. In-flight work for the
-     * selected model is cancelled and its late answers are discarded.
+     * selected model is cancelled and its late answers are discarded. The result says whether the old instance's
+     * persisted verdicts are gone (`durable`) or the write is still owed (`purgePending`: call
+     * `flushRuntimeProviderPurge`); a thrown error means nothing changed, including `stopped`.
      */
-    fun `replaceRuntimeProvider`(`provider`: RuntimeProviderRegistration, `callback`: LocalDecisionProvider)
+    fun `replaceRuntimeProvider`(`provider`: RuntimeProviderRegistration, `callback`: LocalDecisionProvider): RuntimeProviderChange
     
     /**
      * What is registered and selected now (no callbacks, no evidence).
@@ -4212,6 +4229,24 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
+     * Retries the write of a pending purge and reports what the disk holds: `durable` only when the saved state
+     * equals the purged state. After `stop` it never writes and reports whether the last write caught up.
+     */
+    @Throws(RuntimeProviderException::class)override fun `flushRuntimeProviderPurge`(): RuntimeProviderChange {
+            return FfiConverterTypeRuntimeProviderChange.lift(
+    callWithHandle {
+    uniffiRustCallWithError(RuntimeProviderException) { _status ->
+    UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_flush_runtime_provider_purge(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Adds a provider instance to a runtime-provider engine. Throws `RuntimeProviderError.Duplicate` for an
      * identifier that is registered already. Never calls `callback`.
      */
@@ -4231,10 +4266,12 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
-     * Removes a provider instance. A selection of it is cleared and its in-flight work is cancelled.
+     * Removes a provider instance. A selection of it is cleared and its in-flight work is cancelled. The result says
+     * whether the persisted verdicts are gone (`durable`) or the write is still owed (`purgePending`: a failed write,
+     * or the engine has not started); a thrown error means nothing changed, including `stopped`.
      */
-    @Throws(RuntimeProviderException::class)override fun `removeRuntimeProvider`(`providerId`: kotlin.String)
-        = 
+    @Throws(RuntimeProviderException::class)override fun `removeRuntimeProvider`(`providerId`: kotlin.String): RuntimeProviderChange {
+            return FfiConverterTypeRuntimeProviderChange.lift(
     callWithHandle {
     uniffiRustCallWithError(RuntimeProviderException) { _status ->
     UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_remove_runtime_provider(
@@ -4243,16 +4280,19 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
         FfiConverterString.lower(`providerId`),_status)
 }
     }
-    
+    )
+    }
     
 
     
     /**
      * Replaces a provider instance; its revision must be greater than the registered one. In-flight work for the
-     * selected model is cancelled and its late answers are discarded.
+     * selected model is cancelled and its late answers are discarded. The result says whether the old instance's
+     * persisted verdicts are gone (`durable`) or the write is still owed (`purgePending`: call
+     * `flushRuntimeProviderPurge`); a thrown error means nothing changed, including `stopped`.
      */
-    @Throws(RuntimeProviderException::class)override fun `replaceRuntimeProvider`(`provider`: RuntimeProviderRegistration, `callback`: LocalDecisionProvider)
-        = 
+    @Throws(RuntimeProviderException::class)override fun `replaceRuntimeProvider`(`provider`: RuntimeProviderRegistration, `callback`: LocalDecisionProvider): RuntimeProviderChange {
+            return FfiConverterTypeRuntimeProviderChange.lift(
     callWithHandle {
     uniffiRustCallWithError(RuntimeProviderException) { _status ->
     UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_replace_runtime_provider(
@@ -4262,7 +4302,8 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
         FfiConverterTypeLocalDecisionProvider.lower(`callback`),_status)
 }
     }
-    
+    )
+    }
     
 
     
@@ -16127,6 +16168,52 @@ public object FfiConverterTypeRuleEnd : FfiConverterRustBuffer<RuleEnd>{
 
 
 
+/**
+ * What a successful removal, replacement or flush says about the persisted verdicts of the provider. The registry
+ * change is always complete; only the disk is in question.
+ */
+
+enum class RuntimeProviderChange {
+    
+    /**
+     * The persisted state was written (or already matched) after the purge: a restart cannot replay the removed
+     * instance's verdicts.
+     */
+    DURABLE,
+    /**
+     * The purge is done in memory (or remembered, before `start`) but the disk may still hold the old verdicts.
+     * Call `flushRuntimeProviderPurge` until it returns `durable`.
+     */
+    PURGE_PENDING;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRuntimeProviderChange: FfiConverterRustBuffer<RuntimeProviderChange> {
+    override fun read(buf: ByteBuffer) = try {
+        RuntimeProviderChange.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: RuntimeProviderChange) = 4UL
+
+    override fun write(value: RuntimeProviderChange, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
 
 
 /**
@@ -16206,6 +16293,15 @@ sealed class RuntimeProviderException: kotlin.Exception() {
             get() = ""
     }
     
+    /**
+     * The engine was stopped; removing or replacing a provider is refused and changes nothing.
+     */
+    class Stopped(
+        ) : RuntimeProviderException() {
+        override val message
+            get() = ""
+    }
+    
 
     
 
@@ -16233,6 +16329,7 @@ public object FfiConverterTypeRuntimeProviderError : FfiConverterRustBuffer<Runt
             6 -> RuntimeProviderException.RemoteNotSupported()
             7 -> RuntimeProviderException.Unsupported()
             8 -> RuntimeProviderException.NotRuntimeEngine()
+            9 -> RuntimeProviderException.Stopped()
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
     }
@@ -16271,6 +16368,10 @@ public object FfiConverterTypeRuntimeProviderError : FfiConverterRustBuffer<Runt
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
             )
+            is RuntimeProviderException.Stopped -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
         }
     }
 
@@ -16306,6 +16407,10 @@ public object FfiConverterTypeRuntimeProviderError : FfiConverterRustBuffer<Runt
             }
             is RuntimeProviderException.NotRuntimeEngine -> {
                 buf.putInt(8)
+                Unit
+            }
+            is RuntimeProviderException.Stopped -> {
+                buf.putInt(9)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

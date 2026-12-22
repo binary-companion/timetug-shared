@@ -48,7 +48,8 @@ use crate::host::local_decision::{
 };
 use crate::host::observer::EngineObserver;
 use crate::host::runtime_providers::{
-    RuntimeProviderError, RuntimeProviderRegistration, RuntimeProviderSnapshot,
+    RuntimeProviderChange, RuntimeProviderError, RuntimeProviderRegistration,
+    RuntimeProviderSnapshot,
 };
 use crate::host::settings_storage::{SettingsStorage, SettingsStorageAdapter};
 use crate::host::sign_in::{SignInPrompting, SignInPromptingAdapter};
@@ -664,23 +665,47 @@ impl Engine {
     }
 
     /// Replaces a provider instance; its revision must be greater than the registered one. In-flight work for the
-    /// selected model is cancelled and its late answers are discarded.
+    /// selected model is cancelled and its late answers are discarded. The result says whether the old instance's
+    /// persisted verdicts are gone (`durable`) or the write is still owed (`purgePending`: call
+    /// `flushRuntimeProviderPurge`); a thrown error means nothing changed, including `stopped`.
     pub fn replace_runtime_provider(
         &self,
         provider: RuntimeProviderRegistration,
         callback: Arc<dyn LocalDecisionProvider>,
-    ) -> Result<(), RuntimeProviderError> {
+    ) -> Result<RuntimeProviderChange, RuntimeProviderError> {
         let _runtime = self.session.handle.enter();
-        Ok(self.session.engine.replace_runtime_provider(
-            provider.into(),
-            Arc::new(LocalDecisionAdapter::new(callback)),
-        )?)
+        Ok(self
+            .session
+            .engine
+            .replace_runtime_provider(
+                provider.into(),
+                Arc::new(LocalDecisionAdapter::new(callback)),
+            )?
+            .into())
     }
 
-    /// Removes a provider instance. A selection of it is cleared and its in-flight work is cancelled.
-    pub fn remove_runtime_provider(&self, provider_id: String) -> Result<(), RuntimeProviderError> {
+    /// Removes a provider instance. A selection of it is cleared and its in-flight work is cancelled. The result says
+    /// whether the persisted verdicts are gone (`durable`) or the write is still owed (`purgePending`: a failed write,
+    /// or the engine has not started); a thrown error means nothing changed, including `stopped`.
+    pub fn remove_runtime_provider(
+        &self,
+        provider_id: String,
+    ) -> Result<RuntimeProviderChange, RuntimeProviderError> {
         let _runtime = self.session.handle.enter();
-        Ok(self.session.engine.remove_runtime_provider(&provider_id)?)
+        Ok(self
+            .session
+            .engine
+            .remove_runtime_provider(&provider_id)?
+            .into())
+    }
+
+    /// Retries the write of a pending purge and reports what the disk holds: `durable` only when the saved state
+    /// equals the purged state. After `stop` it never writes and reports whether the last write caught up.
+    pub fn flush_runtime_provider_purge(
+        &self,
+    ) -> Result<RuntimeProviderChange, RuntimeProviderError> {
+        let _runtime = self.session.handle.enter();
+        Ok(self.session.engine.flush_runtime_provider_purge()?.into())
     }
 
     /// Records whether one model can answer now. Cheap: no evidence is built and the host is not called.
