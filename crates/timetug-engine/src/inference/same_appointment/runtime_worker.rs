@@ -29,10 +29,20 @@ use crate::inference::provider_registry::{Current, ProviderRegistry};
 /// The cache identity of a verdict under the runtime registry. A provider revision above zero is folded into the
 /// provider part with a control character, which no valid identifier contains, so a replacement with a new revision
 /// never reads the old one's verdicts and revision zero is exactly the 3.2.0 identity.
-pub(crate) fn runtime_engine_id(identity: &ProviderIdentity, revision: u32) -> String {
+pub(crate) fn runtime_engine_id(
+    identity: &ProviderIdentity,
+    revision: u32,
+    instance: Option<&str>,
+) -> String {
     let mut keyed = identity.clone();
-    if revision > 0 {
-        keyed.provider_id = format!("{}\u{1f}{revision}", identity.provider_id);
+    match instance {
+        Some(instance) => {
+            keyed.provider_id = format!("{}\u{1f}{revision}\u{1e}{instance}", identity.provider_id);
+        }
+        None if revision > 0 => {
+            keyed.provider_id = format!("{}\u{1f}{revision}", identity.provider_id);
+        }
+        None => {}
     }
     engine_id_at(&keyed, super::worker::REVISION, current_fingerprint())
 }
@@ -62,7 +72,11 @@ impl RuntimeAdjudicator {
 
     fn engine_of(current: &Current) -> EngineInfo {
         EngineInfo::new(
-            runtime_engine_id(&current.identity, current.revision),
+            runtime_engine_id(
+                &current.identity,
+                current.revision,
+                current.instance.as_deref(),
+            ),
             current.identity.model_id.clone(),
             true,
         )
@@ -109,6 +123,10 @@ impl DuplicateAdjudicator for RuntimeAdjudicator {
                 reason: "no runtime provider model is selected and available".into(),
             },
         }
+    }
+
+    fn lifecycle_epoch(&self) -> u64 {
+        self.registry.epoch()
     }
 
     async fn judge(&self, requests: &[AdjudicationRequest]) -> Vec<AdjudicationVerdict> {
@@ -209,17 +227,28 @@ mod tests {
     #[test]
     fn revision_zero_is_the_published_identity_and_every_part_separates() {
         assert_eq!(
-            runtime_engine_id(&id("p", "m"), 0),
+            runtime_engine_id(&id("p", "m"), 0, None),
             engine_id(&id("p", "m"))
         );
-        let base = runtime_engine_id(&id("p", "m"), 1);
-        assert_ne!(base, runtime_engine_id(&id("p", "m"), 0));
-        assert_ne!(base, runtime_engine_id(&id("p", "m"), 2));
-        assert_ne!(base, runtime_engine_id(&id("q", "m"), 1));
-        assert_ne!(base, runtime_engine_id(&id("p", "n"), 1));
+        let base = runtime_engine_id(&id("p", "m"), 1, None);
+        assert_ne!(base, runtime_engine_id(&id("p", "m"), 0, None));
+        assert_ne!(base, runtime_engine_id(&id("p", "m"), 2, None));
+        assert_ne!(base, runtime_engine_id(&id("q", "m"), 1, None));
+        assert_ne!(base, runtime_engine_id(&id("p", "n"), 1, None));
         // A provider id cannot imitate "p at revision 1": the separator is a control character no valid id has.
-        assert_ne!(base, runtime_engine_id(&id("p1", "m"), 0));
-        assert_ne!(base, runtime_engine_id(&id("p 1", "m"), 0));
+        assert_ne!(base, runtime_engine_id(&id("p1", "m"), 0, None));
+        assert_ne!(base, runtime_engine_id(&id("p 1", "m"), 0, None));
         assert!(base.starts_with("typed:"), "stays in the typed cache class");
+    }
+
+    #[test]
+    fn a_later_instance_never_shares_an_identity_with_another_instance_or_the_published_one() {
+        let base = runtime_engine_id(&id("p", "m"), 0, None);
+        let one = runtime_engine_id(&id("p", "m"), 0, Some("aa.1"));
+        assert_ne!(base, one);
+        assert_ne!(one, runtime_engine_id(&id("p", "m"), 0, Some("aa.2")));
+        assert_ne!(one, runtime_engine_id(&id("p", "m"), 0, Some("bb.1")));
+        assert_ne!(one, runtime_engine_id(&id("p", "m"), 1, Some("aa.1")));
+        assert_ne!(one, runtime_engine_id(&id("p", "m"), 1, None));
     }
 }

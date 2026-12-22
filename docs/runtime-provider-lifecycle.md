@@ -59,7 +59,31 @@ The legacy constructors (`Engine::new`, `new_for_typed_probe`, `new_with_local_d
 - **Cache identity.** The typed engine id already hashes decision name and version, definition fingerprint, provider id
   and model id. A provider `revision` greater than zero is folded into the provider part with a control character
   separator (impossible in a valid id), so a replacement with a new revision misses the old verdicts, and revision zero
-  gives exactly the 3.2.0 id. Two providers, or two models of one provider, never share a verdict. The persisted format is unchanged.
+  gives exactly the 3.2.0 id. Two providers, or two models of one provider, never share a verdict. The persisted format
+  is unchanged.
+- **Remove then register.** The first registration of a provider id in an engine's lifetime keeps the published identity
+  above (this is the intended 3.2.0 compatibility: a host that registers the same configuration after a restart reads
+  its persisted verdicts). Registering an id that was registered before in this lifetime and removed since creates a new
+  instance, whose engine id also carries an unguessable per-process tag plus a counter. Removal therefore never lets the
+  re-registered instance (even with the same provider id, model id and revision) read the old instance's verdicts, in
+  memory or persisted, and because the tag is random per process, a counter that restarts with the engine cannot alias a
+  verdict a previous lifetime persisted. A `replace` keeps its instance. Past 1024 distinct provider ids in one lifetime
+  every further new id is treated as a re-registration (safe: it only costs cache reuse). Host responsibility: a changed
+  configuration or backend that keeps its ids across an engine restart must bump `revision`; the engine cannot tell
+  that apart from the same configuration.
+- **Final write.** The adjudicator re-checks the epoch after every await, but the store records verdicts later, under
+  its own lock. `DuplicateAdjudicator::lifecycle_epoch` (additive, default 0) lets the store read the epoch under that
+  same lock, in the existing order (store lock, then the registry's leaf mutex, no `.await` held), when the pass starts
+  and again immediately before the write; a different value, even one that moved and returned to the same model,
+  discards the verdicts (they are asked again on the next snapshot).
+- **Clearing the selection.** Deselecting is always safe: `clear_runtime_selection` (and removing or replacing the
+  selected provider so that its model no longer qualifies) returns the engine to rules-only, cancels in-flight work and
+  discards its late answer, and sends nothing else. A replacement that drops the selected model or turns `on_device`
+  off clears the selection and returns `Ok(())`; the host learns the outcome from `runtime_provider_snapshot`.
+- **`on_device` is host-asserted.** The engine cannot verify where a backend runs. A host that labels a remote backend
+  `on_device = true` defeats the no-remote guard; telling the truth about `on_device` is the host's responsibility.
+  Remote providers are managed-only here; enabling them later needs an explicit remote-consent contract and a
+  no-send test.
 - **Engine reaction.** After a change that affects the selection's eligibility the engine, outside every lock the
   registry holds, re-snapshots through the store (pending requests are re-keyed to the new engine id), republishes the
   inference status and, when inference is on, schedules resolution.

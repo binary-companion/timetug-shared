@@ -12,9 +12,17 @@
 //! every await, its late answer is discarded even if the key later returns to the same value. A change that leaves the
 //! key alone (another provider, a model that is not selected, an unchanged availability) never cancels anything.
 //!
+//! Cache identity and instances: the first registration of a provider id in an engine's lifetime keeps the published
+//! identity (revision 0 is exactly the 3.2.0 id, so a host that registers the same configuration after a restart
+//! reads its persisted verdicts). A registration of an id that was registered before in this lifetime and removed since
+//! is a new instance: it carries an unguessable per-process tag, which no earlier lifetime, and no counter that
+//! restarts with the engine, can reproduce, so it can never read a verdict of an instance that is gone.
+//!
 //! Lock order: the store's lock, then this registry's mutex, which is a leaf: it is never held across a call out.
 
+use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{BuildHasher, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use inference_connectors::{DecisionId, ProviderIdentity};
@@ -98,6 +106,8 @@ pub enum RuntimeProviderError {
 pub(crate) struct Current {
     pub(crate) identity: ProviderIdentity,
     pub(crate) revision: u32,
+    /// Set for an instance registered after an earlier one of the same provider id was removed.
+    pub(crate) instance: Option<String>,
     pub(crate) supported: Vec<String>,
     pub(crate) callback: Arc<dyn LocalDecisionProvider>,
     pub(crate) epoch: u64,
@@ -106,6 +116,7 @@ pub(crate) struct Current {
 
 struct Entry {
     revision: u32,
+    instance: Option<String>,
     on_device: bool,
     models: Vec<RuntimeModel>,
     callback: Arc<dyn LocalDecisionProvider>,
@@ -120,7 +131,15 @@ struct State {
     cancel: CancelToken,
     /// The key of the eligible selection as of the last change.
     key: Option<Key>,
+    /// Provider ids registered at least once in this lifetime (bounded; past the bound every new registration of an
+    /// unseen id is treated as a re-registration, which only costs cache reuse).
+    seen: BTreeSet<String>,
+    /// Per-process random tag and a counter: unique across instances of this and of every other lifetime.
+    salt: u64,
+    instances: u64,
 }
+
+const MAX_SEEN_PROVIDERS: usize = 1024;
 
 /// The registry. Interior mutability behind one leaf mutex so every operation is synchronous and cheap.
 pub(crate) struct ProviderRegistry {
@@ -189,6 +208,9 @@ impl ProviderRegistry {
                 epoch: 0,
                 cancel: CancelToken::new(),
                 key: None,
+                seen: BTreeSet::new(),
+                salt: RandomState::new().build_hasher().finish(),
+                instances: 0,
             }),
         })
     }
@@ -211,10 +233,17 @@ impl ProviderRegistry {
         if state.providers.len() >= MAX_RUNTIME_PROVIDERS {
             return Err(RuntimeProviderError::Invalid);
         }
+        let first = state.seen.len() < MAX_SEEN_PROVIDERS
+            && state.seen.insert(provider.provider_id.clone());
+        let instance = (!first).then(|| {
+            state.instances += 1;
+            format!("{:016x}.{}", state.salt, state.instances)
+        });
         state.providers.insert(
             provider.provider_id,
             Entry {
                 revision: provider.revision,
+                instance,
                 on_device: provider.on_device,
                 models: provider.models,
                 callback,
@@ -233,6 +262,7 @@ impl ProviderRegistry {
         let Some(existing) = state.providers.get(&provider.provider_id) else {
             return Err(RuntimeProviderError::UnknownProvider);
         };
+        let instance = existing.instance.clone();
         if provider.revision <= existing.revision {
             return Err(RuntimeProviderError::StaleRevision);
         }
@@ -251,6 +281,7 @@ impl ProviderRegistry {
             provider.provider_id,
             Entry {
                 revision: provider.revision,
+                instance,
                 on_device: provider.on_device,
                 models: provider.models,
                 callback,
@@ -345,6 +376,11 @@ impl ProviderRegistry {
         }
     }
 
+    /// The epoch now, for a caller that already holds the store's lock (the registry mutex is a leaf).
+    pub(crate) fn epoch(&self) -> u64 {
+        self.lock().epoch
+    }
+
     /// The eligible selection now, or `None`.
     pub(crate) fn current(&self) -> Option<Current> {
         let state = self.lock();
@@ -360,6 +396,7 @@ impl ProviderRegistry {
                 model_id,
             },
             revision,
+            instance: entry.instance.clone(),
             supported: model.supported.clone(),
             callback: entry.callback.clone(),
             epoch: state.epoch,

@@ -482,6 +482,13 @@ pub trait DuplicateAdjudicator: Send + Sync {
         let _ = keyed;
         self.judge(requests).await
     }
+    /// A counter an implementation moves whenever its live availability changes in a way that could invalidate a
+    /// pass in flight, even one that changes back. The store reads it with `availability` when a pass starts and
+    /// again, under the same lock, before it records the verdicts; a different value discards them. The default
+    /// never changes.
+    fn lifecycle_epoch(&self) -> u64 {
+        0
+    }
 }
 
 /// One cached verdict (Swift's `VerdictCache.Entry`).

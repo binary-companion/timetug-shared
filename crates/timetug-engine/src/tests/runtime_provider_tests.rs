@@ -598,3 +598,103 @@ async fn engines_built_the_old_ways_have_no_runtime_registry_and_are_unchanged()
         Err(RuntimeProviderError::NotRuntimeEngine)
     );
 }
+
+/// Review finding 1: removal must not let a re-registration of the same provider, model and revision read the old
+/// instance's cached verdict, even though the host reused every identifier.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn remove_then_register_the_same_identity_never_reuses_the_old_verdict() {
+    let old = Fake::new("same");
+    let fresh = Fake::new("different");
+    let h = run(true, None).await;
+    register(&h, "p1", &[("m1", true)], &old);
+    h.engine.select_runtime_model("p1", "m1").unwrap();
+    h.wait_for_state(|s| s.events.len() == 1).await;
+    h.settle().await;
+    assert_eq!(old.requests(), 1);
+    assert!(saved(&h).contains("\"same\""), "the old verdict exists");
+    h.engine.remove_runtime_provider("p1").unwrap();
+    h.settle().await;
+    assert_eq!(h.engine.current_state().events.len(), 2, "rules only");
+    // Same provider id, model id and revision 0, a different backend behind them.
+    register(&h, "p1", &[("m1", true)], &fresh);
+    h.engine.select_runtime_model("p1", "m1").unwrap();
+    h.wait_until("a real call to the new provider", || fresh.requests() == 1)
+        .await;
+    h.settle().await;
+    assert_eq!(fresh.requests(), 1, "the new instance was asked");
+    assert_eq!(
+        h.engine.current_state().events.len(),
+        2,
+        "the old verdict was not reused; the new answer is different"
+    );
+}
+
+/// Review finding 1, persistence: an in-memory counter that restarts with the engine must not collide with a
+/// verdict a previous engine lifetime persisted for a later instance.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_restart_does_not_alias_a_persisted_instance_identity() {
+    // Lifetime 1: the first instance is removed, the second one's verdict is persisted.
+    let h1 = run(true, None).await;
+    let first = Fake::new("different");
+    let second = Fake::new("same");
+    register(&h1, "p1", &[("m1", true)], &first);
+    h1.engine.select_runtime_model("p1", "m1").unwrap();
+    h1.wait_until("first asked", || first.requests() == 1).await;
+    h1.settle().await;
+    h1.engine.remove_runtime_provider("p1").unwrap();
+    register(&h1, "p1", &[("m1", true)], &second);
+    h1.engine.select_runtime_model("p1", "m1").unwrap();
+    h1.wait_for_state(|s| s.events.len() == 1).await;
+    h1.settle().await;
+    assert!(saved(&h1).contains("\"same\""));
+    h1.engine.send(EngineCommand::Stop).await;
+    // Lifetime 2 over the same data directory: its own remove then register must not land on that persisted key.
+    let h2 = EngineHarness::with(HarnessOptions {
+        runtime_providers: true,
+        inference_enabled: true,
+        directory: Some(h1.directory.clone()),
+        accounts: look_alikes(2),
+        ..HarnessOptions::default()
+    })
+    .await;
+    h2.engine.send(EngineCommand::Start).await;
+    h2.wait_for_state(|s| s.statuses.len() == 2).await;
+    let throwaway = Fake::new("different");
+    let third = Fake::new("different");
+    register(&h2, "p1", &[("m1", true)], &throwaway);
+    h2.engine.remove_runtime_provider("p1").unwrap();
+    register(&h2, "p1", &[("m1", true)], &third);
+    h2.engine.select_runtime_model("p1", "m1").unwrap();
+    h2.wait_until("the new instance is really asked", || third.requests() == 1)
+        .await;
+    assert_eq!(h2.engine.current_state().events.len(), 2);
+}
+
+/// The intended 3.2.0 compatibility: the first instance of an identity at revision 0 still uses the published id, so a
+/// verdict persisted for it is read after a restart.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn the_first_instance_keeps_the_published_identity_across_a_restart() {
+    let h1 = run(true, None).await;
+    let first = Fake::new("same");
+    register(&h1, "p1", &[("m1", true)], &first);
+    h1.engine.select_runtime_model("p1", "m1").unwrap();
+    h1.wait_for_state(|s| s.events.len() == 1).await;
+    h1.settle().await;
+    h1.engine.send(EngineCommand::Stop).await;
+    let h2 = EngineHarness::with(HarnessOptions {
+        runtime_providers: true,
+        inference_enabled: true,
+        directory: Some(h1.directory.clone()),
+        accounts: look_alikes(2),
+        ..HarnessOptions::default()
+    })
+    .await;
+    h2.engine.send(EngineCommand::Start).await;
+    h2.wait_for_state(|s| s.statuses.len() == 2).await;
+    let again = Fake::new("different");
+    register(&h2, "p1", &[("m1", true)], &again);
+    h2.engine.select_runtime_model("p1", "m1").unwrap();
+    h2.wait_for_state(|s| s.events.len() == 1).await;
+    h2.settle().await;
+    assert_eq!(again.requests(), 0, "served from the persisted verdict");
+}
