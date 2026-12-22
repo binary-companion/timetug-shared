@@ -23,10 +23,10 @@ spec.loader.exec_module(checker)
 
 LICENSE_FILE = re.compile(r'^(licen[cs]e|copying|unlicen[cs]e|notice)([-_.].*)?$', re.IGNORECASE)
 # {(name, version): text} for crates that ship no licence file. The uniffi crates are published without one; their
-# licence is the MPL-2.0 text in the LICENSE file at the root of https://github.com/mozilla/uniffi-rs (tag v0.32.2), kept
+# licence is the MPL-2.0 text in the LICENSE file at the root of https://github.com/mozilla/uniffi-rs (tag v0.33.0), kept
 # here byte for byte in scripts/dev/licenses/MPL-2.0.txt.
 MPL_2_0 = (ROOT / 'scripts/dev/licenses/MPL-2.0.txt').read_text(encoding='utf-8')
-LICENSE_TEXT_OVERRIDES = {(name, '0.32.2'): MPL_2_0 for name in (
+LICENSE_TEXT_OVERRIDES = {(name, '0.33.0'): MPL_2_0 for name in (
     'uniffi', 'uniffi_core', 'uniffi_internal_macros', 'uniffi_macros', 'uniffi_meta', 'uniffi_pipeline')}
 # {(name, version): [file names]} for crates that keep their licence texts in a file with another name. r-efi (UEFI
 # only, linked on no platform the engine ships on) keeps its MIT, Apache-2.0 and LGPL-2.1 texts in AUTHORS.
@@ -47,16 +47,16 @@ writes it. Do not edit the sections by hand.
 ## Mozilla Public License 2.0 (MPL-2.0): the UniFFI crates
 
 The crates `uniffi`, `uniffi_core`, `uniffi_internal_macros`, `uniffi_macros`, `uniffi_meta` and `uniffi_pipeline`, version
-0.32.2, are licensed under the Mozilla Public License, v. 2.0, and are statically linked into the UniFFI bindings library
+0.33.0, are licensed under the Mozilla Public License, v. 2.0, and are statically linked into the UniFFI bindings library
 (`timetug-engine-ffi`) that the Swift package (`TimeTugEngineFFI.xcframework`) and the Android library contain. They are used
 exactly as published, with no modification. The generator crates `uniffi_bindgen` and `uniffi_udl` (also MPL-2.0, version
-0.32.2) run only while the Swift and Kotlin bindings are generated and are not linked into any library. The Windows engine
+0.33.0) run only while the Swift and Kotlin bindings are generated and are not linked into any library. The Windows engine
 library `TimeTugEngineC` does not link any of these crates.
 
 - This notice tells you that the Source Code Form of those crates is governed by the MPL-2.0 (section 3.1 of the licence), and
   where to get the licence: the full text is in each `uniffi` section below, and at https://mozilla.org/MPL/2.0/.
 - The Source Code Form of those crates, as built into this library, is available (section 3.2 of the licence) at no charge from
-  https://github.com/mozilla/uniffi-rs (tag `v0.32.2`) and from https://crates.io/crates/uniffi/0.32.2 (and the five other crate
+  https://github.com/mozilla/uniffi-rs (tag `v0.33.0`) and from https://crates.io/crates/uniffi/0.33.0 (and the five other crate
   pages under the same version); the exact files are fixed by the checksums in this repository's `Cargo.lock`. The code that
   TimeTug builds around them is in https://github.com/binary-companion/timetug-shared (`crates/timetug-engine-ffi`).
 - The MPL-2.0 covers those crates' own files. It does not cover the rest of the TimeTug library, which is under this
