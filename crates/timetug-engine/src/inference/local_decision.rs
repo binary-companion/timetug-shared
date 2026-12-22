@@ -71,7 +71,7 @@ pub trait LocalDecisionProvider: Send + Sync {
     async fn decide(&self, request: LocalDecisionRequest) -> Option<String>;
 }
 
-fn valid_identifier(text: &str) -> bool {
+pub(crate) fn valid_identifier(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= MAX_IDENTIFIER_BYTES
         && text.trim() == text

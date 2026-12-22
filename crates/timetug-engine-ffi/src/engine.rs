@@ -47,6 +47,9 @@ use crate::host::local_decision::{
     LocalDecisionAdapter, LocalDecisionProvider, LocalDecisionRegistration,
 };
 use crate::host::observer::EngineObserver;
+use crate::host::runtime_providers::{
+    RuntimeProviderError, RuntimeProviderRegistration, RuntimeProviderSnapshot,
+};
 use crate::host::settings_storage::{SettingsStorage, SettingsStorageAdapter};
 use crate::host::sign_in::{SignInPrompting, SignInPromptingAdapter};
 use crate::host::system_calendar::{SystemCalendarAdapter, SystemCalendarSource};
@@ -204,6 +207,8 @@ enum BuildMode {
     Typed(Arc<dyn TypedAdjudicator>),
     /// The registration and the host's callback; the core engine owns both once it is built.
     Local(LocalDecisionRegistration, Arc<dyn LocalDecisionProvider>),
+    /// No provider yet: the host registers, selects and updates them while the engine runs.
+    Runtime,
 }
 
 /// Inert callback for the typed-construction compatibility probe only.
@@ -349,6 +354,7 @@ impl Engine {
                     ),
                     None,
                 ),
+                BuildMode::Runtime => (CoreEngine::new_with_runtime_providers(engine_host), None),
             }
         };
         let (stop_tx, stop_rx) = oneshot::channel::<()>();
@@ -622,6 +628,100 @@ impl Engine {
             ClockChoice::System,
             BuildMode::Local(registration, provider),
         )
+    }
+
+    /// Builds an engine whose typed duplicate decisions go to whichever provider model the host registers, selects
+    /// and makes available while it runs (`registerRuntimeProvider` and the methods after it), with no engine
+    /// reconstruction. It starts with no provider and nothing selected, so it is rules-only until the host chooses.
+    /// Registering, selecting and availability never switch inference on, and nothing is ever a fallback.
+    #[uniffi::constructor]
+    pub fn new_with_runtime_providers(
+        config: EngineConfig,
+        host: EngineHostInterfaces,
+        observer: Arc<dyn EngineObserver>,
+    ) -> Result<Arc<Engine>, FfiError> {
+        Self::build_with_mode(
+            config,
+            host,
+            observer,
+            ClockChoice::System,
+            BuildMode::Runtime,
+        )
+    }
+
+    /// Adds a provider instance to a runtime-provider engine. Throws `RuntimeProviderError.Duplicate` for an
+    /// identifier that is registered already. Never calls `callback`.
+    pub fn register_runtime_provider(
+        &self,
+        provider: RuntimeProviderRegistration,
+        callback: Arc<dyn LocalDecisionProvider>,
+    ) -> Result<(), RuntimeProviderError> {
+        let _runtime = self.session.handle.enter();
+        Ok(self.session.engine.register_runtime_provider(
+            provider.into(),
+            Arc::new(LocalDecisionAdapter::new(callback)),
+        )?)
+    }
+
+    /// Replaces a provider instance; its revision must be greater than the registered one. In-flight work for the
+    /// selected model is cancelled and its late answers are discarded.
+    pub fn replace_runtime_provider(
+        &self,
+        provider: RuntimeProviderRegistration,
+        callback: Arc<dyn LocalDecisionProvider>,
+    ) -> Result<(), RuntimeProviderError> {
+        let _runtime = self.session.handle.enter();
+        Ok(self.session.engine.replace_runtime_provider(
+            provider.into(),
+            Arc::new(LocalDecisionAdapter::new(callback)),
+        )?)
+    }
+
+    /// Removes a provider instance. A selection of it is cleared and its in-flight work is cancelled.
+    pub fn remove_runtime_provider(&self, provider_id: String) -> Result<(), RuntimeProviderError> {
+        let _runtime = self.session.handle.enter();
+        Ok(self.session.engine.remove_runtime_provider(&provider_id)?)
+    }
+
+    /// Records whether one model can answer now. Cheap: no evidence is built and the host is not called.
+    pub fn update_runtime_model_availability(
+        &self,
+        provider_id: String,
+        model_id: String,
+        available: bool,
+    ) -> Result<(), RuntimeProviderError> {
+        let _runtime = self.session.handle.enter();
+        Ok(self.session.engine.update_runtime_model_availability(
+            &provider_id,
+            &model_id,
+            available,
+        )?)
+    }
+
+    /// Selects the one model used for duplicate decisions. Independent of consent: it never switches inference on.
+    pub fn select_runtime_model(
+        &self,
+        provider_id: String,
+        model_id: String,
+    ) -> Result<(), RuntimeProviderError> {
+        let _runtime = self.session.handle.enter();
+        Ok(self
+            .session
+            .engine
+            .select_runtime_model(&provider_id, &model_id)?)
+    }
+
+    /// Deselects; the engine is rules-only again.
+    pub fn clear_runtime_selection(&self) -> Result<(), RuntimeProviderError> {
+        let _runtime = self.session.handle.enter();
+        Ok(self.session.engine.clear_runtime_selection()?)
+    }
+
+    /// What is registered and selected now (no callbacks, no evidence).
+    pub fn runtime_provider_snapshot(
+        &self,
+    ) -> Result<RuntimeProviderSnapshot, RuntimeProviderError> {
+        Ok(self.session.engine.runtime_provider_snapshot()?.into())
     }
 
     /// Loads the saved state, builds the sources and refreshes once; returns when the engine finished starting. The

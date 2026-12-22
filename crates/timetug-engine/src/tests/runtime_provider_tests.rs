@@ -1,0 +1,600 @@
+//! The runtime provider lifecycle (TimeTug #263; `docs/runtime-provider-lifecycle.md`). Synthetic providers only: every
+//! callback is a scripted fake, "suspended" work waits on a gate, nothing leaves the process.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Weak};
+
+use async_trait::async_trait;
+use calendar_core::model::CalendarEvent;
+use timetug_core::InferenceStatus;
+
+use super::support::LockedBox;
+use super::support::account_fakes::Gate;
+use super::support::engine_harness::{EngineHarness, FakeEngineGenerator, HarnessOptions, sample};
+use crate::command::EngineCommand;
+use crate::engine::Engine;
+use crate::inference::local_decision::{LocalDecisionProvider, LocalDecisionRequest};
+use crate::inference::provider_registry::{
+    RuntimeModel, RuntimeProvider, RuntimeProviderError, RuntimeSelection,
+};
+use crate::inference::text_generator::TextGenerator;
+
+/// A scripted host callback. It counts the requests it saw and the futures dropped before they answered (the signal a
+/// Swift host turns into task cancellation).
+struct Fake {
+    answer: LockedBox<Option<String>>,
+    gate: Option<Arc<Gate>>,
+    seen: LockedBox<Vec<LocalDecisionRequest>>,
+    cancelled: LockedBox<usize>,
+    /// Runs once inside the first request, before it answers (to change the registry mid-request).
+    during: LockedBox<Option<Box<dyn Fn() + Send + Sync>>>,
+}
+
+struct DropFlag<'a>(&'a Fake, bool);
+
+impl Drop for DropFlag<'_> {
+    fn drop(&mut self) {
+        if !self.1 {
+            self.0.cancelled.mutate(|n| *n += 1);
+        }
+    }
+}
+
+impl Fake {
+    fn new(answer: &str) -> Arc<Fake> {
+        Arc::new(Fake {
+            answer: LockedBox::new(Some(answer.to_string())),
+            gate: None,
+            seen: LockedBox::new(Vec::new()),
+            cancelled: LockedBox::new(0),
+            during: LockedBox::new(None),
+        })
+    }
+
+    fn gated(answer: &str, gate: &Arc<Gate>) -> Arc<Fake> {
+        Arc::new(Fake {
+            answer: LockedBox::new(Some(answer.to_string())),
+            gate: Some(gate.clone()),
+            seen: LockedBox::new(Vec::new()),
+            cancelled: LockedBox::new(0),
+            during: LockedBox::new(None),
+        })
+    }
+
+    fn requests(&self) -> usize {
+        self.seen.get().len()
+    }
+
+    fn cancelled(&self) -> usize {
+        self.cancelled.get()
+    }
+}
+
+#[async_trait]
+impl LocalDecisionProvider for Fake {
+    async fn decide(&self, request: LocalDecisionRequest) -> Option<String> {
+        self.seen.mutate(|all| all.push(request));
+        let mut flag = DropFlag(self, false);
+        if let Some(hook) = self.during.mutate(Option::take) {
+            hook();
+        }
+        if let Some(gate) = &self.gate {
+            gate.wait().await;
+        }
+        flag.1 = true;
+        self.answer.get()
+    }
+}
+
+fn model(id: &str, available: bool) -> RuntimeModel {
+    RuntimeModel {
+        model_id: id.into(),
+        available,
+        supported: Vec::new(),
+    }
+}
+
+fn provider(id: &str, revision: u32, models: &[(&str, bool)]) -> RuntimeProvider {
+    RuntimeProvider {
+        provider_id: id.into(),
+        revision,
+        on_device: true,
+        models: models.iter().map(|(m, a)| model(m, *a)).collect(),
+    }
+}
+
+fn look_alikes(count: usize) -> BTreeMap<String, Vec<CalendarEvent>> {
+    (1..=count)
+        .map(|n| (format!("c{n}"), vec![sample(&format!("a{n}"), 3600.0)]))
+        .collect()
+}
+
+fn set_inference(enabled: bool) -> EngineCommand {
+    EngineCommand::ApplySettings(Box::new(move |s| s.inference_enabled = enabled))
+}
+
+async fn run(enabled: bool, legacy: Option<Arc<dyn TextGenerator>>) -> EngineHarness {
+    let h = EngineHarness::with(HarnessOptions {
+        accounts: look_alikes(2),
+        runtime_providers: true,
+        text_generator: legacy,
+        inference_enabled: enabled,
+        ..HarnessOptions::default()
+    })
+    .await;
+    h.engine.send(EngineCommand::Start).await;
+    h.wait_for_state(|s| s.statuses.len() == 2).await;
+    h
+}
+
+fn register(h: &EngineHarness, id: &str, models: &[(&str, bool)], fake: &Arc<Fake>) {
+    h.engine
+        .register_runtime_provider(provider(id, 0, models), fake.clone())
+        .unwrap();
+}
+
+fn saved(h: &EngineHarness) -> String {
+    std::fs::read_to_string(h.dedup_file()).unwrap_or_default()
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_supported_but_unavailable_model_becomes_usable_without_recreating_the_engine() {
+    let fake = Fake::new("same");
+    let h = run(true, None).await;
+    register(&h, "p1", &[("m1", false)], &fake);
+    h.engine.select_runtime_model("p1", "m1").unwrap();
+    h.engine.send(EngineCommand::Refresh).await;
+    h.settle().await;
+    // Registered and selected, but not available: nothing is sent and nothing merges.
+    assert_eq!(fake.requests(), 0);
+    assert_eq!(h.engine.current_state().events.len(), 2);
+    assert!(matches!(
+        h.engine.current_state().inference_status,
+        InferenceStatus::Unavailable { .. }
+    ));
+    // The host reports availability; the same engine now judges.
+    h.engine
+        .update_runtime_model_availability("p1", "m1", true)
+        .unwrap();
+    h.wait_for_state(|s| s.events.len() == 1).await;
+    h.settle().await;
+    assert_eq!(fake.requests(), 1);
+    assert!(matches!(
+        h.engine.current_state().inference_status,
+        InferenceStatus::Active(_)
+    ));
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn selection_is_independent_of_consent_and_nothing_is_sent_before_opt_in() {
+    let fake = Fake::new("same");
+    let legacy = FakeEngineGenerator::new(Some("same"));
+    let h = run(false, Some(legacy.clone() as Arc<dyn TextGenerator>)).await;
+    register(&h, "p1", &[("m1", true)], &fake);
+    h.engine.select_runtime_model("p1", "m1").unwrap();
+    h.engine.send(EngineCommand::Refresh).await;
+    h.settle().await;
+    assert_eq!(fake.requests(), 0, "selected, available, but not consented");
+    assert!(matches!(
+        h.engine.current_state().inference_status,
+        InferenceStatus::Disabled
+    ));
+    h.engine.send(set_inference(true)).await;
+    h.settle().await;
+    assert_eq!(fake.requests(), 1);
+    assert_eq!(h.engine.current_state().events.len(), 1);
+    assert_eq!(legacy.calls.get(), 0, "never the legacy generator");
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn consent_without_a_selection_sends_nothing_and_does_not_pick_a_default() {
+    let fake = Fake::new("same");
+    let h = run(true, None).await;
+    register(&h, "p1", &[("m1", true)], &fake);
+    h.engine.send(EngineCommand::Refresh).await;
+    h.settle().await;
+    assert_eq!(fake.requests(), 0, "registered is not selected");
+    assert_eq!(h.engine.current_state().events.len(), 2);
+    assert_eq!(
+        h.engine.runtime_provider_snapshot().unwrap().selection,
+        None
+    );
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn no_cache_hit_while_ineligible_and_the_cache_is_reused_after_recovery() {
+    let fake = Fake::new("same");
+    let h = run(true, None).await;
+    register(&h, "p1", &[("m1", true)], &fake);
+    h.engine.select_runtime_model("p1", "m1").unwrap();
+    h.wait_for_state(|s| s.events.len() == 1).await;
+    h.settle().await;
+    assert_eq!(fake.requests(), 1);
+    // Unavailable (for example the device was suspended): the cached verdict must not merge anything.
+    h.engine
+        .update_runtime_model_availability("p1", "m1", false)
+        .unwrap();
+    h.settle().await;
+    assert_eq!(h.engine.current_state().events.len(), 2, "no cache hit");
+    h.engine.send(EngineCommand::Refresh).await;
+    h.settle().await;
+    assert_eq!(fake.requests(), 1, "no send while unavailable");
+    // Recovered: the same identity reads its own verdict, no new request.
+    h.engine
+        .update_runtime_model_availability("p1", "m1", true)
+        .unwrap();
+    h.wait_for_state(|s| s.events.len() == 1).await;
+    h.settle().await;
+    assert_eq!(
+        fake.requests(),
+        1,
+        "the verdict of the same identity is reused"
+    );
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn losing_availability_in_flight_cancels_the_request_and_discards_the_late_answer() {
+    let gate = Arc::new(Gate::new());
+    let fake = Fake::gated("same", &gate);
+    let h = run(true, None).await;
+    register(&h, "p1", &[("m1", true)], &fake);
+    h.engine.select_runtime_model("p1", "m1").unwrap();
+    h.wait_until("the suspended request", || gate.is_waiting_now())
+        .await;
+    h.engine
+        .update_runtime_model_availability("p1", "m1", false)
+        .unwrap();
+    h.wait_until("the host was told", || fake.cancelled() == 1)
+        .await;
+    gate.open().await;
+    h.settle().await;
+    assert_eq!(
+        h.engine.current_state().events.len(),
+        2,
+        "the late answer is discarded"
+    );
+    assert!(!saved(&h).contains("\"same\""));
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn an_availability_flap_during_a_request_discards_its_answer_and_asks_again() {
+    let fake = Fake::new("same");
+    let h = run(true, None).await;
+    register(&h, "p1", &[("m1", true)], &fake);
+    // While the first request is being answered the model goes away and comes back (same identity).
+    let weak: Weak<Engine> = Arc::downgrade(&h.engine);
+    fake.during.set(Some(Box::new(move || {
+        let engine = weak.upgrade().unwrap();
+        engine
+            .update_runtime_model_availability("p1", "m1", false)
+            .unwrap();
+        engine
+            .update_runtime_model_availability("p1", "m1", true)
+            .unwrap();
+    })));
+    h.engine.select_runtime_model("p1", "m1").unwrap();
+    h.wait_until("asked again", || fake.requests() >= 2).await;
+    h.settle().await;
+    // The first answer belonged to a pass that no longer exists; the second pass is the one that counts.
+    assert_eq!(fake.requests(), 2);
+    assert_eq!(h.engine.current_state().events.len(), 1);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn removal_replacement_and_deselection_cancel_in_flight_work_and_discard_late_answers() {
+    for action in ["remove", "replace", "clear", "select-other"] {
+        let gate = Arc::new(Gate::new());
+        let fake = Fake::gated("same", &gate);
+        let replacement = Fake::new("different");
+        let h = run(true, None).await;
+        register(&h, "p1", &[("m1", true), ("m2", true)], &fake);
+        h.engine.select_runtime_model("p1", "m1").unwrap();
+        h.wait_until("the suspended request", || gate.is_waiting_now())
+            .await;
+        match action {
+            "remove" => h.engine.remove_runtime_provider("p1").unwrap(),
+            "replace" => h
+                .engine
+                .replace_runtime_provider(
+                    provider("p1", 1, &[("m1", true), ("m2", true)]),
+                    replacement.clone(),
+                )
+                .unwrap(),
+            "clear" => h.engine.clear_runtime_selection().unwrap(),
+            _ => h.engine.select_runtime_model("p1", "m2").unwrap(),
+        }
+        h.wait_until("the host was told", || fake.cancelled() == 1)
+            .await;
+        gate.open().await;
+        h.settle().await;
+        if action != "select-other" {
+            assert!(
+                !saved(&h).contains("\"same\""),
+                "{action}: the late answer was discarded"
+            );
+        }
+        assert!(fake.requests() >= 1, "{action}");
+        match action {
+            "replace" => {
+                // Still selected, new revision: the new callback is asked, never the old one's cached answer.
+                assert_eq!(replacement.requests(), 1, "{action}");
+                assert_eq!(
+                    h.engine.current_state().events.len(),
+                    2,
+                    "{action}: different"
+                );
+            }
+            "select-other" => {
+                // m2 is asked on its own and its own answer counts; m1's late answer never did.
+                assert_eq!(fake.requests(), 2, "{action}");
+                assert_eq!(h.engine.current_state().events.len(), 1, "{action}");
+            }
+            _ => {
+                assert_eq!(
+                    h.engine.current_state().events.len(),
+                    2,
+                    "{action}: rules only"
+                );
+                assert_eq!(fake.requests(), 1, "{action}: nothing new is sent");
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn two_providers_on_one_engine_keep_separate_verdicts() {
+    let one = Fake::new("different");
+    let two = Fake::new("same");
+    let h = run(true, None).await;
+    register(&h, "p1", &[("m1", true), ("m2", true)], &one);
+    register(&h, "p2", &[("m1", true)], &two);
+    h.engine.select_runtime_model("p1", "m1").unwrap();
+    h.wait_until("p1 asked", || one.requests() == 1).await;
+    h.settle().await;
+    assert_eq!(h.engine.current_state().events.len(), 2);
+    // Another provider with the same model name never reads p1's verdict.
+    h.engine.select_runtime_model("p2", "m1").unwrap();
+    h.wait_for_state(|s| s.events.len() == 1).await;
+    h.settle().await;
+    assert_eq!((one.requests(), two.requests()), (1, 1));
+    // Another model of the same provider is its own identity too.
+    h.engine.select_runtime_model("p1", "m2").unwrap();
+    h.wait_until("p1/m2 asked", || one.requests() == 2).await;
+    h.settle().await;
+    assert_eq!(h.engine.current_state().events.len(), 2);
+    // Going back to p1/m1 reads its own cached verdict and sends nothing.
+    h.engine.select_runtime_model("p1", "m1").unwrap();
+    h.settle().await;
+    assert_eq!((one.requests(), two.requests()), (2, 1));
+    assert_eq!(h.engine.current_state().events.len(), 2);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_late_result_from_a_deselected_provider_loses_to_the_newly_selected_one() {
+    let gate = Arc::new(Gate::new());
+    let slow = Fake::gated("same", &gate);
+    let quick = Fake::new("different");
+    let h = run(true, None).await;
+    register(&h, "p1", &[("m1", true)], &slow);
+    register(&h, "p2", &[("m1", true)], &quick);
+    h.engine.select_runtime_model("p1", "m1").unwrap();
+    h.wait_until("the suspended request", || gate.is_waiting_now())
+        .await;
+    h.engine.select_runtime_model("p2", "m1").unwrap();
+    h.wait_until("p2 asked", || quick.requests() == 1).await;
+    gate.open().await;
+    h.settle().await;
+    assert_eq!(slow.cancelled(), 1);
+    assert_eq!(h.engine.current_state().events.len(), 2);
+    let saved = saved(&h);
+    assert!(saved.contains("\"different\"") && !saved.contains("\"same\""));
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn changes_to_providers_that_are_not_selected_do_not_cancel_in_flight_work() {
+    let gate = Arc::new(Gate::new());
+    let selected = Fake::gated("same", &gate);
+    let other = Fake::new("different");
+    let h = run(true, None).await;
+    register(&h, "p1", &[("m1", true)], &selected);
+    register(&h, "p2", &[("m1", false)], &other);
+    h.engine.select_runtime_model("p1", "m1").unwrap();
+    h.wait_until("the suspended request", || gate.is_waiting_now())
+        .await;
+    h.engine
+        .update_runtime_model_availability("p2", "m1", true)
+        .unwrap();
+    h.engine
+        .update_runtime_model_availability("p1", "m1", true)
+        .unwrap(); // unchanged value
+    h.engine
+        .register_runtime_provider(provider("p3", 0, &[("m", true)]), other.clone())
+        .unwrap();
+    h.engine.remove_runtime_provider("p3").unwrap();
+    h.engine
+        .replace_runtime_provider(provider("p2", 1, &[("m1", true)]), other.clone())
+        .unwrap();
+    assert_eq!(selected.cancelled(), 0);
+    gate.open().await;
+    h.wait_for_state(|s| s.events.len() == 1).await;
+    h.settle().await;
+    assert_eq!(selected.requests(), 1);
+    assert_eq!(
+        other.requests(),
+        0,
+        "registered and available, never selected"
+    );
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_new_revision_misses_the_old_revisions_verdicts() {
+    let old = Fake::new("different");
+    let new = Fake::new("same");
+    let h = run(true, None).await;
+    register(&h, "p1", &[("m1", true)], &old);
+    h.engine.select_runtime_model("p1", "m1").unwrap();
+    h.wait_until("asked", || old.requests() == 1).await;
+    h.settle().await;
+    h.engine
+        .replace_runtime_provider(provider("p1", 1, &[("m1", true)]), new.clone())
+        .unwrap();
+    h.wait_for_state(|s| s.events.len() == 1).await;
+    h.settle().await;
+    assert_eq!((old.requests(), new.requests()), (1, 1));
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn removing_the_selected_provider_returns_to_rules_only_without_fallback() {
+    let fake = Fake::new("same");
+    let legacy = FakeEngineGenerator::new(Some("same"));
+    let h = run(true, Some(legacy.clone() as Arc<dyn TextGenerator>)).await;
+    register(&h, "p1", &[("m1", true)], &fake);
+    h.engine.select_runtime_model("p1", "m1").unwrap();
+    h.wait_for_state(|s| s.events.len() == 1).await;
+    h.settle().await;
+    h.engine.remove_runtime_provider("p1").unwrap();
+    h.settle().await;
+    assert_eq!(h.engine.current_state().events.len(), 2);
+    assert!(matches!(
+        h.engine.current_state().inference_status,
+        InferenceStatus::Unavailable { .. }
+    ));
+    assert_eq!(
+        h.engine.runtime_provider_snapshot().unwrap().selection,
+        None
+    );
+    assert_eq!(legacy.calls.get(), 0);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_remote_provider_can_be_managed_but_never_selected_or_sent_anything() {
+    let fake = Fake::new("same");
+    let h = run(true, None).await;
+    let mut remote = provider("remote", 0, &[("m1", true)]);
+    remote.on_device = false;
+    h.engine
+        .register_runtime_provider(remote, fake.clone())
+        .unwrap();
+    assert_eq!(
+        h.engine.select_runtime_model("remote", "m1"),
+        Err(RuntimeProviderError::RemoteNotSupported)
+    );
+    h.engine
+        .update_runtime_model_availability("remote", "m1", false)
+        .unwrap();
+    h.engine.send(EngineCommand::Refresh).await;
+    h.settle().await;
+    assert_eq!(fake.requests(), 0);
+    h.engine.remove_runtime_provider("remote").unwrap();
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn invalid_duplicate_stale_and_unknown_operations_are_rejected_without_effect() {
+    let fake = Fake::new("same");
+    let h = run(true, None).await;
+    let engine = &h.engine;
+    register(&h, "p1", &[("m1", true)], &fake);
+    let dup = engine.register_runtime_provider(provider("p1", 0, &[("m1", true)]), fake.clone());
+    assert_eq!(dup, Err(RuntimeProviderError::Duplicate));
+    let stale = engine.replace_runtime_provider(provider("p1", 0, &[("m1", true)]), fake.clone());
+    assert_eq!(stale, Err(RuntimeProviderError::StaleRevision));
+    let missing = engine.replace_runtime_provider(provider("zz", 1, &[("m1", true)]), fake.clone());
+    assert_eq!(missing, Err(RuntimeProviderError::UnknownProvider));
+    assert_eq!(
+        engine.remove_runtime_provider("zz"),
+        Err(RuntimeProviderError::UnknownProvider)
+    );
+    assert_eq!(
+        engine.update_runtime_model_availability("p1", "zz", true),
+        Err(RuntimeProviderError::UnknownModel)
+    );
+    assert_eq!(
+        engine.update_runtime_model_availability("zz", "m1", true),
+        Err(RuntimeProviderError::UnknownProvider)
+    );
+    assert_eq!(
+        engine.select_runtime_model("p1", "zz"),
+        Err(RuntimeProviderError::UnknownModel)
+    );
+    assert_eq!(
+        engine.select_runtime_model("zz", "m1"),
+        Err(RuntimeProviderError::UnknownProvider)
+    );
+    for bad in ["", " p", "p ", "a\nb", &"x".repeat(129)] {
+        assert_eq!(
+            engine.register_runtime_provider(provider(bad, 0, &[("m", true)]), fake.clone()),
+            Err(RuntimeProviderError::Invalid),
+            "{bad:?}"
+        );
+    }
+    let two_same = provider("p9", 0, &[("m", true), ("m", false)]);
+    assert_eq!(
+        engine.register_runtime_provider(two_same, fake.clone()),
+        Err(RuntimeProviderError::Invalid)
+    );
+    let mut other_decision = provider("p8", 0, &[("m", true)]);
+    other_decision.models[0].supported = vec!["timetug.unrelated.v1".into()];
+    engine
+        .register_runtime_provider(other_decision, fake.clone())
+        .unwrap();
+    assert_eq!(
+        engine.select_runtime_model("p8", "m"),
+        Err(RuntimeProviderError::Unsupported)
+    );
+    let mut unparsable = provider("p7", 0, &[("m", true)]);
+    unparsable.models[0].supported = vec!["bad id".into()];
+    assert_eq!(
+        engine.register_runtime_provider(unparsable, fake.clone()),
+        Err(RuntimeProviderError::Invalid)
+    );
+    // Nothing above changed what is selected or sent.
+    assert_eq!(
+        engine.runtime_provider_snapshot().unwrap().selection,
+        None::<RuntimeSelection>
+    );
+    assert_eq!(fake.requests(), 0);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn replacing_the_selected_provider_keeps_the_selection_only_while_its_model_remains() {
+    let fake = Fake::new("same");
+    let h = run(false, None).await;
+    register(&h, "p1", &[("m1", true), ("m2", true)], &fake);
+    h.engine.select_runtime_model("p1", "m1").unwrap();
+    h.engine
+        .replace_runtime_provider(provider("p1", 1, &[("m1", true)]), fake.clone())
+        .unwrap();
+    assert_eq!(
+        h.engine.runtime_provider_snapshot().unwrap().selection,
+        Some(RuntimeSelection {
+            provider_id: "p1".into(),
+            model_id: "m1".into()
+        })
+    );
+    h.engine
+        .replace_runtime_provider(provider("p1", 2, &[("m2", true)]), fake.clone())
+        .unwrap();
+    assert_eq!(
+        h.engine.runtime_provider_snapshot().unwrap().selection,
+        None
+    );
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn engines_built_the_old_ways_have_no_runtime_registry_and_are_unchanged() {
+    let h = EngineHarness::with(HarnessOptions {
+        accounts: look_alikes(2),
+        ..HarnessOptions::default()
+    })
+    .await;
+    let fake = Fake::new("same");
+    assert_eq!(
+        h.engine
+            .register_runtime_provider(provider("p1", 0, &[("m1", true)]), fake),
+        Err(RuntimeProviderError::NotRuntimeEngine)
+    );
+    assert_eq!(
+        h.engine.runtime_provider_snapshot(),
+        Err(RuntimeProviderError::NotRuntimeEngine)
+    );
+}

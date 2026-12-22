@@ -76,6 +76,8 @@ use crate::host::EngineHost;
 use crate::inference::local_decision::{
     LocalDecisionProvider, LocalDecisionRegistration, LocalProvider,
 };
+use crate::inference::provider_registry::ProviderRegistry;
+use crate::inference::same_appointment::runtime_worker::RuntimeAdjudicator;
 use crate::inference::same_appointment::worker::Registration;
 use crate::inference::same_appointment::{BuildRequest, Mode};
 use crate::inference::text_generator_adjudicator::TextGeneratorAdjudicator;
@@ -88,6 +90,7 @@ use inference_connectors::DecisionProvider;
 
 mod commands;
 mod dedup;
+mod providers;
 mod publish;
 mod refresh;
 mod takeover;
@@ -107,6 +110,8 @@ pub struct Engine {
     /// writes it, always before it changes the store's own switch.
     inference_flag: Arc<AtomicBool>,
     adjudicator: Option<Arc<TextGeneratorAdjudicator>>,
+    /// The runtime provider registry, only for an engine built with `new_with_runtime_providers`.
+    runtime_providers: Option<Arc<ProviderRegistry>>,
     ledger_store: LedgerStore,
     dedup_store: DedupStateStore,
     account_manager: Arc<AccountManager>,
@@ -413,6 +418,28 @@ impl Engine {
         })
     }
 
+    /// Builds an engine whose typed duplicate decisions go to whichever provider model the host has registered,
+    /// selected and made available at run time (`register_runtime_provider` and the other runtime provider methods).
+    /// It starts with no provider and nothing selected, so it is rules-only until the host chooses; it never uses a
+    /// text generator and never falls back to anything. Like `new`, call it from within a `tokio` runtime.
+    pub fn new_with_runtime_providers(host: EngineHost) -> Arc<Engine> {
+        let registry = ProviderRegistry::new();
+        Arc::new_cyclic(|weak| {
+            let for_route = registry.clone();
+            let mut engine =
+                Self::build_with_route(host, weak.clone(), Mode::Runtime, |build, enabled| {
+                    Some(Arc::new(RuntimeAdjudicator::new(
+                        for_route,
+                        build,
+                        crate::clock::DecisionTimer::System,
+                        enabled,
+                    )) as Arc<dyn DuplicateAdjudicator>)
+                });
+            engine.runtime_providers = Some(registry);
+            engine
+        })
+    }
+
     fn build(host: EngineHost, weak: Weak<Engine>, mode: Mode<'_>) -> Engine {
         Self::build_with_route(host, weak, mode, |_, _| None)
     }
@@ -629,6 +656,7 @@ impl Engine {
             store: Arc::new(store),
             inference_flag,
             adjudicator,
+            runtime_providers: None,
             ledger_store,
             dedup_store,
             account_manager,

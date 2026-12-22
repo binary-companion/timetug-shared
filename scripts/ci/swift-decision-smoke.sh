@@ -38,6 +38,8 @@ fi
 # A production archive must actually export the new local-decision constructor this script is here to exercise.
 grep -q 'new_with_local_decision_provider' "$syms" \
   || fail "the XCFramework does not export the local decision constructor"
+grep -q 'new_with_runtime_providers' "$syms" \
+  || fail "the XCFramework does not export the runtime providers constructor"
 
 # Archive: tracked files only (a stray untracked or build file never gets in), tests reduced to the three fixtures.
 archive() {
@@ -68,6 +70,8 @@ archive() {
   [ -f "$pkg/Sources/TimeTugKitGenerated/TimeTugKitGenerated.swift" ] || fail "archive lacks the generated Swift"
   grep -q 'newWithLocalDecisionProvider' "$pkg/Sources/TimeTugKitGenerated/TimeTugKitGenerated.swift" \
     || fail "the committed generated Swift lacks newWithLocalDecisionProvider"
+  grep -q 'newWithRuntimeProviders' "$pkg/Sources/TimeTugKitGenerated/TimeTugKitGenerated.swift" \
+    || fail "the committed generated Swift lacks newWithRuntimeProviders"
   if grep -rnE 'newForTesting|advanceClock|test-clock' "$pkg/Sources" "$pkg/Tests" >/dev/null; then
     grep -rnE 'newForTesting|advanceClock|test-clock' "$pkg/Sources" "$pkg/Tests" >&2
     fail "test-clock glue is present in the archive"
@@ -109,7 +113,9 @@ cat "$log"
 for t in legacyConstruction typedConstruction bridgeConstruction bridgeRoundTrip bridgeChoices bridgeNoSend bridgeRedaction \
          bridgeCancellation bridgeCancellationNeedsTheAcknowledgment bridgeIsolation bridgeQueuedBeforeGeneration \
          bridgeQueuedWorkWithoutTheGuardGeneratesButIsDiscarded bridgeBlockingProviderDoesNotStallTheEngine \
-         bridgeNeverReturningProviderIsShutDownWithoutWaiting bridgeHandlesDrain; do
+         bridgeNeverReturningProviderIsShutDownWithoutWaiting bridgeHandlesDrain \
+         runtimeProviderRoundTrip runtimeProviderNoSendBeforeOptIn runtimeProviderRemovalCancelsAndDiscardsLateAnswers \
+         runtimeProviderErrorsAreThrown; do
   grep -Eq "Test $t\(.*\) (with [0-9]+ test cases )?passed" "$log" || fail "expected test did not pass: $t"
 done
 grep -Eq 'Test bridgeHandlesDrain.*(skipped|disabled)' "$log" && fail "bridgeHandlesDrain was skipped"

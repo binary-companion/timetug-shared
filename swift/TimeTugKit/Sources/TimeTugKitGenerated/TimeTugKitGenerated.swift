@@ -1700,6 +1700,11 @@ public func FfiConverterTypeDiagnosticSink_lower(_ value: DiagnosticSink) -> UIn
 public protocol EngineProtocol: AnyObject, Sendable {
     
     /**
+     * Deselects; the engine is rules-only again.
+     */
+    func clearRuntimeSelection() throws 
+    
+    /**
      * The day agenda of the latest state.
      */
     func currentAgenda()  -> DayAgenda
@@ -1726,6 +1731,33 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func currentSummary()  -> EngineStateSummary
     
     /**
+     * Adds a provider instance to a runtime-provider engine. Throws `RuntimeProviderError.Duplicate` for an
+     * identifier that is registered already. Never calls `callback`.
+     */
+    func registerRuntimeProvider(provider: RuntimeProviderRegistration, callback: LocalDecisionProvider) throws 
+    
+    /**
+     * Removes a provider instance. A selection of it is cleared and its in-flight work is cancelled.
+     */
+    func removeRuntimeProvider(providerId: String) throws 
+    
+    /**
+     * Replaces a provider instance; its revision must be greater than the registered one. In-flight work for the
+     * selected model is cancelled and its late answers are discarded.
+     */
+    func replaceRuntimeProvider(provider: RuntimeProviderRegistration, callback: LocalDecisionProvider) throws 
+    
+    /**
+     * What is registered and selected now (no callbacks, no evidence).
+     */
+    func runtimeProviderSnapshot() throws  -> RuntimeProviderSnapshot
+    
+    /**
+     * Selects the one model used for duplicate decisions. Independent of consent: it never switches inference on.
+     */
+    func selectRuntimeModel(providerId: String, modelId: String) throws 
+    
+    /**
      * Sends a command and returns when the engine finished it. Commands of one kind of work (accounts, settings,
      * takeovers, ...) run one after another in send order; different kinds do not wait for each other. After
      * `shutdown()` it returns at once.
@@ -1750,6 +1782,11 @@ public protocol EngineProtocol: AnyObject, Sendable {
      * observer's first call, a state summary, comes with it.
      */
     func start() async 
+    
+    /**
+     * Records whether one model can answer now. Cheap: no evidence is built and the host is not called.
+     */
+    func updateRuntimeModelAvailability(providerId: String, modelId: String, available: Bool) throws 
     
 }
 /**
@@ -1841,6 +1878,23 @@ public static func newWithLocalDecisionProvider(config: EngineConfig, host: Engi
 }
     
     /**
+     * Builds an engine whose typed duplicate decisions go to whichever provider model the host registers, selects
+     * and makes available while it runs (`registerRuntimeProvider` and the methods after it), with no engine
+     * reconstruction. It starts with no provider and nothing selected, so it is rules-only until the host chooses.
+     * Registering, selecting and availability never switch inference on, and nothing is ever a fallback.
+     */
+public static func newWithRuntimeProviders(config: EngineConfig, host: EngineHostInterfaces, observer: EngineObserver)throws  -> Engine  {
+    return try  FfiConverterTypeEngine_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_timetug_engine_ffi_fn_constructor_engine_new_with_runtime_providers(
+        FfiConverterTypeEngineConfig_lower(config),
+        FfiConverterTypeEngineHostInterfaces_lower(host),
+        FfiConverterTypeEngineObserver_lower(observer),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Construction-only probe: retains the separate callback but performs no inference.
      */
 public static func newWithTypedAdjudicator(config: EngineConfig, host: EngineHostInterfaces, observer: EngineObserver, adjudicator: TypedAdjudicator)throws  -> Engine  {
@@ -1856,6 +1910,17 @@ public static func newWithTypedAdjudicator(config: EngineConfig, host: EngineHos
 }
     
 
+    
+    /**
+     * Deselects; the engine is rules-only again.
+     */
+open func clearRuntimeSelection()throws   {try rustCallWithError(FfiConverterTypeRuntimeProviderError_lift) {
+        uniffiCallStatus in
+    uniffi_timetug_engine_ffi_fn_method_engine_clear_runtime_selection(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
     
     /**
      * The day agenda of the latest state.
@@ -1916,6 +1981,71 @@ open func currentSummary() -> EngineStateSummary  {
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
+}
+    
+    /**
+     * Adds a provider instance to a runtime-provider engine. Throws `RuntimeProviderError.Duplicate` for an
+     * identifier that is registered already. Never calls `callback`.
+     */
+open func registerRuntimeProvider(provider: RuntimeProviderRegistration, callback: LocalDecisionProvider)throws   {try rustCallWithError(FfiConverterTypeRuntimeProviderError_lift) {
+        uniffiCallStatus in
+    uniffi_timetug_engine_ffi_fn_method_engine_register_runtime_provider(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeRuntimeProviderRegistration_lower(provider),
+        FfiConverterTypeLocalDecisionProvider_lower(callback),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Removes a provider instance. A selection of it is cleared and its in-flight work is cancelled.
+     */
+open func removeRuntimeProvider(providerId: String)throws   {try rustCallWithError(FfiConverterTypeRuntimeProviderError_lift) {
+        uniffiCallStatus in
+    uniffi_timetug_engine_ffi_fn_method_engine_remove_runtime_provider(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(providerId),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Replaces a provider instance; its revision must be greater than the registered one. In-flight work for the
+     * selected model is cancelled and its late answers are discarded.
+     */
+open func replaceRuntimeProvider(provider: RuntimeProviderRegistration, callback: LocalDecisionProvider)throws   {try rustCallWithError(FfiConverterTypeRuntimeProviderError_lift) {
+        uniffiCallStatus in
+    uniffi_timetug_engine_ffi_fn_method_engine_replace_runtime_provider(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeRuntimeProviderRegistration_lower(provider),
+        FfiConverterTypeLocalDecisionProvider_lower(callback),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * What is registered and selected now (no callbacks, no evidence).
+     */
+open func runtimeProviderSnapshot()throws  -> RuntimeProviderSnapshot  {
+    return try  FfiConverterTypeRuntimeProviderSnapshot_lift(try rustCallWithError(FfiConverterTypeRuntimeProviderError_lift) {
+        uniffiCallStatus in
+    uniffi_timetug_engine_ffi_fn_method_engine_runtime_provider_snapshot(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Selects the one model used for duplicate decisions. Independent of consent: it never switches inference on.
+     */
+open func selectRuntimeModel(providerId: String, modelId: String)throws   {try rustCallWithError(FfiConverterTypeRuntimeProviderError_lift) {
+        uniffiCallStatus in
+    uniffi_timetug_engine_ffi_fn_method_engine_select_runtime_model(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(providerId),
+        FfiConverterString.lower(modelId),uniffiCallStatus
+    )
+}
 }
     
     /**
@@ -1985,6 +2115,20 @@ open func start()async   {
             errorHandler: nil
             
         )
+}
+    
+    /**
+     * Records whether one model can answer now. Cheap: no evidence is built and the host is not called.
+     */
+open func updateRuntimeModelAvailability(providerId: String, modelId: String, available: Bool)throws   {try rustCallWithError(FfiConverterTypeRuntimeProviderError_lift) {
+        uniffiCallStatus in
+    uniffi_timetug_engine_ffi_fn_method_engine_update_runtime_model_availability(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(providerId),
+        FfiConverterString.lower(modelId),
+        FfiConverterBool.lower(available),uniffiCallStatus
+    )
+}
 }
     
 
@@ -9142,6 +9286,312 @@ public func FfiConverterTypeReminder_lower(_ value: Reminder) -> RustBuffer {
 }
 
 
+/**
+ * One model of a provider instance and whether it can answer now.
+ */
+public struct RuntimeModelRegistration: Equatable, Hashable {
+    /**
+     * Opaque, stable model identifier.
+     */
+    public var modelId: String
+    /**
+     * Whether the model can answer now; change it with `updateRuntimeModelAvailability`.
+     */
+    public var available: Bool
+    /**
+     * Decision ids the model supports; empty means no restriction.
+     */
+    public var supported: [String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Opaque, stable model identifier.
+         */modelId: String, 
+        /**
+         * Whether the model can answer now; change it with `updateRuntimeModelAvailability`.
+         */available: Bool, 
+        /**
+         * Decision ids the model supports; empty means no restriction.
+         */supported: [String]) {
+        self.modelId = modelId
+        self.available = available
+        self.supported = supported
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension RuntimeModelRegistration: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRuntimeModelRegistration: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RuntimeModelRegistration {
+        return
+            try RuntimeModelRegistration(
+                modelId: FfiConverterString.read(from: &buf), 
+                available: FfiConverterBool.read(from: &buf), 
+                supported: FfiConverterSequenceString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RuntimeModelRegistration, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.modelId, into: &buf)
+        FfiConverterBool.write(value.available, into: &buf)
+        FfiConverterSequenceString.write(value.supported, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRuntimeModelRegistration_lift(_ buf: RustBuffer) throws -> RuntimeModelRegistration {
+    return try FfiConverterTypeRuntimeModelRegistration.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRuntimeModelRegistration_lower(_ value: RuntimeModelRegistration) -> RustBuffer {
+    return FfiConverterTypeRuntimeModelRegistration.lower(value)
+}
+
+
+/**
+ * A provider instance the host adds to a running engine.
+ */
+public struct RuntimeProviderRegistration: Equatable, Hashable {
+    /**
+     * Opaque, stable provider identifier.
+     */
+    public var providerId: String
+    /**
+     * Configuration revision; a replacement must carry a greater one.
+     */
+    public var revision: UInt32
+    /**
+     * Whether it runs on this device. Anything else can be managed but never selected.
+     */
+    public var onDevice: Bool
+    /**
+     * The provider's models.
+     */
+    public var models: [RuntimeModelRegistration]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Opaque, stable provider identifier.
+         */providerId: String, 
+        /**
+         * Configuration revision; a replacement must carry a greater one.
+         */revision: UInt32, 
+        /**
+         * Whether it runs on this device. Anything else can be managed but never selected.
+         */onDevice: Bool, 
+        /**
+         * The provider's models.
+         */models: [RuntimeModelRegistration]) {
+        self.providerId = providerId
+        self.revision = revision
+        self.onDevice = onDevice
+        self.models = models
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension RuntimeProviderRegistration: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRuntimeProviderRegistration: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RuntimeProviderRegistration {
+        return
+            try RuntimeProviderRegistration(
+                providerId: FfiConverterString.read(from: &buf), 
+                revision: FfiConverterUInt32.read(from: &buf), 
+                onDevice: FfiConverterBool.read(from: &buf), 
+                models: FfiConverterSequenceTypeRuntimeModelRegistration.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RuntimeProviderRegistration, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.providerId, into: &buf)
+        FfiConverterUInt32.write(value.revision, into: &buf)
+        FfiConverterBool.write(value.onDevice, into: &buf)
+        FfiConverterSequenceTypeRuntimeModelRegistration.write(value.models, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRuntimeProviderRegistration_lift(_ buf: RustBuffer) throws -> RuntimeProviderRegistration {
+    return try FfiConverterTypeRuntimeProviderRegistration.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRuntimeProviderRegistration_lower(_ value: RuntimeProviderRegistration) -> RustBuffer {
+    return FfiConverterTypeRuntimeProviderRegistration.lower(value)
+}
+
+
+/**
+ * What is registered and selected now.
+ */
+public struct RuntimeProviderSnapshot: Equatable, Hashable {
+    /**
+     * Registered provider instances, ordered by identifier.
+     */
+    public var providers: [RuntimeProviderRegistration]
+    /**
+     * The selection, if any.
+     */
+    public var selection: RuntimeSelection?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Registered provider instances, ordered by identifier.
+         */providers: [RuntimeProviderRegistration], 
+        /**
+         * The selection, if any.
+         */selection: RuntimeSelection?) {
+        self.providers = providers
+        self.selection = selection
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension RuntimeProviderSnapshot: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRuntimeProviderSnapshot: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RuntimeProviderSnapshot {
+        return
+            try RuntimeProviderSnapshot(
+                providers: FfiConverterSequenceTypeRuntimeProviderRegistration.read(from: &buf), 
+                selection: FfiConverterOptionTypeRuntimeSelection.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RuntimeProviderSnapshot, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeRuntimeProviderRegistration.write(value.providers, into: &buf)
+        FfiConverterOptionTypeRuntimeSelection.write(value.selection, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRuntimeProviderSnapshot_lift(_ buf: RustBuffer) throws -> RuntimeProviderSnapshot {
+    return try FfiConverterTypeRuntimeProviderSnapshot.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRuntimeProviderSnapshot_lower(_ value: RuntimeProviderSnapshot) -> RustBuffer {
+    return FfiConverterTypeRuntimeProviderSnapshot.lower(value)
+}
+
+
+/**
+ * The explicit selection.
+ */
+public struct RuntimeSelection: Equatable, Hashable {
+    /**
+     * The selected provider instance.
+     */
+    public var providerId: String
+    /**
+     * The selected model.
+     */
+    public var modelId: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The selected provider instance.
+         */providerId: String, 
+        /**
+         * The selected model.
+         */modelId: String) {
+        self.providerId = providerId
+        self.modelId = modelId
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension RuntimeSelection: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRuntimeSelection: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RuntimeSelection {
+        return
+            try RuntimeSelection(
+                providerId: FfiConverterString.read(from: &buf), 
+                modelId: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RuntimeSelection, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.providerId, into: &buf)
+        FfiConverterString.write(value.modelId, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRuntimeSelection_lift(_ buf: RustBuffer) throws -> RuntimeSelection {
+    return try FfiConverterTypeRuntimeSelection.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRuntimeSelection_lower(_ value: RuntimeSelection) -> RustBuffer {
+    return FfiConverterTypeRuntimeSelection.lower(value)
+}
+
+
 public struct ScheduledTakeover: Equatable, Hashable {
     public var event: TimeTugCalendarEvent
     public var fireAt: Timestamp
@@ -13582,6 +14032,146 @@ public func FfiConverterTypeRuleEnd_lower(_ value: RuleEnd) -> RustBuffer {
 
 
 /**
+ * Why a runtime provider operation was refused. A refused operation changes nothing.
+ */
+public 
+enum RuntimeProviderError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+    
+    
+    /**
+     * An identifier or a supported decision id is not acceptable, a model is listed twice, or a bound is exceeded.
+     */
+    case Invalid
+    /**
+     * A provider with this identifier is registered already.
+     */
+    case Duplicate
+    /**
+     * No provider with this identifier is registered.
+     */
+    case UnknownProvider
+    /**
+     * The provider has no such model.
+     */
+    case UnknownModel
+    /**
+     * A replacement must carry a greater revision.
+     */
+    case StaleRevision
+    /**
+     * A provider that does not run on this device cannot be selected.
+     */
+    case RemoteNotSupported
+    /**
+     * The model does not support the typed same-appointment decision.
+     */
+    case Unsupported
+    /**
+     * The engine was not built with `newWithRuntimeProviders`.
+     */
+    case NotRuntimeEngine
+
+    
+
+    
+
+    
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+    
+}
+
+#if compiler(>=6)
+extension RuntimeProviderError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRuntimeProviderError: FfiConverterRustBuffer {
+    typealias SwiftType = RuntimeProviderError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RuntimeProviderError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        
+
+        
+        case 1: return .Invalid
+        case 2: return .Duplicate
+        case 3: return .UnknownProvider
+        case 4: return .UnknownModel
+        case 5: return .StaleRevision
+        case 6: return .RemoteNotSupported
+        case 7: return .Unsupported
+        case 8: return .NotRuntimeEngine
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: RuntimeProviderError, into buf: inout [UInt8]) {
+        switch value {
+
+        
+
+        
+        
+        case .Invalid:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .Duplicate:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .UnknownProvider:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .UnknownModel:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .StaleRevision:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .RemoteNotSupported:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .Unsupported:
+            writeInt(&buf, Int32(7))
+        
+        
+        case .NotRuntimeEngine:
+            writeInt(&buf, Int32(8))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRuntimeProviderError_lift(_ buf: RustBuffer) throws -> RuntimeProviderError {
+    return try FfiConverterTypeRuntimeProviderError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRuntimeProviderError_lower(_ value: RuntimeProviderError) -> RustBuffer {
+    return FfiConverterTypeRuntimeProviderError.lower(value)
+}
+
+
+/**
  * Whether an event repeats.
  */
 
@@ -15135,6 +15725,30 @@ fileprivate struct FfiConverterOptionTypeRecurrenceRule: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeRuntimeSelection: FfiConverterRustBuffer {
+    typealias SwiftType = RuntimeSelection?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeRuntimeSelection.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeRuntimeSelection.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeScheduledTakeover: FfiConverterRustBuffer {
     typealias SwiftType = ScheduledTakeover?
 
@@ -16057,6 +16671,56 @@ fileprivate struct FfiConverterSequenceTypeReminder: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeReminder.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeRuntimeModelRegistration: FfiConverterRustBuffer {
+    typealias SwiftType = [RuntimeModelRegistration]
+
+    public static func write(_ value: [RuntimeModelRegistration], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeRuntimeModelRegistration.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [RuntimeModelRegistration] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [RuntimeModelRegistration]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeRuntimeModelRegistration.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeRuntimeProviderRegistration: FfiConverterRustBuffer {
+    typealias SwiftType = [RuntimeProviderRegistration]
+
+    public static func write(_ value: [RuntimeProviderRegistration], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeRuntimeProviderRegistration.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [RuntimeProviderRegistration] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [RuntimeProviderRegistration]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeRuntimeProviderRegistration.read(from: &buf))
         }
         return seq
     }
@@ -17034,6 +17698,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_timetug_engine_ffi_checksum_func_validate_recurrence_rule() != 62181) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_clear_runtime_selection() != 53168) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_timetug_engine_ffi_checksum_method_engine_current_agenda() != 32976) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -17049,6 +17716,21 @@ private let initializationResult: InitializationResult = {
     if (uniffi_timetug_engine_ffi_checksum_method_engine_current_summary() != 40265) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_register_runtime_provider() != 53885) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_remove_runtime_provider() != 46876) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_replace_runtime_provider() != 20092) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_runtime_provider_snapshot() != 19902) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_select_runtime_model() != 30920) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_timetug_engine_ffi_checksum_method_engine_send() != 24504) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -17059,6 +17741,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_timetug_engine_ffi_checksum_method_engine_start() != 9496) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_update_runtime_model_availability() != 52715) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_timetug_engine_ffi_checksum_method_typedadjudicator_probe() != 15441) {
@@ -17185,6 +17870,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_local_decision_provider() != 19728) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_runtime_providers() != 24956) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_typed_adjudicator() != 16685) {
