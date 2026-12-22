@@ -43,13 +43,20 @@ impl Engine {
         provider: RuntimeProvider,
         callback: Arc<dyn LocalDecisionProvider>,
     ) -> Result<(), RuntimeProviderError> {
+        let id = provider.provider_id.clone();
         let result = self.registry()?.replace(provider, callback);
+        if result.is_ok() {
+            self.forget_provider_verdicts(&id);
+        }
         self.after(result)
     }
 
     /// Removes a provider instance; a selection of it is cleared.
     pub fn remove_runtime_provider(&self, provider_id: &str) -> Result<(), RuntimeProviderError> {
         let result = self.registry()?.remove(provider_id);
+        if result.is_ok() {
+            self.forget_provider_verdicts(provider_id);
+        }
         self.after(result)
     }
 
@@ -87,6 +94,26 @@ impl Engine {
         &self,
     ) -> Result<RuntimeProviderSnapshot, RuntimeProviderError> {
         Ok(self.registry()?.snapshot())
+    }
+
+    /// Durably drops the cached verdicts of a provider instance that was removed or replaced, so no later registration
+    /// of the same provider id can read them, now or after a restart. Runs after the registry changed and before the
+    /// engine re-resolves; takes the engine lock, then the store's. A pass that answered under the old instance is
+    /// refused by the store's epoch check or recorded before this runs and dropped here. A failed write is retried by
+    /// the next `persist_dedup` (the saved state still differs). Before `Start` nothing is loaded; `Start` applies
+    /// the registry's `forgotten` ids after loading instead.
+    fn forget_provider_verdicts(&self, provider_id: &str) {
+        let mut inner = self.lock();
+        if inner.stopped || !inner.started {
+            return;
+        }
+        if let Some(snapshot) = self
+            .store
+            .forget_typed_provider_verdicts(provider_id, self.host.clock.now())
+        {
+            self.apply(&mut inner, snapshot);
+        }
+        self.persist_dedup(&mut inner);
     }
 
     /// Called after the registry's lock is released. Re-keys the store's pending pairs to the new eligible engine (or

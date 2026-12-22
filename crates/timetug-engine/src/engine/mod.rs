@@ -752,6 +752,14 @@ impl Engine {
             inner.last_saved_dedup_state = Some(dedup.clone());
             // await point (Engine.swift:196): `store.load` is synchronous in Rust.
             self.store.load(dedup);
+            // Providers removed or replaced before `Start` could not purge what was not loaded yet.
+            if let Some(registry) = &self.runtime_providers {
+                let now = self.host.clock.now();
+                for id in registry.forgotten() {
+                    let _ = self.store.forget_typed_provider_verdicts(&id, now);
+                }
+                self.persist_dedup(&mut inner);
+            }
         }
         if let Some(adjudicator) = &self.adjudicator {
             // await point (Engine.swift:197): no lock is held.

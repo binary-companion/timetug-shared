@@ -698,3 +698,175 @@ async fn the_first_instance_keeps_the_published_identity_across_a_restart() {
     h2.settle().await;
     assert_eq!(again.requests(), 0, "served from the persisted verdict");
 }
+
+async fn restart(previous: &EngineHarness) -> EngineHarness {
+    previous.engine.send(EngineCommand::Stop).await;
+    let next = EngineHarness::with(HarnessOptions {
+        runtime_providers: true,
+        inference_enabled: true,
+        directory: Some(previous.directory.clone()),
+        accounts: look_alikes(2),
+        ..HarnessOptions::default()
+    })
+    .await;
+    next.engine.send(EngineCommand::Start).await;
+    next.wait_for_state(|s| s.statuses.len() == 2).await;
+    next
+}
+
+/// Persisted-removal finding: a removed first instance must not regain its persisted verdict after a restart and a
+/// fresh registration of the same provider, model and revision.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_removed_first_instance_does_not_regain_its_verdict_after_a_restart() {
+    let h1 = run(true, None).await;
+    let old = Fake::new("same");
+    register(&h1, "p1", &[("m1", true)], &old);
+    h1.engine.select_runtime_model("p1", "m1").unwrap();
+    h1.wait_for_state(|s| s.events.len() == 1).await;
+    h1.settle().await;
+    assert!(
+        saved(&h1).contains("\"same\""),
+        "the old verdict is persisted"
+    );
+    h1.engine.remove_runtime_provider("p1").unwrap();
+    h1.settle().await;
+    assert!(
+        !saved(&h1).contains("\"same\""),
+        "removal purged the persisted verdict"
+    );
+    let h2 = restart(&h1).await;
+    let fresh = Fake::new("different");
+    register(&h2, "p1", &[("m1", true)], &fresh);
+    h2.engine.select_runtime_model("p1", "m1").unwrap();
+    h2.wait_until("the new provider is really called", || {
+        fresh.requests() == 1
+    })
+    .await;
+    h2.settle().await;
+    assert_eq!(
+        h2.engine.current_state().events.len(),
+        2,
+        "the old verdict was not replayed"
+    );
+}
+
+fn verdict_count(h: &EngineHarness) -> usize {
+    saved(h).matches("\"answer\"").count()
+}
+
+/// The purge covers every model and every revision of the removed provider, and nothing else.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn removal_purges_every_model_and_revision_of_that_provider_only() {
+    let h1 = run(true, None).await;
+    let other = Fake::new("same");
+    register(&h1, "q", &[("m1", true)], &other);
+    h1.engine.select_runtime_model("q", "m1").unwrap();
+    h1.wait_for_state(|s| s.events.len() == 1).await;
+    h1.settle().await;
+    assert_eq!(verdict_count(&h1), 1);
+    let old = Fake::new("different");
+    register(&h1, "p1", &[("m1", true), ("m2", true)], &old);
+    h1.engine.select_runtime_model("p1", "m1").unwrap();
+    h1.wait_until("m1 asked", || old.requests() == 1).await;
+    h1.settle().await;
+    h1.engine.select_runtime_model("p1", "m2").unwrap();
+    h1.wait_until("m2 asked", || old.requests() == 2).await;
+    h1.settle().await;
+    let next = Fake::new("different");
+    h1.engine
+        .replace_runtime_provider(
+            provider("p1", 1, &[("m1", true), ("m2", true)]),
+            next.clone(),
+        )
+        .unwrap();
+    h1.settle().await;
+    h1.engine.select_runtime_model("p1", "m1").unwrap();
+    h1.wait_until("revision 1 asked", || next.requests() >= 1)
+        .await;
+    h1.settle().await;
+    assert_eq!(
+        verdict_count(&h1),
+        3,
+        "q, plus p1 at revision 1 for m1 and m2"
+    );
+    h1.engine.remove_runtime_provider("p1").unwrap();
+    h1.settle().await;
+    assert_eq!(verdict_count(&h1), 1, "only the unrelated verdict is left");
+    assert!(saved(&h1).contains("\"same\""));
+    // After a restart the unrelated provider still reads its own verdict and every p1 identity is asked afresh.
+    let h2 = restart(&h1).await;
+    let again = Fake::new("different");
+    register(&h2, "q", &[("m1", true)], &again);
+    h2.engine.select_runtime_model("q", "m1").unwrap();
+    h2.wait_for_state(|s| s.events.len() == 1).await;
+    h2.settle().await;
+    assert_eq!(again.requests(), 0, "unrelated cache was not evicted");
+    let fresh = Fake::new("different");
+    register(&h2, "p1", &[("m1", true), ("m2", true)], &fresh);
+    h2.engine.select_runtime_model("p1", "m2").unwrap();
+    h2.wait_until("m2 asked afresh", || fresh.requests() == 1)
+        .await;
+}
+
+/// A failed write is not silent and is retried: the next successful save carries the purged state, and until then the
+/// in-memory cache is already purged.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_failed_purge_write_is_retried_by_the_next_save() {
+    let h1 = run(true, None).await;
+    let old = Fake::new("same");
+    register(&h1, "p1", &[("m1", true)], &old);
+    h1.engine.select_runtime_model("p1", "m1").unwrap();
+    h1.wait_for_state(|s| s.events.len() == 1).await;
+    h1.settle().await;
+    let file = h1.dedup_file();
+    let kept = std::fs::read_to_string(&file).unwrap();
+    // Make the write fail: a directory sits where the file goes.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    h1.engine.remove_runtime_provider("p1").unwrap();
+    h1.settle().await;
+    assert!(file.is_dir(), "the write failed");
+    assert_eq!(
+        h1.engine.current_state().events.len(),
+        2,
+        "purged in memory"
+    );
+    // The disk recovers; the next save (any dedup persist) writes the purged state.
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::write(&file, &kept).unwrap();
+    let other = Fake::new("different");
+    register(&h1, "q", &[("m1", true)], &other);
+    h1.engine.select_runtime_model("q", "m1").unwrap();
+    h1.wait_until("q asked", || other.requests() == 1).await;
+    h1.settle().await;
+    assert!(
+        !saved(&h1).contains("\"same\""),
+        "the retried save carries the purge"
+    );
+}
+
+/// A removal before `Start` cannot purge what is not loaded yet; `Start` applies it after loading.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_removal_before_start_purges_the_persisted_verdict_when_it_loads() {
+    let h1 = run(true, None).await;
+    let old = Fake::new("same");
+    register(&h1, "p1", &[("m1", true)], &old);
+    h1.engine.select_runtime_model("p1", "m1").unwrap();
+    h1.wait_for_state(|s| s.events.len() == 1).await;
+    h1.settle().await;
+    h1.engine.send(EngineCommand::Stop).await;
+    let h2 = EngineHarness::with(HarnessOptions {
+        runtime_providers: true,
+        inference_enabled: true,
+        directory: Some(h1.directory.clone()),
+        accounts: look_alikes(2),
+        ..HarnessOptions::default()
+    })
+    .await;
+    register(&h2, "p1", &[("m1", true)], &Fake::new("same"));
+    h2.engine.remove_runtime_provider("p1").unwrap();
+    h2.engine.send(EngineCommand::Start).await;
+    h2.wait_for_state(|s| s.statuses.len() == 2).await;
+    h2.settle().await;
+    assert!(!saved(&h2).contains("\"same\""), "purged at load");
+}

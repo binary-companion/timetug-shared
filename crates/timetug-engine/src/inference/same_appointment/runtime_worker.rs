@@ -251,4 +251,39 @@ mod tests {
         assert_ne!(one, runtime_engine_id(&id("p", "m"), 1, Some("aa.1")));
         assert_ne!(one, runtime_engine_id(&id("p", "m"), 1, None));
     }
+
+    #[test]
+    fn forgetting_a_provider_drops_every_model_revision_and_instance_of_it_and_nothing_else() {
+        use calendar_core::Timestamp;
+        use timetug_core::dedup::adjudication::{
+            AdjudicationVerdict, EngineInfo, VerdictAnswer, VerdictCache,
+        };
+        let now = Timestamp::from_second(1_792_065_600).unwrap();
+        let mut cache = VerdictCache::default();
+        let mut put = |key: &str, engine: String| {
+            let key: String = key.into();
+            cache.store(
+                &AdjudicationVerdict::new(key, VerdictAnswer::Same),
+                &EngineInfo::new(engine, "m", true),
+                now,
+                now,
+            );
+        };
+        put("p-m1-r0", runtime_engine_id(&id("p", "m1"), 0, None));
+        put("p-m2-r0", runtime_engine_id(&id("p", "m2"), 0, None));
+        put("p-m1-r3", runtime_engine_id(&id("p", "m1"), 3, None));
+        put(
+            "p-m1-tag",
+            runtime_engine_id(&id("p", "m1"), 2, Some("aa.1")),
+        );
+        put("p1", runtime_engine_id(&id("p1", "m1"), 0, None));
+        put("p1-r1", runtime_engine_id(&id("p1", "m1"), 1, None));
+        put("q", runtime_engine_id(&id("q", "p"), 0, None));
+        put("legacy", "typed:p".into());
+        put("legacy-named-p", "p".into());
+        assert!(cache.forget_typed_provider("p"));
+        let left: Vec<&str> = cache.entries().keys().map(String::as_str).collect();
+        assert_eq!(left, ["legacy", "legacy-named-p", "p1", "p1-r1", "q"]);
+        assert!(!cache.forget_typed_provider("p"), "nothing left to drop");
+    }
 }

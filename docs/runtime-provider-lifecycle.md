@@ -71,6 +71,17 @@ The legacy constructors (`Engine::new`, `new_for_typed_probe`, `new_with_local_d
   every further new id is treated as a re-registration (safe: it only costs cache reuse). Host responsibility: a changed
   configuration or backend that keeps its ids across an engine restart must bump `revision`; the engine cannot tell
   that apart from the same configuration.
+- **Durable purge on removal.** `remove_runtime_provider` and `replace_runtime_provider` also drop the cached typed
+  verdicts of that provider id from the store, for every model, revision and instance tag, and the engine saves the
+  smaller state at once. A first instance that was removed can therefore not regain its persisted verdict after a
+  restart and a fresh registration of the same provider, model and revision. Only that provider's typed entries go:
+  other providers and legacy entries stay. The purge runs after the registry changed and takes the engine lock, then
+  the store's lock (no registry lock): a pass that answered under the removed instance is either refused by the epoch
+  check under the store's lock or recorded before the purge and dropped by it. A removal or replacement before `Start`
+  is remembered and applied when `Start` loads the persisted state. The persisted format is unchanged (entries are only
+  deleted). If the write fails, the in-memory cache is already purged and the next successful dedup save carries it; a
+  process that dies before that save, with a failed disk, leaves the old verdict on disk. A removed and re-registered
+  unchanged configuration is judged again once (safe, not a regression of the never-removed case).
 - **Final write.** The adjudicator re-checks the epoch after every await, but the store records verdicts later, under
   its own lock. `DuplicateAdjudicator::lifecycle_epoch` (additive, default 0) lets the store read the epoch under that
   same lock, in the existing order (store lock, then the registry's leaf mutex, no `.await` held), when the pass starts

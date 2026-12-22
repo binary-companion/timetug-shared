@@ -805,6 +805,23 @@ impl CalendarStore {
         state.make_snapshot(now)
     }
 
+    /// Drops the cached typed verdicts of one provider id (every model, revision and instance) and returns a new
+    /// snapshot, or `None` when there were none. Takes only this store's lock and does not invalidate a pass in
+    /// flight: a pass that answered under the provider is discarded by the adjudicator's `lifecycle_epoch` check,
+    /// which runs under the same lock as this call, so it either records before this runs (and is dropped here) or
+    /// is refused after.
+    pub fn forget_typed_provider_verdicts(
+        &self,
+        provider_id: &str,
+        now: Timestamp,
+    ) -> Option<CalendarSnapshot> {
+        let mut state = self.lock();
+        state
+            .verdicts
+            .forget_typed_provider(provider_id)
+            .then(|| state.make_snapshot(now))
+    }
+
     /// The lessons and verdicts to persist.
     pub fn state(&self) -> DedupState {
         let state = self.lock();
