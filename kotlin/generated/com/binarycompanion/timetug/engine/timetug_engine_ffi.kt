@@ -107,7 +107,15 @@ internal open class ForeignBytes : Structure() {
     class ByValue : ForeignBytes(), Structure.ByValue
 }
 
-// Converter for `&[u8]` / `[ByRef] bytes` arguments.
+// Converter for `&[u8]` / `[ByRef] bytes` AND `&mut [u8]` / `[ByMutRef] bytes`
+// arguments.
+//
+// Both take the identical zero-copy path: a direct `ByteBuffer`'s native
+// address is handed to Rust as a borrow for the duration of the (synchronous)
+// call. For `&mut [u8]` arguments Rust may WRITE through this pointer, and the
+// writes land directly in the caller's `ByteBuffer` — there is no read-only
+// direct-buffer distinction at the JNA layer, so callers that pass a buffer
+// they expect to stay unmodified must not use a `&mut [u8]` function.
 //
 // Only `lower` is valid — zero-copy byte buffers only flow foreign -> Rust,
 // and only in argument position. `lift`, `read`, `write`, and
@@ -117,6 +125,7 @@ internal open class ForeignBytes : Structure() {
 //
 // The provided `ByteBuffer` MUST be direct — only direct buffers have a
 // stable native address that JNA can expose via `getDirectBufferPointer`.
+// Rust borrows [position, limit); position and limit are not changed.
 // The returned `ForeignBytes.ByValue` is only valid for the duration of
 // the FFI call; the Rust side treats it as a borrow.
 internal object FfiConverterByRefBytes : FfiConverter<java.nio.ByteBuffer, ForeignBytes.ByValue> {
@@ -127,7 +136,8 @@ internal object FfiConverterByRefBytes : FfiConverter<java.nio.ByteBuffer, Forei
         fb.len = remaining
         // Zero-length direct buffers: skip getDirectBufferPointer (platform-variable behavior)
         // and pass null. The Rust side treats (null, 0) as &[].
-        fb.data = if (remaining == 0) null else com.sun.jna.Native.getDirectBufferPointer(value)
+        // getDirectBufferPointer ignores position(), so offset the pointer by it.
+        fb.data = if (remaining == 0) null else com.sun.jna.Native.getDirectBufferPointer(value)?.share(value.position().toLong())
         return fb
     }
 
@@ -269,23 +279,71 @@ interface UniffiRustCallStatusErrorHandler<E> {
     fun lift(error_buf: RustBuffer.ByValue): E;
 }
 
+/**
+ * Reusable native memory for the `RustCallStatus` out-parameter of Kotlin -> Rust calls.
+ *
+ * Every FFI function that can fail takes a pointer to a `RustCallStatus`, which Rust writes to
+ * only when the call fails. Passing a `UniffiRustCallStatus` JNA `Structure` for it means
+ * allocating the Structure (and its nested `RustBuffer` and native `Memory`) on every call, and
+ * JNA copying it to and from native memory by reflection before and after the call. That costs
+ * far more than the call itself. Instead, FFI functions take the status as a plain `Pointer` to
+ * this buffer, and a `Structure` is only built when Rust reports an error.
+ *
+ * Rust expects the caller to have set the status to success before the call, and leaves it alone
+ * when the call succeeds. One buffer per thread is enough, even when a call re-enters Rust from a
+ * callback interface on the same thread, as long as whoever reads a failure also resets the
+ * buffer (`takeFailure`). The buffer is then all zeros at every moment except between Rust
+ * writing a failure and the caller reading it, so an inner call's failure can't become the
+ * result of the call it's nested in, and a successful call reads the zeros Rust left untouched.
+ *
+ * Thread safety: each thread has its own buffer (a `ThreadLocal`), and Rust only writes to the
+ * status during the call, on the calling thread, so a buffer is never shared between threads.
+ *
+ * @suppress
+ */
+internal object UniffiRustCallStatusBuffer {
+    private val size: Int = UniffiRustCallStatus().size()
+
+    // Not `ThreadLocal.withInitial`, which needs Android API level 26.
+    private val buffer = object : ThreadLocal<com.sun.jna.Memory>() {
+        override fun initialValue() = com.sun.jna.Memory(size.toLong()).also { it.clear() }
+    }
+
+    // get() is nullable on some platforms (Android) and not on others (JDK).
+    // `!!` ensures it works in both environments.
+    // `get()` never returns a null value since we implement `initialValue()`.
+    fun get(): Pointer = buffer.get()!!
+
+    /** Copy a failed call's status out for the error handlers and reset the buffer to success. */
+    fun takeFailure(buffer: Pointer): UniffiRustCallStatus {
+        val status = UniffiRustCallStatus()
+        status.pointer.write(0, buffer.getByteArray(0, size), 0, size)
+        status.read()
+        buffer.setByte(0, UNIFFI_CALL_SUCCESS)
+        return status
+    }
+}
+
 // Helpers for calling Rust
 // In practice we usually need to be synchronized to call this safely, so it doesn't
 // synchronize itself
 
 // Call a rust function that returns a Result<>.  Pass in the Error class companion that corresponds to the Err
-private inline fun <U, E: kotlin.Exception> uniffiRustCallWithError(errorHandler: UniffiRustCallStatusErrorHandler<E>, callback: (UniffiRustCallStatus) -> U): U {
-    var status = UniffiRustCallStatus()
+//
+// `callback` receives a pointer to the `RustCallStatus` to pass to the FFI function.
+private inline fun <U, E: kotlin.Exception> uniffiRustCallWithError(errorHandler: UniffiRustCallStatusErrorHandler<E>, callback: (Pointer) -> U): U {
+    val status = UniffiRustCallStatusBuffer.get()
     val return_value = callback(status)
-    uniffiCheckCallStatus(errorHandler, status)
+    // `code` is the first field, a single byte.
+    if (status.getByte(0) != UNIFFI_CALL_SUCCESS) {
+        uniffiHandleCallError(errorHandler, UniffiRustCallStatusBuffer.takeFailure(status))
+    }
     return return_value
 }
 
-// Check UniffiRustCallStatus and throw an error if the call wasn't successful
-private fun<E: kotlin.Exception> uniffiCheckCallStatus(errorHandler: UniffiRustCallStatusErrorHandler<E>, status: UniffiRustCallStatus) {
-    if (status.isSuccess()) {
-        return
-    } else if (status.isError()) {
+// Throw the exception for a failed call's UniffiRustCallStatus
+private fun<E: kotlin.Exception> uniffiHandleCallError(errorHandler: UniffiRustCallStatusErrorHandler<E>, status: UniffiRustCallStatus): Nothing {
+    if (status.isError()) {
         throw errorHandler.lift(status.error_buf)
     } else if (status.isPanic()) {
         // when the rust code sees a panic, it tries to construct a rustbuffer
@@ -297,7 +355,7 @@ private fun<E: kotlin.Exception> uniffiCheckCallStatus(errorHandler: UniffiRustC
             throw InternalException("Rust panic")
         }
     } else {
-        throw InternalException("Unknown rust call status: $status.code")
+        throw InternalException("Unknown rust call status: ${status.code}")
     }
 }
 
@@ -314,7 +372,7 @@ object UniffiNullRustCallStatusErrorHandler: UniffiRustCallStatusErrorHandler<In
 }
 
 // Call a rust function that returns a plain value
-private inline fun <U> uniffiRustCall(callback: (UniffiRustCallStatus) -> U): U {
+private inline fun <U> uniffiRustCall(callback: (Pointer) -> U): U {
     return uniffiRustCallWithError(UniffiNullRustCallStatusErrorHandler, callback)
 }
 
@@ -325,7 +383,7 @@ internal inline fun<T> uniffiTraitInterfaceCall(
 ) {
     try {
         writeReturn(makeCall())
-    } catch(e: kotlin.Exception) {
+    } catch(e: kotlin.Throwable) {
         val err = try { e.stackTraceToString() } catch(_: Throwable) { "" }
         callStatus.code = UNIFFI_CALL_UNEXPECTED_ERROR
         callStatus.error_buf = FfiConverterString.lower(err)
@@ -340,7 +398,7 @@ internal inline fun<T, reified E: Throwable> uniffiTraitInterfaceCallWithError(
 ) {
     try {
         writeReturn(makeCall())
-    } catch(e: kotlin.Exception) {
+    } catch(e: kotlin.Throwable) {
         if (e is E) {
             callStatus.code = UNIFFI_CALL_ERROR
             callStatus.error_buf = lowerError(e)
@@ -1266,6 +1324,7 @@ internal object UniffiLib {
 
     init {
         Native.register(UniffiLib::class.java, findLibraryName(componentName = "timetug_engine_ffi"))
+        uniffiEnsureInitialized()
         uniffiCallbackInterfaceAuthorizationInteraction.register(this)
         uniffiCallbackInterfaceCredentialStore.register(this)
         uniffiCallbackInterfaceDiagnosticSink.register(this)
@@ -1283,45 +1342,45 @@ internal object UniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
-    external fun uniffi_timetug_engine_ffi_fn_clone_engine(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_clone_engine(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_free_engine(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_free_engine(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_constructor_engine_new(`config`: RustBuffer.ByValue,`host`: RustBuffer.ByValue,`observer`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_constructor_engine_new(`config`: RustBuffer.ByValue,`host`: RustBuffer.ByValue,`observer`: Long,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_constructor_engine_new_with_local_decision_provider(`config`: RustBuffer.ByValue,`host`: RustBuffer.ByValue,`observer`: Long,`registration`: RustBuffer.ByValue,`provider`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_constructor_engine_new_with_local_decision_provider(`config`: RustBuffer.ByValue,`host`: RustBuffer.ByValue,`observer`: Long,`registration`: RustBuffer.ByValue,`provider`: Long,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_constructor_engine_new_with_typed_adjudicator(`config`: RustBuffer.ByValue,`host`: RustBuffer.ByValue,`observer`: Long,`adjudicator`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_constructor_engine_new_with_typed_adjudicator(`config`: RustBuffer.ByValue,`host`: RustBuffer.ByValue,`observer`: Long,`adjudicator`: Long,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_method_engine_current_agenda(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_current_agenda(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_timetug_engine_ffi_fn_method_engine_current_candidates(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_current_candidates(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_timetug_engine_ffi_fn_method_engine_current_events(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_current_events(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_timetug_engine_ffi_fn_method_engine_current_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_current_state(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_timetug_engine_ffi_fn_method_engine_current_summary(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_current_summary(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_timetug_engine_ffi_fn_method_engine_send(`ptr`: Long,`command`: RustBuffer.ByValue,
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_method_engine_set_time_zone(`ptr`: Long,`identifier`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_set_time_zone(`ptr`: Long,`identifier`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_method_engine_shutdown(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_shutdown(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_method_engine_start(`ptr`: Long,
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_clone_typedadjudicator(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_clone_typedadjudicator(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_free_typedadjudicator(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_free_typedadjudicator(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_init_callback_vtable_typedadjudicator(`vtable`: UniffiVTableCallbackInterfaceTypedAdjudicator,
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_method_typedadjudicator_probe(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_typedadjudicator_probe(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Byte
-    external fun uniffi_timetug_engine_ffi_fn_clone_authorizationinteraction(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_clone_authorizationinteraction(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_free_authorizationinteraction(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_free_authorizationinteraction(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_init_callback_vtable_authorizationinteraction(`vtable`: UniffiVTableCallbackInterfaceAuthorizationInteraction,
     ): Unit
@@ -1329,21 +1388,21 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_timetug_engine_ffi_fn_method_authorizationinteraction_prompt_credentials(`ptr`: Long,`fields`: RustBuffer.ByValue,
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_clone_oauthredirectsession(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_clone_oauthredirectsession(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_free_oauthredirectsession(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_free_oauthredirectsession(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_init_callback_vtable_oauthredirectsession(`vtable`: UniffiVTableCallbackInterfaceOAuthRedirectSession,
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_method_oauthredirectsession_redirect_uri(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_oauthredirectsession_redirect_uri(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_timetug_engine_ffi_fn_method_oauthredirectsession_authorize(`ptr`: Long,`authorizationUrl`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_timetug_engine_ffi_fn_method_oauthredirectsession_release(`ptr`: Long,
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_clone_credentialstore(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_clone_credentialstore(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_free_credentialstore(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_free_credentialstore(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_init_callback_vtable_credentialstore(`vtable`: UniffiVTableCallbackInterfaceCredentialStore,
     ): Unit
@@ -1357,19 +1416,19 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_timetug_engine_ffi_fn_method_credentialstore_update_refresh_token(`ptr`: Long,`token`: RustBuffer.ByValue,`connectionId`: RustBuffer.ByValue,`expectedRevision`: RustBuffer.ByValue,
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_clone_diagnosticsink(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_clone_diagnosticsink(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_free_diagnosticsink(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_free_diagnosticsink(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_init_callback_vtable_diagnosticsink(`vtable`: UniffiVTableCallbackInterfaceDiagnosticSink,
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_method_diagnosticsink_log(`ptr`: Long,`diagnostic`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_diagnosticsink_log(`ptr`: Long,`diagnostic`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_method_diagnosticsink_record(`ptr`: Long,`event`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_diagnosticsink_record(`ptr`: Long,`event`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_clone_externaltokensource(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_clone_externaltokensource(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_free_externaltokensource(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_free_externaltokensource(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_init_callback_vtable_externaltokensource(`vtable`: UniffiVTableCallbackInterfaceExternalTokenSource,
     ): Unit
@@ -1377,45 +1436,45 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_timetug_engine_ffi_fn_method_externaltokensource_sign_in(`ptr`: Long,`request`: RustBuffer.ByValue,
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_clone_httptransport(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_clone_httptransport(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_free_httptransport(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_free_httptransport(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_init_callback_vtable_httptransport(`vtable`: UniffiVTableCallbackInterfaceHttpTransport,
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_method_httptransport_send(`ptr`: Long,`request`: RustBuffer.ByValue,
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_clone_localdecisionprovider(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_clone_localdecisionprovider(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_free_localdecisionprovider(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_free_localdecisionprovider(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_init_callback_vtable_localdecisionprovider(`vtable`: UniffiVTableCallbackInterfaceLocalDecisionProvider,
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_method_localdecisionprovider_decide(`ptr`: Long,`request`: RustBuffer.ByValue,
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_clone_engineobserver(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_clone_engineobserver(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_free_engineobserver(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_free_engineobserver(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_init_callback_vtable_engineobserver(`vtable`: UniffiVTableCallbackInterfaceEngineObserver,
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_method_engineobserver_state_changed(`ptr`: Long,`summary`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_engineobserver_state_changed(`ptr`: Long,`summary`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_method_engineobserver_event(`ptr`: Long,`event`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_engineobserver_event(`ptr`: Long,`event`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_clone_settingsstorage(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_clone_settingsstorage(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_free_settingsstorage(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_free_settingsstorage(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_init_callback_vtable_settingsstorage(`vtable`: UniffiVTableCallbackInterfaceSettingsStorage,
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_method_settingsstorage_load(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_settingsstorage_load(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_timetug_engine_ffi_fn_method_settingsstorage_save(`ptr`: Long,`settings`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_settingsstorage_save(`ptr`: Long,`settings`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_clone_signinprompting(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_clone_signinprompting(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_free_signinprompting(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_free_signinprompting(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_init_callback_vtable_signinprompting(`vtable`: UniffiVTableCallbackInterfaceSignInPrompting,
     ): Unit
@@ -1423,17 +1482,17 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_timetug_engine_ffi_fn_method_signinprompting_last_non_secret_values(`ptr`: Long,
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_clone_systemcalendarsource(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_clone_systemcalendarsource(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_free_systemcalendarsource(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_free_systemcalendarsource(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_init_callback_vtable_systemcalendarsource(`vtable`: UniffiVTableCallbackInterfaceSystemCalendarSource,
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_method_systemcalendarsource_id(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_systemcalendarsource_id(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_timetug_engine_ffi_fn_method_systemcalendarsource_display_name(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_systemcalendarsource_display_name(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_timetug_engine_ffi_fn_method_systemcalendarsource_capabilities(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_systemcalendarsource_capabilities(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_timetug_engine_ffi_fn_method_systemcalendarsource_request_access(`ptr`: Long,
     ): Long
@@ -1453,19 +1512,19 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_timetug_engine_ffi_fn_method_systemcalendarsource_set_change_handler(`ptr`: Long,`handler`: Long,
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_clone_systemchangehandler(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_clone_systemchangehandler(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_free_systemchangehandler(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_free_systemchangehandler(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_method_systemchangehandler_calendars_changed(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_systemchangehandler_calendars_changed(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_method_systemchangehandler_events_changed(`ptr`: Long,`calendarIds`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_systemchangehandler_events_changed(`ptr`: Long,`calendarIds`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_method_systemchangehandler_source_failed(`ptr`: Long,`error`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_method_systemchangehandler_source_failed(`ptr`: Long,`error`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_clone_textgenerator(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_clone_textgenerator(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_free_textgenerator(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_free_textgenerator(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_init_callback_vtable_textgenerator(`vtable`: UniffiVTableCallbackInterfaceTextGenerator,
     ): Unit
@@ -1473,47 +1532,47 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_timetug_engine_ffi_fn_method_textgenerator_generate(`ptr`: Long,`instructions`: RustBuffer.ByValue,`prompt`: RustBuffer.ByValue,
     ): Long
-    external fun uniffi_timetug_engine_ffi_fn_func_all_day_date_of(`instant`: Long,`zone`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_func_all_day_date_of(`instant`: Long,`zone`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_timetug_engine_ffi_fn_func_all_day_dates(`start`: Long,`end`: Long,`zone`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_func_all_day_dates(`start`: Long,`end`: Long,`zone`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_timetug_engine_ffi_fn_func_all_day_end_exclusive_after_last(`last`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_func_all_day_end_exclusive_after_last(`last`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_timetug_engine_ffi_fn_func_all_day_start_of_day(`date`: RustBuffer.ByValue,`zone`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_func_all_day_start_of_day(`date`: RustBuffer.ByValue,`zone`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_timetug_engine_ffi_fn_func_calendar_date_adding_days(`date`: RustBuffer.ByValue,`days`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_func_calendar_date_adding_days(`date`: RustBuffer.ByValue,`days`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_timetug_engine_ffi_fn_func_calendar_user_address_email(`address`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_func_calendar_user_address_email(`address`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_timetug_engine_ffi_fn_func_detect_conferences(`structured`: RustBuffer.ByValue,`location`: RustBuffer.ByValue,`url`: RustBuffer.ByValue,`notes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_func_detect_conferences(`structured`: RustBuffer.ByValue,`location`: RustBuffer.ByValue,`url`: RustBuffer.ByValue,`notes`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_timetug_engine_ffi_fn_func_event_draft_used_fields(`draft`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_func_event_draft_used_fields(`draft`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_timetug_engine_ffi_fn_func_event_patch_diff(`original`: RustBuffer.ByValue,`edited`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_func_event_patch_diff(`original`: RustBuffer.ByValue,`edited`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_timetug_engine_ffi_fn_func_event_patch_touched_fields(`patch`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_func_event_patch_touched_fields(`patch`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_timetug_engine_ffi_fn_func_event_ref_from_event(`event`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_func_event_ref_from_event(`event`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_timetug_engine_ffi_fn_func_join_url_is_allowed(`url`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_func_join_url_is_allowed(`url`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
-    external fun uniffi_timetug_engine_ffi_fn_func_patch_merge_conflicts(`patch`: RustBuffer.ByValue,`current`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_func_patch_merge_conflicts(`patch`: RustBuffer.ByValue,`current`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_timetug_engine_ffi_fn_func_require_writable(`fields`: RustBuffer.ByValue,`capabilities`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_func_require_writable(`fields`: RustBuffer.ByValue,`capabilities`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_func_validate_event_draft(`draft`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_func_validate_event_draft(`draft`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_func_validate_event_timing(`timing`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_func_validate_event_timing(`timing`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_timetug_engine_ffi_fn_func_validate_recurrence_rule(`rule`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_timetug_engine_ffi_fn_func_validate_recurrence_rule(`rule`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun ffi_timetug_engine_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_timetug_engine_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun ffi_timetug_engine_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_timetug_engine_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun ffi_timetug_engine_ffi_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_timetug_engine_ffi_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun ffi_timetug_engine_ffi_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_timetug_engine_ffi_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_timetug_engine_ffi_rust_future_poll_u8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1521,7 +1580,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_timetug_engine_ffi_rust_future_free_u8(`handle`: Long,
     ): Unit
-    external fun ffi_timetug_engine_ffi_rust_future_complete_u8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_timetug_engine_ffi_rust_future_complete_u8(`handle`: Long,uniffi_out_err: Pointer, 
     ): Int
     external fun ffi_timetug_engine_ffi_rust_future_poll_i8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1529,7 +1588,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_timetug_engine_ffi_rust_future_free_i8(`handle`: Long,
     ): Unit
-    external fun ffi_timetug_engine_ffi_rust_future_complete_i8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_timetug_engine_ffi_rust_future_complete_i8(`handle`: Long,uniffi_out_err: Pointer, 
     ): Byte
     external fun ffi_timetug_engine_ffi_rust_future_poll_u16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1537,7 +1596,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_timetug_engine_ffi_rust_future_free_u16(`handle`: Long,
     ): Unit
-    external fun ffi_timetug_engine_ffi_rust_future_complete_u16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_timetug_engine_ffi_rust_future_complete_u16(`handle`: Long,uniffi_out_err: Pointer, 
     ): Int
     external fun ffi_timetug_engine_ffi_rust_future_poll_i16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1545,7 +1604,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_timetug_engine_ffi_rust_future_free_i16(`handle`: Long,
     ): Unit
-    external fun ffi_timetug_engine_ffi_rust_future_complete_i16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_timetug_engine_ffi_rust_future_complete_i16(`handle`: Long,uniffi_out_err: Pointer, 
     ): Short
     external fun ffi_timetug_engine_ffi_rust_future_poll_u32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1553,7 +1612,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_timetug_engine_ffi_rust_future_free_u32(`handle`: Long,
     ): Unit
-    external fun ffi_timetug_engine_ffi_rust_future_complete_u32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_timetug_engine_ffi_rust_future_complete_u32(`handle`: Long,uniffi_out_err: Pointer, 
     ): Int
     external fun ffi_timetug_engine_ffi_rust_future_poll_i32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1561,7 +1620,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_timetug_engine_ffi_rust_future_free_i32(`handle`: Long,
     ): Unit
-    external fun ffi_timetug_engine_ffi_rust_future_complete_i32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_timetug_engine_ffi_rust_future_complete_i32(`handle`: Long,uniffi_out_err: Pointer, 
     ): Int
     external fun ffi_timetug_engine_ffi_rust_future_poll_u64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1569,7 +1628,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_timetug_engine_ffi_rust_future_free_u64(`handle`: Long,
     ): Unit
-    external fun ffi_timetug_engine_ffi_rust_future_complete_u64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_timetug_engine_ffi_rust_future_complete_u64(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun ffi_timetug_engine_ffi_rust_future_poll_i64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1577,7 +1636,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_timetug_engine_ffi_rust_future_free_i64(`handle`: Long,
     ): Unit
-    external fun ffi_timetug_engine_ffi_rust_future_complete_i64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_timetug_engine_ffi_rust_future_complete_i64(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun ffi_timetug_engine_ffi_rust_future_poll_f32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1585,7 +1644,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_timetug_engine_ffi_rust_future_free_f32(`handle`: Long,
     ): Unit
-    external fun ffi_timetug_engine_ffi_rust_future_complete_f32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_timetug_engine_ffi_rust_future_complete_f32(`handle`: Long,uniffi_out_err: Pointer, 
     ): Float
     external fun ffi_timetug_engine_ffi_rust_future_poll_f64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1593,7 +1652,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_timetug_engine_ffi_rust_future_free_f64(`handle`: Long,
     ): Unit
-    external fun ffi_timetug_engine_ffi_rust_future_complete_f64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_timetug_engine_ffi_rust_future_complete_f64(`handle`: Long,uniffi_out_err: Pointer, 
     ): Double
     external fun ffi_timetug_engine_ffi_rust_future_poll_rust_buffer(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1601,7 +1660,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_timetug_engine_ffi_rust_future_free_rust_buffer(`handle`: Long,
     ): Unit
-    external fun ffi_timetug_engine_ffi_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_timetug_engine_ffi_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_timetug_engine_ffi_rust_future_poll_void(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1609,7 +1668,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_timetug_engine_ffi_rust_future_free_void(`handle`: Long,
     ): Unit
-    external fun ffi_timetug_engine_ffi_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_timetug_engine_ffi_rust_future_complete_void(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
 
         
@@ -1617,7 +1676,7 @@ internal object UniffiLib {
 
 private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
     // Get the bindings contract version from our ComponentInterface
-    val bindings_contract_version = 30
+    val bindings_contract_version = 33
     // Get the scaffolding contract version by calling the into the dylib
     val scaffolding_contract_version = lib.ffi_timetug_engine_ffi_uniffi_contract_version()
     if (bindings_contract_version != scaffolding_contract_version) {
@@ -1626,211 +1685,211 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
-    if ((lib.uniffi_timetug_engine_ffi_checksum_func_all_day_date_of() and 0xFFFF) != 50048) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_func_all_day_date_of() and 0xFFFF) != 23825) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_func_all_day_dates() and 0xFFFF) != 50822) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_func_all_day_dates() and 0xFFFF) != 54842) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_func_all_day_end_exclusive_after_last() and 0xFFFF) != 2823) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_func_all_day_end_exclusive_after_last() and 0xFFFF) != 21872) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_func_all_day_start_of_day() and 0xFFFF) != 64532) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_func_all_day_start_of_day() and 0xFFFF) != 31677) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_func_calendar_date_adding_days() and 0xFFFF) != 61326) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_func_calendar_date_adding_days() and 0xFFFF) != 22629) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_func_calendar_user_address_email() and 0xFFFF) != 26366) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_func_calendar_user_address_email() and 0xFFFF) != 55111) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_func_detect_conferences() and 0xFFFF) != 16167) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_func_detect_conferences() and 0xFFFF) != 54216) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_func_event_draft_used_fields() and 0xFFFF) != 6955) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_func_event_draft_used_fields() and 0xFFFF) != 10138) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_func_event_patch_diff() and 0xFFFF) != 40856) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_func_event_patch_diff() and 0xFFFF) != 29616) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_func_event_patch_touched_fields() and 0xFFFF) != 32248) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_func_event_patch_touched_fields() and 0xFFFF) != 54042) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_func_event_ref_from_event() and 0xFFFF) != 2106) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_func_event_ref_from_event() and 0xFFFF) != 22965) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_func_join_url_is_allowed() and 0xFFFF) != 8779) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_func_join_url_is_allowed() and 0xFFFF) != 16234) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_func_patch_merge_conflicts() and 0xFFFF) != 56604) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_func_patch_merge_conflicts() and 0xFFFF) != 44427) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_func_require_writable() and 0xFFFF) != 22143) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_func_require_writable() and 0xFFFF) != 9480) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_func_validate_event_draft() and 0xFFFF) != 42935) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_func_validate_event_draft() and 0xFFFF) != 13706) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_func_validate_event_timing() and 0xFFFF) != 17207) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_func_validate_event_timing() and 0xFFFF) != 18058) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_func_validate_recurrence_rule() and 0xFFFF) != 62181) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_func_validate_recurrence_rule() and 0xFFFF) != 19152) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_current_agenda() and 0xFFFF) != 32976) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_current_agenda() and 0xFFFF) != 13224) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_current_candidates() and 0xFFFF) != 29460) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_current_candidates() and 0xFFFF) != 38906) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_current_events() and 0xFFFF) != 38730) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_current_events() and 0xFFFF) != 33539) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_current_state() and 0xFFFF) != 19753) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_current_state() and 0xFFFF) != 23166) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_current_summary() and 0xFFFF) != 40265) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_current_summary() and 0xFFFF) != 5470) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_send() and 0xFFFF) != 24504) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_send() and 0xFFFF) != 55199) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_set_time_zone() and 0xFFFF) != 50697) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_set_time_zone() and 0xFFFF) != 39098) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_shutdown() and 0xFFFF) != 31720) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_shutdown() and 0xFFFF) != 53073) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_start() and 0xFFFF) != 9496) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_start() and 0xFFFF) != 47114) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_typedadjudicator_probe() and 0xFFFF) != 15441) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_typedadjudicator_probe() and 0xFFFF) != 36061) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_authorizationinteraction_begin_oauth_redirect() and 0xFFFF) != 28168) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_authorizationinteraction_begin_oauth_redirect() and 0xFFFF) != 13569) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_authorizationinteraction_prompt_credentials() and 0xFFFF) != 27325) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_authorizationinteraction_prompt_credentials() and 0xFFFF) != 28039) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_oauthredirectsession_redirect_uri() and 0xFFFF) != 47526) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_oauthredirectsession_redirect_uri() and 0xFFFF) != 39327) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_oauthredirectsession_authorize() and 0xFFFF) != 34025) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_oauthredirectsession_authorize() and 0xFFFF) != 35886) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_oauthredirectsession_release() and 0xFFFF) != 57050) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_oauthredirectsession_release() and 0xFFFF) != 37768) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_credentialstore_secrets() and 0xFFFF) != 49760) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_credentialstore_secrets() and 0xFFFF) != 60796) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_credentialstore_set_secrets() and 0xFFFF) != 62821) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_credentialstore_set_secrets() and 0xFFFF) != 54874) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_credentialstore_remove_secrets() and 0xFFFF) != 36231) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_credentialstore_remove_secrets() and 0xFFFF) != 50505) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_credentialstore_credential_snapshot() and 0xFFFF) != 1924) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_credentialstore_credential_snapshot() and 0xFFFF) != 24488) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_credentialstore_update_refresh_token() and 0xFFFF) != 52233) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_credentialstore_update_refresh_token() and 0xFFFF) != 11852) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_diagnosticsink_log() and 0xFFFF) != 2374) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_diagnosticsink_log() and 0xFFFF) != 47587) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_diagnosticsink_record() and 0xFFFF) != 46196) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_diagnosticsink_record() and 0xFFFF) != 52405) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_externaltokensource_access_token() and 0xFFFF) != 52861) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_externaltokensource_access_token() and 0xFFFF) != 30293) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_externaltokensource_sign_in() and 0xFFFF) != 32907) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_externaltokensource_sign_in() and 0xFFFF) != 48016) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_httptransport_send() and 0xFFFF) != 16859) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_httptransport_send() and 0xFFFF) != 9100) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_localdecisionprovider_decide() and 0xFFFF) != 26782) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_localdecisionprovider_decide() and 0xFFFF) != 34942) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engineobserver_state_changed() and 0xFFFF) != 60893) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engineobserver_state_changed() and 0xFFFF) != 44605) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engineobserver_event() and 0xFFFF) != 10980) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engineobserver_event() and 0xFFFF) != 14664) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_settingsstorage_load() and 0xFFFF) != 29236) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_settingsstorage_load() and 0xFFFF) != 63483) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_settingsstorage_save() and 0xFFFF) != 42178) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_settingsstorage_save() and 0xFFFF) != 41784) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_signinprompting_prepare() and 0xFFFF) != 58826) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_signinprompting_prepare() and 0xFFFF) != 54428) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_signinprompting_last_non_secret_values() and 0xFFFF) != 23880) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_signinprompting_last_non_secret_values() and 0xFFFF) != 35932) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_id() and 0xFFFF) != 24020) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_id() and 0xFFFF) != 11030) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_display_name() and 0xFFFF) != 3669) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_display_name() and 0xFFFF) != 17167) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_capabilities() and 0xFFFF) != 49769) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_capabilities() and 0xFFFF) != 28147) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_request_access() and 0xFFFF) != 13805) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_request_access() and 0xFFFF) != 17906) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_calendars() and 0xFFFF) != 3912) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_calendars() and 0xFFFF) != 61152) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_events_in() and 0xFFFF) != 44237) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_events_in() and 0xFFFF) != 25495) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_series() and 0xFFFF) != 53803) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_series() and 0xFFFF) != 5851) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_create() and 0xFFFF) != 5308) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_create() and 0xFFFF) != 3063) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_update() and 0xFFFF) != 55431) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_update() and 0xFFFF) != 55013) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_delete() and 0xFFFF) != 1702) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_delete() and 0xFFFF) != 45182) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_respond() and 0xFFFF) != 360) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_respond() and 0xFFFF) != 18435) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_set_change_handler() and 0xFFFF) != 1552) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemcalendarsource_set_change_handler() and 0xFFFF) != 40603) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemchangehandler_calendars_changed() and 0xFFFF) != 34071) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemchangehandler_calendars_changed() and 0xFFFF) != 30821) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemchangehandler_events_changed() and 0xFFFF) != 13933) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemchangehandler_events_changed() and 0xFFFF) != 35328) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemchangehandler_source_failed() and 0xFFFF) != 47507) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_systemchangehandler_source_failed() and 0xFFFF) != 32037) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_textgenerator_availability() and 0xFFFF) != 31343) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_textgenerator_availability() and 0xFFFF) != 63420) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_textgenerator_generate() and 0xFFFF) != 17203) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_textgenerator_generate() and 0xFFFF) != 19839) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_constructor_engine_new() and 0xFFFF) != 20203) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_constructor_engine_new() and 0xFFFF) != 32525) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_local_decision_provider() and 0xFFFF) != 19728) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_local_decision_provider() and 0xFFFF) != 4124) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_typed_adjudicator() and 0xFFFF) != 16685) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_typed_adjudicator() and 0xFFFF) != 56568) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1863,7 +1922,8 @@ internal object uniffiRustFutureContinuationCallbackImpl: UniffiRustFutureContin
 internal suspend fun<T, F, E: kotlin.Exception> uniffiRustCallAsync(
     rustFuture: Long,
     pollFunc: (Long, UniffiRustFutureContinuationCallback, Long) -> Unit,
-    completeFunc: (Long, UniffiRustCallStatus) -> F,
+    // Takes a pointer to the call status, see `UniffiRustCallStatusBuffer`.
+    completeFunc: (Long, Pointer) -> F,
     freeFunc: (Long) -> Unit,
     liftFunc: (F) -> T,
     errorHandler: UniffiRustCallStatusErrorHandler<E>
@@ -1879,6 +1939,9 @@ internal suspend fun<T, F, E: kotlin.Exception> uniffiRustCallAsync(
             }
         } while (pollResult != UNIFFI_RUST_FUTURE_POLL_READY);
 
+        // Polling takes no call status. Completing does, and runs on whichever thread resumed
+        // this coroutine. That's fine: the call doesn't suspend, so it acquires and releases a
+        // status buffer of that thread around a single synchronous FFI call.
         return liftFunc(
             uniffiRustCallWithError(errorHandler, { status -> completeFunc(rustFuture, status) })
         )
@@ -2555,7 +2618,12 @@ open class AuthorizationInteractionImpl: Disposable, AutoCloseable, Authorizatio
             throw InternalException("uniffiCloneHandle() called on NoHandle object");
         }
         return uniffiRustCall() { status ->
-            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_authorizationinteraction(handle, status)
+            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_authorizationinteraction(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
         }
     }
 
@@ -2987,7 +3055,12 @@ open class CredentialStoreImpl: Disposable, AutoCloseable, CredentialStore
             throw InternalException("uniffiCloneHandle() called on NoHandle object");
         }
         return uniffiRustCall() { status ->
-            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_credentialstore(handle, status)
+            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_credentialstore(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
         }
     }
 
@@ -3599,7 +3672,12 @@ open class DiagnosticSinkImpl: Disposable, AutoCloseable, DiagnosticSink
             throw InternalException("uniffiCloneHandle() called on NoHandle object");
         }
         return uniffiRustCall() { status ->
-            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_diagnosticsink(handle, status)
+            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_diagnosticsink(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
         }
     }
 
@@ -4016,7 +4094,12 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
             throw InternalException("uniffiCloneHandle() called on NoHandle object");
         }
         return uniffiRustCall() { status ->
-            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_engine(handle, status)
+            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_engine(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
         }
     }
 
@@ -4485,7 +4568,12 @@ open class EngineObserverImpl: Disposable, AutoCloseable, EngineObserver
             throw InternalException("uniffiCloneHandle() called on NoHandle object");
         }
         return uniffiRustCall() { status ->
-            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_engineobserver(handle, status)
+            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_engineobserver(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
         }
     }
 
@@ -4843,7 +4931,12 @@ open class ExternalTokenSourceImpl: Disposable, AutoCloseable, ExternalTokenSour
             throw InternalException("uniffiCloneHandle() called on NoHandle object");
         }
         return uniffiRustCall() { status ->
-            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_externaltokensource(handle, status)
+            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_externaltokensource(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
         }
     }
 
@@ -5262,7 +5355,12 @@ open class HttpTransportImpl: Disposable, AutoCloseable, HttpTransport
             throw InternalException("uniffiCloneHandle() called on NoHandle object");
         }
         return uniffiRustCall() { status ->
-            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_httptransport(handle, status)
+            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_httptransport(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
         }
     }
 
@@ -5611,7 +5709,12 @@ open class LocalDecisionProviderImpl: Disposable, AutoCloseable, LocalDecisionPr
             throw InternalException("uniffiCloneHandle() called on NoHandle object");
         }
         return uniffiRustCall() { status ->
-            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_localdecisionprovider(handle, status)
+            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_localdecisionprovider(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
         }
     }
 
@@ -5973,7 +6076,12 @@ open class OAuthRedirectSessionImpl: Disposable, AutoCloseable, OAuthRedirectSes
             throw InternalException("uniffiCloneHandle() called on NoHandle object");
         }
         return uniffiRustCall() { status ->
-            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_oauthredirectsession(handle, status)
+            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_oauthredirectsession(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
         }
     }
 
@@ -6415,7 +6523,12 @@ open class SettingsStorageImpl: Disposable, AutoCloseable, SettingsStorage
             throw InternalException("uniffiCloneHandle() called on NoHandle object");
         }
         return uniffiRustCall() { status ->
-            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_settingsstorage(handle, status)
+            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_settingsstorage(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
         }
     }
 
@@ -6771,7 +6884,12 @@ open class SignInPromptingImpl: Disposable, AutoCloseable, SignInPrompting
             throw InternalException("uniffiCloneHandle() called on NoHandle object");
         }
         return uniffiRustCall() { status ->
-            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_signinprompting(handle, status)
+            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_signinprompting(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
         }
     }
 
@@ -7241,7 +7359,12 @@ open class SystemCalendarSourceImpl: Disposable, AutoCloseable, SystemCalendarSo
             throw InternalException("uniffiCloneHandle() called on NoHandle object");
         }
         return uniffiRustCall() { status ->
-            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_systemcalendarsource(handle, status)
+            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_systemcalendarsource(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
         }
     }
 
@@ -8184,7 +8307,12 @@ open class SystemChangeHandler: Disposable, AutoCloseable, SystemChangeHandlerIn
             throw InternalException("uniffiCloneHandle() called on NoHandle object");
         }
         return uniffiRustCall() { status ->
-            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_systemchangehandler(handle, status)
+            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_systemchangehandler(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
         }
     }
 
@@ -8487,7 +8615,12 @@ open class TextGeneratorImpl: Disposable, AutoCloseable, TextGenerator
             throw InternalException("uniffiCloneHandle() called on NoHandle object");
         }
         return uniffiRustCall() { status ->
-            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_textgenerator(handle, status)
+            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_textgenerator(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
         }
     }
 
@@ -8899,7 +9032,12 @@ open class TypedAdjudicatorImpl: Disposable, AutoCloseable, TypedAdjudicator
             throw InternalException("uniffiCloneHandle() called on NoHandle object");
         }
         return uniffiRustCall() { status ->
-            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_typedadjudicator(handle, status)
+            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_typedadjudicator(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
         }
     }
 
