@@ -13,16 +13,16 @@ writes it. Do not edit the sections by hand.
 ## Mozilla Public License 2.0 (MPL-2.0): the UniFFI crates
 
 The crates `uniffi`, `uniffi_core`, `uniffi_internal_macros`, `uniffi_macros`, `uniffi_meta` and `uniffi_pipeline`, version
-0.32.2, are licensed under the Mozilla Public License, v. 2.0, and are statically linked into the UniFFI bindings library
+0.33.0, are licensed under the Mozilla Public License, v. 2.0, and are statically linked into the UniFFI bindings library
 (`timetug-engine-ffi`) that the Swift package (`TimeTugEngineFFI.xcframework`) and the Android library contain. They are used
 exactly as published, with no modification. The generator crates `uniffi_bindgen` and `uniffi_udl` (also MPL-2.0, version
-0.32.2) run only while the Swift and Kotlin bindings are generated and are not linked into any library. The Windows engine
+0.33.0) run only while the Swift and Kotlin bindings are generated and are not linked into any library. The Windows engine
 library `TimeTugEngineC` does not link any of these crates.
 
 - This notice tells you that the Source Code Form of those crates is governed by the MPL-2.0 (section 3.1 of the licence), and
   where to get the licence: the full text is in each `uniffi` section below, and at https://mozilla.org/MPL/2.0/.
 - The Source Code Form of those crates, as built into this library, is available (section 3.2 of the licence) at no charge from
-  https://github.com/mozilla/uniffi-rs (tag `v0.32.2`) and from https://crates.io/crates/uniffi/0.32.2 (and the five other crate
+  https://github.com/mozilla/uniffi-rs (tag `v0.33.0`) and from https://crates.io/crates/uniffi/0.33.0 (and the five other crate
   pages under the same version); the exact files are fixed by the checksums in this repository's `Cargo.lock`. The code that
   TimeTug builds around them is in https://github.com/binary-companion/timetug-shared (`crates/timetug-engine-ffi`).
 - The MPL-2.0 covers those crates' own files. It does not cover the rest of the TimeTug library, which is under this
@@ -14791,7 +14791,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
-## uniffi 0.32.2
+## uniffi 0.33.0
 
 License: MPL-2.0
 
@@ -15175,7 +15175,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-## uniffi_core 0.32.2
+## uniffi_core 0.33.0
 
 License: MPL-2.0
 
@@ -15559,7 +15559,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-## uniffi_internal_macros 0.32.2
+## uniffi_internal_macros 0.33.0
 
 License: MPL-2.0
 
@@ -15943,7 +15943,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-## uniffi_macros 0.32.2
+## uniffi_macros 0.33.0
 
 License: MPL-2.0
 
@@ -16327,7 +16327,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-## uniffi_meta 0.32.2
+## uniffi_meta 0.33.0
 
 License: MPL-2.0
 
@@ -16711,7 +16711,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-## uniffi_pipeline 0.32.2
+## uniffi_pipeline 0.33.0
 
 License: MPL-2.0
 

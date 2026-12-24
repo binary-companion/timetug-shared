@@ -51,7 +51,7 @@ check('continue-on-error' not in job, 'the job must not set continue-on-error')
 steps = job['steps']
 check(len(steps) == 5, 'the job must have exactly five steps: token, checkout, toolchain, move, open')
 token, checkout, toolchain, move, open_pr = steps
-check(token.get('id') == 'app' and token.get('uses') == 'actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510',
+check(token.get('id') == 'app' and token.get('uses') == 'actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e',
       'the first step must be the token step (id app) pinned to the reviewed create-github-app-token SHA')
 check(token.get('with') == {'app-id': '${{ vars.BUMP_APP_ID }}',
                             'private-key': '${{ secrets.BUMP_APP_PRIVATE_KEY }}',
