@@ -9,6 +9,16 @@ use serde::de::DeserializeOwned;
 
 use crate::diagnostic::{EngineDiagnostic, EngineDiagnosticSink, Level};
 
+/// What [`JsonFile::load_outcome`] found.
+pub enum LoadOutcome<Value> {
+    /// There is no file: nothing was ever saved here.
+    Missing,
+    /// The file exists but could not be read or decoded; it may still hold data this process does not know.
+    Unreadable,
+    /// The file's value.
+    Loaded(Value),
+}
+
 /// One serde value persisted as a JSON file. Corruption and write failures are reported through the diagnostic sink
 /// (with the error's type name only, never its description or the path) and never returned as errors.
 ///
@@ -42,21 +52,30 @@ impl<Value: Serialize + DeserializeOwned> JsonFile<Value> {
 
     /// `None` for a missing, unreadable or corrupt file.
     pub fn load(&self) -> Option<Value> {
+        match self.load_outcome() {
+            LoadOutcome::Loaded(value) => Some(value),
+            LoadOutcome::Missing | LoadOutcome::Unreadable => None,
+        }
+    }
+
+    /// Like [`load`](Self::load), but tells a missing file from one that exists and could not be read or decoded
+    /// (the latter is reported to the diagnostic sink, as before).
+    pub fn load_outcome(&self) -> LoadOutcome<Value> {
         if !self.url.exists() {
-            return None;
+            return LoadOutcome::Missing;
         }
         let read = std::fs::read(&self.url)
             .map_err(|_| "IoError")
             .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|_| "DecodingError"));
         match read {
-            Ok(value) => Some(value),
+            Ok(value) => LoadOutcome::Loaded(value),
             Err(kind) => {
                 (self.diagnostics)(EngineDiagnostic::new(
                     Level::Warning,
                     self.label.as_str(),
                     format!("{} could not be read ({kind})", self.label),
                 ));
-                None
+                LoadOutcome::Unreadable
             }
         }
     }

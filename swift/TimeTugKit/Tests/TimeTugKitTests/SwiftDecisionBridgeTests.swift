@@ -383,3 +383,111 @@ private func persisted(_ dir: URL) -> Bool { FileManager.default.fileExists(atPa
     }
 }
 #endif
+
+// MARK: Runtime provider lifecycle (TimeTug #263): the same real boundary, providers added while the engine runs.
+
+private func runtimeRegistration(_ id: String, revision: UInt32 = 0, available: Bool = true) -> RuntimeProviderRegistration {
+    RuntimeProviderRegistration(providerId: id, revision: revision, onDevice: true,
+        models: [RuntimeModelRegistration(modelId: "m1", available: available, supported: [])])
+}
+private func runtimeEngine(_ dir: URL, _ old: CountingGenerator, enabled: Bool = true) async throws -> Engine {
+    let h = Host(); var i = h.interfaces; i.http = PairHTTP(); i.textGenerator = old
+    var s = h.settings.load(); s.inferenceEnabled = enabled; h.settings.save(settings: s)
+    let e = try Engine.newWithRuntimeProviders(config: h.config(directory: dir), host: i, observer: h.observer)
+    await e.start()
+    for n in 1...2 {
+        h.authorization.link.set("https://feed\(n).example.com/\(n).ics")
+        await e.send(command: .addAccount(kindId: "icalsub"))
+        try #require(await waitUntil("account") { e.currentSummary().accounts.count == n })
+    }
+    return e
+}
+
+@Suite(.serialized) struct RuntimeProviderBridge {
+    // Registered but unavailable at launch, selected, then available: the same engine judges, with no reconstruction.
+    @Test @MainActor func runtimeProviderRoundTrip() async throws {
+        let dir = temporaryDirectory("runtime"), old = CountingGenerator()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let p = LocalFake("same")
+        let e = try await runtimeEngine(dir, old); defer { e.shutdown() }
+        try #require(await waitUntil("both events") { e.currentEvents().count == 2 })
+        try e.registerRuntimeProvider(provider: runtimeRegistration("p1", available: false), callback: p)
+        try e.selectRuntimeModel(providerId: "p1", modelId: "m1")
+        #expect(await staysFalse { !p.seen.get().isEmpty }, "a request was sent while the model was unavailable")
+        #expect(e.currentEvents().count == 2)
+        try e.updateRuntimeModelAvailability(providerId: "p1", modelId: "m1", available: true)
+        #expect(await waitUntil("decision") { p.returned.get() == 1 })
+        let r = try #require(p.seen.get().first)
+        #expect(r.decisionId == "timetug.same_appointment.v1"); #expect(r.evidence.count == 1)
+        #expect(await waitUntil("merge") { e.currentEvents().count == 1 })
+        #expect(old.calls.get() == 0)
+        let snapshot = try e.runtimeProviderSnapshot()
+        #expect(snapshot.selection == RuntimeSelection(providerId: "p1", modelId: "m1"))
+    }
+
+    // No send before opt-in, however it is registered, available and selected; consent alone then releases it.
+    @Test @MainActor func runtimeProviderNoSendBeforeOptIn() async throws {
+        let dir = temporaryDirectory("runtime-off"), old = CountingGenerator()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let p = LocalFake("same")
+        let e = try await runtimeEngine(dir, old, enabled: false); defer { e.shutdown() }
+        try e.registerRuntimeProvider(provider: runtimeRegistration("p1"), callback: p)
+        try e.selectRuntimeModel(providerId: "p1", modelId: "m1")
+        #expect(await staysFalse { !p.seen.get().isEmpty || persisted(dir) })
+        #expect(e.currentEvents().count == 2)
+        await e.send(command: .applySettings(SettingsPatch(inferenceEnabled: true)))
+        #expect(await waitUntil("enabled") { p.returned.get() == 1 && e.currentEvents().count == 1 })
+        #expect(old.calls.get() == 0)
+    }
+
+    // A provider removed while a request is suspended is told to cancel; its hostile late `same` is never applied;
+    // a second provider added at run time then answers on the same engine.
+    @Test @MainActor func runtimeProviderRemovalCancelsAndDiscardsLateAnswers() async throws {
+        let dir = temporaryDirectory("runtime-remove"), old = CountingGenerator()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let slow = LocalFake("same", suspend: true), fast = LocalFake("different")
+        let e = try await runtimeEngine(dir, old); defer { e.shutdown() }
+        try e.registerRuntimeProvider(provider: runtimeRegistration("slow"), callback: slow)
+        try e.selectRuntimeModel(providerId: "slow", modelId: "m1")
+        try #require(await waitUntil("started") { slow.seen.get().count == 1 })
+        try e.registerRuntimeProvider(provider: runtimeRegistration("fast"), callback: fast)
+        #expect(slow.cancelled.get() == 0, "adding another provider must not cancel the selected one's work")
+        _ = try e.removeRuntimeProvider(providerId: "slow")
+        #expect(await waitUntil("cancel and hostile return") { slow.cancelled.get() == 1 && slow.returned.get() == 1 })
+        #expect(e.currentEvents().count == 2); #expect(!persisted(dir))
+        try e.selectRuntimeModel(providerId: "fast", modelId: "m1")
+        #expect(await waitUntil("fast answered") { fast.returned.get() == 1 })
+        #expect(await waitUntil("persisted") { persisted(dir) })
+        #expect(e.currentEvents().count == 2); #expect(old.calls.get() == 0)
+    }
+
+    @Test func runtimeProviderErrorsAreThrown() async throws {
+        let dir = temporaryDirectory("runtime-errors"), old = CountingGenerator()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let e = try await runtimeEngine(dir, old, enabled: false); defer { e.shutdown() }
+        let p = LocalFake("same")
+        try e.registerRuntimeProvider(provider: runtimeRegistration("p1"), callback: p)
+        #expect(throws: RuntimeProviderError.Duplicate) { try e.registerRuntimeProvider(provider: runtimeRegistration("p1"), callback: p) }
+        #expect(throws: RuntimeProviderError.StaleRevision) { try e.replaceRuntimeProvider(provider: runtimeRegistration("p1"), callback: p) }
+        #expect(throws: RuntimeProviderError.UnknownModel) { try e.selectRuntimeModel(providerId: "p1", modelId: "zz") }
+        #expect(p.seen.get().isEmpty)
+    }
+
+    // The durable outcome crosses the boundary: a healthy removal and replacement are `.durable`, a flush agrees, and a
+    // stopped engine refuses both with `.Stopped` and changes nothing.
+    @Test func runtimeProviderRemovalReportsDurability() async throws {
+        let dir = temporaryDirectory("runtime-durable"), old = CountingGenerator()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let e = try await runtimeEngine(dir, old, enabled: false); defer { e.shutdown() }
+        let p = LocalFake("same")
+        try e.registerRuntimeProvider(provider: runtimeRegistration("p1"), callback: p)
+        #expect(try e.replaceRuntimeProvider(provider: runtimeRegistration("p1", revision: 1), callback: p) == .durable)
+        #expect(try e.removeRuntimeProvider(providerId: "p1") == .durable)
+        #expect(try e.flushRuntimeProviderPurge() == .durable)
+        try e.registerRuntimeProvider(provider: runtimeRegistration("p2"), callback: p)
+        e.shutdown()
+        #expect(throws: RuntimeProviderError.Stopped) { try e.removeRuntimeProvider(providerId: "p2") }
+        #expect(throws: RuntimeProviderError.Stopped) { try e.replaceRuntimeProvider(provider: runtimeRegistration("p2", revision: 1), callback: p) }
+        #expect(try e.runtimeProviderSnapshot().providers.count == 1)
+    }
+}

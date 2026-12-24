@@ -130,23 +130,36 @@ impl DecisionProvider for Shared {
 /// resolution task it runs in was cancelled (`stop`, or inference switched off), so a host that kept the control can
 /// stop its own work. *Invalidating* is `judge`: whatever a request returns after its task was cancelled is thrown
 /// away before the store sees it. The deadline is slept on the pass's `DecisionTimer`, the one monotonic budget.
-struct Control {
-    timer: DecisionTimer,
+pub(super) struct Control {
+    pub(super) timer: DecisionTimer,
     /// Cancelled when this request ends, however it ends.
-    request: CancelToken,
+    pub(super) request: CancelToken,
     /// The resolution task's token (`stop`, a settings change), when judging runs inside one.
-    task: Option<CancelToken>,
+    pub(super) task: Option<CancelToken>,
+    /// Cancelled when the runtime provider lifecycle changes what this request was sent under (removal, replacement,
+    /// deselection, availability loss). `None` for the single immutable provider.
+    pub(super) lifecycle: Option<CancelToken>,
 }
 
 impl RequestControl for Control {
     fn cancelled(&self) -> BoxFuture<'_, ()> {
         Box::pin(async move {
-            match &self.task {
-                Some(task) => tokio::select! {
-                    () = self.request.cancelled() => {}
-                    () = task.cancelled() => {}
-                },
-                None => self.request.cancelled().await,
+            let task = async {
+                match &self.task {
+                    Some(task) => task.cancelled().await,
+                    None => std::future::pending().await,
+                }
+            };
+            let lifecycle = async {
+                match &self.lifecycle {
+                    Some(lifecycle) => lifecycle.cancelled().await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                () = self.request.cancelled() => {}
+                () = task => {}
+                () = lifecycle => {}
             }
         })
     }
@@ -159,7 +172,7 @@ impl RequestControl for Control {
 }
 
 /// Tells the host its request is over when the judging future ends or is dropped (an aborted task, an engine drop).
-struct EndRequest(CancelToken);
+pub(super) struct EndRequest(pub(super) CancelToken);
 
 impl Drop for EndRequest {
     fn drop(&mut self) {
@@ -233,13 +246,16 @@ impl TypedAdjudicator {
     /// Seconds one `judge` call may take in total, as for the legacy adjudicator.
     pub(crate) const DEADLINE: u64 = 30;
     /// Most requests one `judge` call sends, as for the legacy adjudicator.
-    const MAX_REQUESTS: usize = 20;
+    pub(super) const MAX_REQUESTS: usize = 20;
 }
 
 /// Only an exact `same`, `different` or `unsure`, answered under the identity the pass started with, is a vote.
 /// Anything else (failure, abstention, timeout, cancellation, an invalid or unknown choice, an answer from another
 /// provider or model) is a non-vote, so no verdict is cached and the pair stays pending.
-fn vote(outcome: &DecisionOutcome, expected: &ProviderIdentity) -> Option<VerdictAnswer> {
+pub(super) fn vote(
+    outcome: &DecisionOutcome,
+    expected: &ProviderIdentity,
+) -> Option<VerdictAnswer> {
     let DecisionOutcome::Chosen { choice, provider } = outcome else {
         return None;
     };
@@ -352,6 +368,7 @@ impl DuplicateAdjudicator for TypedAdjudicator {
                 timer: self.timer.clone(),
                 request: request_token,
                 task: task.clone(),
+                lifecycle: None,
             });
             let policy = RequestPolicy::new(deadline, control);
             let Ok(request) = (self.build)(pair, policy) else {

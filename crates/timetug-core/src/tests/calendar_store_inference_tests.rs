@@ -786,3 +786,40 @@ async fn unmerging_the_whole_card_still_works_after_a_separation() {
         .unwrap();
     assert_eq!(store.unmerge(copies, now()).events.len(), 4);
 }
+
+/// An adjudicator whose live availability flaps (same engine, same identity) after its last internal check and before
+/// the store takes its lock to record: the gap review finding 2 names. It answers `same`, then moves its epoch.
+struct FlapAfterAnswerAdjudicator {
+    epoch: std::sync::atomic::AtomicU64,
+}
+
+#[async_trait]
+impl DuplicateAdjudicator for FlapAfterAnswerAdjudicator {
+    fn availability(&self) -> AdjudicatorAvailability {
+        AdjudicatorAvailability::Available(fake_engine())
+    }
+    async fn judge(&self, requests: &[AdjudicationRequest]) -> Vec<AdjudicationVerdict> {
+        let verdicts = requests
+            .iter()
+            .map(|r| AdjudicationVerdict::new(r.id.clone(), VerdictAnswer::Same))
+            .collect();
+        // The flap: unavailable then available again, with the same engine id before and after.
+        self.epoch.fetch_add(2, std::sync::atomic::Ordering::SeqCst);
+        verdicts
+    }
+    fn lifecycle_epoch(&self) -> u64 {
+        self.epoch.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_same_engine_flap_before_the_final_write_discards_the_verdicts() {
+    let engine = Arc::new(FlapAfterAnswerAdjudicator {
+        epoch: std::sync::atomic::AtomicU64::new(0),
+    });
+    let (_source, store) = store_with(engine);
+    store.set_inference_enabled(true, now());
+    store.refresh(now(), 60.0, None, None).await;
+    assert!(store.resolve_pending(now()).await.is_none());
+    assert!(store.state().verdicts.entries().is_empty(), "not recorded");
+}

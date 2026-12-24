@@ -66,18 +66,22 @@ impl Engine {
         self.resolve_now().await;
     }
 
-    /// Writes the dedup state only when it changed since the last write (or load).
-    pub(super) fn persist_dedup(&self, inner: &mut EngineInner) {
-        if inner.stopped {
-            return;
-        }
+    /// Writes the dedup state only when it changed since the last write (or load). Returns whether the disk holds the
+    /// state read here: true after a successful write or when it already matched, false after a failed write (the
+    /// next call retries) and, once stopped, when the last write did not cover it (a stopped engine never writes).
+    pub(super) fn persist_dedup(&self, inner: &mut EngineInner) -> bool {
         // await point (Engine.swift:620): `store.state` is synchronous in Rust.
         let current = self.store.state();
         if inner.last_saved_dedup_state.as_ref() == Some(&current) {
-            return;
+            return true;
+        }
+        if inner.stopped {
+            return false;
         }
         if self.dedup_store.save(&current) {
             inner.last_saved_dedup_state = Some(current);
+            return true;
         }
+        false
     }
 }

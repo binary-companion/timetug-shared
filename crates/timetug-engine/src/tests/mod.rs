@@ -30,6 +30,7 @@ mod launch_acknowledgement_tests;
 mod ledger_store_tests;
 mod legacy_fixture_tests;
 mod prompt_builder_tests;
+mod runtime_provider_tests;
 mod source_reconciler_tests;
 mod source_refresh_coordinator_tests;
 mod text_generator_adjudicator_tests;

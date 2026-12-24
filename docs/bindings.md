@@ -221,6 +221,17 @@ Not restored by a shim (the app changes with the cutover, phase 6): argument lab
 instead of `secrets(for:)`), the labels of enum payloads that end in `ID` (`.occurrence(seriesId:originalStart:)`), the cases
 of `FfiError`, `HostError` and the other UniFFI error enums, which are upper camel (`.Source`, `.Denied`).
 
+## Runtime providers (TimeTug #263)
+
+Additive, on top of the local decision provider: `Engine.newWithRuntimeProviders(config:host:observer:)` and the methods
+`registerRuntimeProvider`, `replaceRuntimeProvider`, `removeRuntimeProvider`, `flushRuntimeProviderPurge`, `updateRuntimeModelAvailability`,
+`selectRuntimeModel`, `clearRuntimeSelection` and `runtimeProviderSnapshot`, with the records `RuntimeProviderRegistration`,
+`RuntimeModelRegistration`, `RuntimeSelection`, `RuntimeProviderSnapshot`, the enum `RuntimeProviderChange` (`durable`, `purgePending`;
+what `replace`, `remove` and `flush` return) and the error enum `RuntimeProviderError`. The
+callback is the existing `LocalDecisionProvider`. Usage, semantics and limits are in [`api.md`](api.md) (section 7) and the
+design record [`runtime-provider-lifecycle.md`](runtime-provider-lifecycle.md). The methods are synchronous and may be called from
+any thread; each returns after the engine has re-evaluated eligibility and never waits for the provider.
+
 ## The local decision provider (Shared #150)
 
 An opt-in route for the engine's duplicate decision ("are these two events the same appointment?") to a model the host runs

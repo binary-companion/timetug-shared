@@ -67,6 +67,8 @@ pub(crate) struct HarnessOptions {
         crate::inference::local_decision::LocalDecisionRegistration,
         Arc<dyn crate::inference::local_decision::LocalDecisionProvider>,
     )>,
+    /// Built through `Engine::new_with_runtime_providers` (no provider registered yet).
+    pub(crate) runtime_providers: bool,
     pub(crate) events: Vec<CalendarEvent>,
     pub(crate) accounts: BTreeMap<String, Vec<CalendarEvent>>,
     pub(crate) failures: BTreeMap<String, SourceError>,
@@ -237,6 +239,7 @@ impl EngineHarness {
         let zone = host_zone.clone();
         host.zone = Arc::new(move || zone.get());
         let engine = match (options.typed, options.local) {
+            _ if options.runtime_providers => Engine::new_with_runtime_providers(host),
             (Some(registration), _) => Engine::with_test_provider(host, registration),
             (None, Some((registration, callback))) => {
                 Engine::new_with_local_decision_provider(host, registration, callback)
