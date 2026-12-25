@@ -19,9 +19,7 @@
 #   dotnet-rust-package
 #                  packs the two native sets (exactly one native file per architecture, THIRD-PARTY-NOTICES.md beside the
 #                  header), checks the package contents and applies the size gate (8 MB uncompressed per architecture).
-#   dotnet-macos, dotnet-linux
-#                  the same C# tests against libTimeTugEngineC.dylib and .so (extra coverage); dotnet-macos also builds the
-#                  benchmark harness (dotnet/TimeTug.Engine.Bench, run by hand through bench.yml).
+#   dotnet-linux   the same C# tests against libTimeTugEngineC.so (extra coverage).
 #   architecture   repository contracts and the tests of the CI scripts, the release script, the bump script and workflows.
 #   compat         backward compatibility with the latest release (AGENTS.md, "Backward compatibility"), pull requests only:
 #                  the baseline's fixtures and scenarios changed only by additions and its persisted-format fixtures
@@ -30,14 +28,17 @@
 #                  the current code, and the baseline's tt_engine_* exports. Skipped with a notice for the label
 #                  semver:major, and when no X.Y.Z tag exists. scripts/ci/compat/ holds the logic; its tests run in the
 #                  architecture job.
-#   compat-swift   the Swift API of TimeTugKit (swift package diagnose-api-breaking-changes) against the latest release that
-#                  contains the package; skipped with a notice until the first such release.
 #   compat-dotnet  the same rule for the managed wrapper: dotnet pack with package validation against the latest
 #                  TimeTug.Engine on nuget.org (skipped for semver:major, and when nothing is published).
 #   rust-lint      rustfmt, clippy, cargo-deny, the crate architecture, tokio feature, no-clock and Rust test count checks, and their tests.
-#   rust-targets   release builds for x86_64-apple-darwin, aarch64-apple-ios and aarch64-apple-ios-sim.
 #   swift-bindings the generated Swift and Kotlin are current (regenerating changes nothing), the XCFramework builds, the
 #                  Swift package builds and its tests pass (release, with the test clock), and the iOS simulator slice links.
+#                  Then the Swift API of TimeTugKit is compared (swift package diagnose-api-breaking-changes) against the
+#                  latest release that contains the package, on pull requests only, under the same rule as compat.
+# The hosted macOS runners are often not assigned, so all macOS work is in two jobs: macos and swift-bindings.
+# macos also runs the C# tests against libTimeTugEngineC.dylib, builds the benchmark harness (dotnet/TimeTug.Engine.Bench,
+# run by hand through bench.yml) and makes release builds for x86_64-apple-darwin, aarch64-apple-ios and
+# aarch64-apple-ios-sim.
 # The labeled and unlabeled triggers re-run CI when a label changes, so adding or removing semver:major re-decides compat.
 name: CI
 
@@ -58,10 +59,11 @@ jobs:
     runs-on: macos-26
     permissions:
       contents: read
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install the pinned Rust toolchain
+        id: toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - name: Test
         run: cargo test --workspace --locked
@@ -73,6 +75,30 @@ jobs:
         run: c-smoke/run.sh
       - name: C concurrency harness
         run: c-harness/run.sh
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        with:
+          dotnet-version: 8.0.x
+      - name: Build the engine library for the C# tests
+        id: engine
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: cargo build --release --locked -p timetug-engine-c
+      - name: Build the benchmark harness
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: dotnet build dotnet/TimeTug.Engine.Bench -c Release
+      - name: C# tests
+        if: ${{ !cancelled() && steps.engine.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          export TIMETUG_ENGINE_LIBRARY="$PWD/target/release/libTimeTugEngineC.dylib"
+          dotnet test dotnet/TimeTug.Engine.Tests -c Release --logger 'console;verbosity=normal' 2>&1 | tee dotnet-test.log
+          python3 scripts/ci/count-dotnet-tests.py dotnet-test.log --floor-file scripts/ci/dotnet-test-floor.txt
+      - name: Build for the other Apple targets
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: |
+          for target in x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim; do
+            cargo build --workspace --release --locked --target "$target"
+          done
 
   linux:
     runs-on: ubuntu-latest
@@ -257,29 +283,6 @@ jobs:
         shell: pwsh
         run: ./dotnet/pack/measure-size.ps1 -NativeRoot build/native -Package build/nupkg/TimeTug.Engine.0.0.0-ci.nupkg
 
-  dotnet-macos:
-    runs-on: macos-26
-    permissions:
-      contents: read
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Install the pinned Rust toolchain
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: 8.0.x
-      - name: Build the engine library
-        run: cargo build --release --locked -p timetug-engine-c
-      - name: Build the benchmark harness
-        run: dotnet build dotnet/TimeTug.Engine.Bench -c Release
-      - name: C# tests
-        run: |
-          set -euo pipefail
-          export TIMETUG_ENGINE_LIBRARY="$PWD/target/release/libTimeTugEngineC.dylib"
-          dotnet test dotnet/TimeTug.Engine.Tests -c Release --logger 'console;verbosity=normal' 2>&1 | tee dotnet-test.log
-          python3 scripts/ci/count-dotnet-tests.py dotnet-test.log --floor-file scripts/ci/dotnet-test-floor.txt
-
   dotnet-linux:
     runs-on: ubuntu-latest
     permissions:
@@ -392,49 +395,6 @@ jobs:
           cargo build --release --locked -p timetug-engine-c
           python3 scripts/ci/compat/compat.py exports "$BASELINE" include/timetug_engine.h target/release/libTimeTugEngineC.so
 
-  # The Swift API of TimeTugKit against the latest release that contains the package (skipped before the first one).
-  compat-swift:
-    runs-on: macos-26
-    permissions:
-      contents: read
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Decide whether the checks apply
-        id: gate
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: python3 scripts/ci/compat/compat.py gate --base-ref "origin/${BASE_REF:-main}"
-      - name: Does the baseline contain the Swift package
-        id: swift
-        if: steps.gate.outputs.run == 'true'
-        env:
-          BASELINE: ${{ steps.gate.outputs.baseline }}
-        run: python3 scripts/ci/compat/compat.py swift-api "$BASELINE"
-      - name: Install the pinned Rust toolchain
-        if: steps.swift.outputs.run == 'true'
-        run: rustup show active-toolchain || rustup toolchain install
-      - name: Build the XCFramework
-        if: steps.swift.outputs.run == 'true'
-        run: scripts/dev/build-xcframework.sh --release
-      - name: Swift API breaking changes since the baseline
-        if: steps.swift.outputs.run == 'true'
-        env:
-          BASELINE: ${{ steps.gate.outputs.baseline }}
-        # On a fresh runner the first run's API digester cannot load the binary target's C module ("missing required module
-        # 'TimeTugEngineFFI'") and reports no baseline symbols; every later run passes (seen on every Xcode of macos-26, Swift 6.2
-        # to 6.3.3). So that one error, and only that one, gets a single second run.
-        run: |
-          set -o pipefail
-          log="$RUNNER_TEMP/api-diff.txt"
-          if swift package diagnose-api-breaking-changes "$BASELINE" --products TimeTugKit 2>&1 | tee "$log"; then exit 0; fi
-          if ! grep -q "missing required module 'TimeTugEngineFFI'" "$log"; then exit 1; fi
-          echo "::notice::the first API digester run could not load TimeTugEngineFFI; running it once more"
-          swift package diagnose-api-breaking-changes "$BASELINE" --products TimeTugKit
-
   compat-dotnet:
     runs-on: ubuntu-latest
     permissions:
@@ -531,21 +491,6 @@ jobs:
           python3 -m unittest discover -s scripts/ci/tests -p 'test_check_third_party_notices.py'
           python3 -m unittest discover -s scripts/ci/tests -p 'test_use_local_connectors.py'
 
-  rust-targets:
-    runs-on: macos-26
-    permissions:
-      contents: read
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Install the pinned Rust toolchain
-        run: rustup show active-toolchain || rustup toolchain install
-      - name: Build for the other Apple targets
-        run: |
-          for target in x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim; do
-            cargo build --workspace --release --locked --target "$target"
-          done
-
   swift-bindings:
     runs-on: macos-26
     permissions:
@@ -553,6 +498,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Install the pinned Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - name: The generated Swift and Kotlin are current
@@ -560,6 +508,7 @@ jobs:
           scripts/dev/generate-bindings.sh
           git diff --exit-code -- swift/TimeTugKit/Sources/TimeTugKitGenerated kotlin/generated
       - name: Build the XCFramework (macOS, iOS, iOS simulator)
+        id: xcframework
         run: scripts/dev/build-xcframework.sh --release
       - name: Build the Swift package
         run: swift build --package-path swift/TimeTugKit
@@ -569,6 +518,33 @@ jobs:
         run: scripts/dev/swift-test.sh --release
       - name: The iOS simulator slice links
         run: scripts/dev/swift-test.sh --ios-sim-link
+      # The Swift API of TimeTugKit against the latest release that contains the package (skipped before the first one).
+      - name: Decide whether the checks apply
+        id: gate
+        if: ${{ !cancelled() }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 scripts/ci/compat/compat.py gate --base-ref "origin/${BASE_REF:-main}"
+      - name: Does the baseline contain the Swift package
+        id: swift
+        if: ${{ !cancelled() && steps.gate.outputs.run == 'true' }}
+        env:
+          BASELINE: ${{ steps.gate.outputs.baseline }}
+        run: python3 scripts/ci/compat/compat.py swift-api "$BASELINE"
+      - name: Swift API breaking changes since the baseline
+        if: ${{ !cancelled() && steps.swift.outputs.run == 'true' && steps.xcframework.outcome == 'success' }}
+        env:
+          BASELINE: ${{ steps.gate.outputs.baseline }}
+        # On a fresh runner the first run's API digester cannot load the binary target's C module ("missing required module
+        # 'TimeTugEngineFFI'") and reports no baseline symbols; every later run passes (seen on every Xcode of macos-26, Swift 6.2
+        # to 6.3.3). So that one error, and only that one, gets a single second run.
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/api-diff.txt"
+          if swift package diagnose-api-breaking-changes "$BASELINE" --products TimeTugKit 2>&1 | tee "$log"; then exit 0; fi
+          if ! grep -q "missing required module 'TimeTugEngineFFI'" "$log"; then exit 1; fi
+          echo "::notice::the first API digester run could not load TimeTugEngineFFI; running it once more"
+          swift package diagnose-api-breaking-changes "$BASELINE" --products TimeTugKit
 
   kotlin-bindings:
     runs-on: ubuntu-latest
