@@ -1204,6 +1204,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_func_validate_recurrence_rule(
     ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_engine_clear_runtime_selection(
+    ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_current_agenda(
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_current_candidates(
@@ -1214,6 +1216,18 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_current_summary(
     ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_engine_flush_runtime_provider_purge(
+    ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_engine_register_runtime_provider(
+    ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_engine_remove_runtime_provider(
+    ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_engine_replace_runtime_provider(
+    ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_engine_runtime_provider_snapshot(
+    ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_engine_select_runtime_model(
+    ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_send(
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_set_time_zone(
@@ -1221,6 +1235,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_shutdown(
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_start(
+    ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_engine_update_runtime_model_availability(
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_typedadjudicator_probe(
     ): Int
@@ -1306,6 +1322,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_local_decision_provider(
     ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_runtime_providers(
+    ): Int
     external fun uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_typed_adjudicator(
     ): Int
     external fun ffi_timetug_engine_ffi_uniffi_contract_version(
@@ -1350,8 +1368,12 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_timetug_engine_ffi_fn_constructor_engine_new_with_local_decision_provider(`config`: RustBuffer.ByValue,`host`: RustBuffer.ByValue,`observer`: Long,`registration`: RustBuffer.ByValue,`provider`: Long,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_timetug_engine_ffi_fn_constructor_engine_new_with_runtime_providers(`config`: RustBuffer.ByValue,`host`: RustBuffer.ByValue,`observer`: Long,uniffi_out_err: Pointer, 
+    ): Long
     external fun uniffi_timetug_engine_ffi_fn_constructor_engine_new_with_typed_adjudicator(`config`: RustBuffer.ByValue,`host`: RustBuffer.ByValue,`observer`: Long,`adjudicator`: Long,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_clear_runtime_selection(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_timetug_engine_ffi_fn_method_engine_current_agenda(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_timetug_engine_ffi_fn_method_engine_current_candidates(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1362,6 +1384,18 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_timetug_engine_ffi_fn_method_engine_current_summary(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_flush_runtime_provider_purge(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_register_runtime_provider(`ptr`: Long,`provider`: RustBuffer.ByValue,`callback`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_remove_runtime_provider(`ptr`: Long,`providerId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_replace_runtime_provider(`ptr`: Long,`provider`: RustBuffer.ByValue,`callback`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_runtime_provider_snapshot(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_select_runtime_model(`ptr`: Long,`providerId`: RustBuffer.ByValue,`modelId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_timetug_engine_ffi_fn_method_engine_send(`ptr`: Long,`command`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_timetug_engine_ffi_fn_method_engine_set_time_zone(`ptr`: Long,`identifier`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1370,6 +1404,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_method_engine_start(`ptr`: Long,
     ): Long
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_update_runtime_model_availability(`ptr`: Long,`providerId`: RustBuffer.ByValue,`modelId`: RustBuffer.ByValue,`available`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_timetug_engine_ffi_fn_clone_typedadjudicator(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_timetug_engine_ffi_fn_free_typedadjudicator(`handle`: Long,uniffi_out_err: Pointer, 
@@ -1736,6 +1772,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_timetug_engine_ffi_checksum_func_validate_recurrence_rule() and 0xFFFF) != 19152) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_clear_runtime_selection() and 0xFFFF) != 477) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_current_agenda() and 0xFFFF) != 13224) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1751,6 +1790,24 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_current_summary() and 0xFFFF) != 5470) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_flush_runtime_provider_purge() and 0xFFFF) != 4323) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_register_runtime_provider() and 0xFFFF) != 28861) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_remove_runtime_provider() and 0xFFFF) != 52806) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_replace_runtime_provider() and 0xFFFF) != 51933) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_runtime_provider_snapshot() and 0xFFFF) != 43355) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_select_runtime_model() and 0xFFFF) != 36415) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_send() and 0xFFFF) != 55199) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1761,6 +1818,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_start() and 0xFFFF) != 47114) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_update_runtime_model_availability() and 0xFFFF) != 23594) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_typedadjudicator_probe() and 0xFFFF) != 36061) {
@@ -1887,6 +1947,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_local_decision_provider() and 0xFFFF) != 4124) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_runtime_providers() and 0xFFFF) != 58506) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_timetug_engine_ffi_checksum_constructor_engine_new_with_typed_adjudicator() and 0xFFFF) != 56568) {
@@ -3925,6 +3988,11 @@ public object FfiConverterTypeDiagnosticSink: FfiConverter<DiagnosticSink, Long>
 public interface EngineInterface {
     
     /**
+     * Deselects; the engine is rules-only again.
+     */
+    fun `clearRuntimeSelection`()
+    
+    /**
      * The day agenda of the latest state.
      */
     fun `currentAgenda`(): DayAgenda
@@ -3951,6 +4019,43 @@ public interface EngineInterface {
     fun `currentSummary`(): EngineStateSummary
     
     /**
+     * Retries the write of a pending purge and reports what the disk holds: `durable` only when the saved state
+     * equals the purged state. After `stop` it never writes and reports whether the last write caught up.
+     */
+    fun `flushRuntimeProviderPurge`(): RuntimeProviderChange
+    
+    /**
+     * Adds a provider instance to a runtime-provider engine. Throws `RuntimeProviderError.Duplicate` for an
+     * identifier that is registered already. Never calls `callback`.
+     */
+    fun `registerRuntimeProvider`(`provider`: RuntimeProviderRegistration, `callback`: LocalDecisionProvider)
+    
+    /**
+     * Removes a provider instance. A selection of it is cleared and its in-flight work is cancelled. The result says
+     * whether the persisted verdicts are gone (`durable`) or the write is still owed (`purgePending`: a failed write,
+     * or the engine has not started); a thrown error means nothing changed, including `stopped`.
+     */
+    fun `removeRuntimeProvider`(`providerId`: kotlin.String): RuntimeProviderChange
+    
+    /**
+     * Replaces a provider instance; its revision must be greater than the registered one. In-flight work for the
+     * selected model is cancelled and its late answers are discarded. The result says whether the old instance's
+     * persisted verdicts are gone (`durable`) or the write is still owed (`purgePending`: call
+     * `flushRuntimeProviderPurge`); a thrown error means nothing changed, including `stopped`.
+     */
+    fun `replaceRuntimeProvider`(`provider`: RuntimeProviderRegistration, `callback`: LocalDecisionProvider): RuntimeProviderChange
+    
+    /**
+     * What is registered and selected now (no callbacks, no evidence).
+     */
+    fun `runtimeProviderSnapshot`(): RuntimeProviderSnapshot
+    
+    /**
+     * Selects the one model used for duplicate decisions. Independent of consent: it never switches inference on.
+     */
+    fun `selectRuntimeModel`(`providerId`: kotlin.String, `modelId`: kotlin.String)
+    
+    /**
      * Sends a command and returns when the engine finished it. Commands of one kind of work (accounts, settings,
      * takeovers, ...) run one after another in send order; different kinds do not wait for each other. After
      * `shutdown()` it returns at once.
@@ -3975,6 +4080,11 @@ public interface EngineInterface {
      * observer's first call, a state summary, comes with it.
      */
     suspend fun `start`()
+    
+    /**
+     * Records whether one model can answer now. Cheap: no evidence is built and the host is not called.
+     */
+    fun `updateRuntimeModelAvailability`(`providerId`: kotlin.String, `modelId`: kotlin.String, `available`: kotlin.Boolean)
     
     companion object
 }
@@ -4105,6 +4215,22 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
+     * Deselects; the engine is rules-only again.
+     */
+    @Throws(RuntimeProviderException::class)override fun `clearRuntimeSelection`()
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(RuntimeProviderException) { _status ->
+    UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_clear_runtime_selection(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
      * The day agenda of the latest state.
      */override fun `currentAgenda`(): DayAgenda {
             return FfiConverterTypeDayAgenda.lift(
@@ -4182,6 +4308,120 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
     }
     )
     }
+    
+
+    
+    /**
+     * Retries the write of a pending purge and reports what the disk holds: `durable` only when the saved state
+     * equals the purged state. After `stop` it never writes and reports whether the last write caught up.
+     */
+    @Throws(RuntimeProviderException::class)override fun `flushRuntimeProviderPurge`(): RuntimeProviderChange {
+            return FfiConverterTypeRuntimeProviderChange.lift(
+    callWithHandle {
+    uniffiRustCallWithError(RuntimeProviderException) { _status ->
+    UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_flush_runtime_provider_purge(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Adds a provider instance to a runtime-provider engine. Throws `RuntimeProviderError.Duplicate` for an
+     * identifier that is registered already. Never calls `callback`.
+     */
+    @Throws(RuntimeProviderException::class)override fun `registerRuntimeProvider`(`provider`: RuntimeProviderRegistration, `callback`: LocalDecisionProvider)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(RuntimeProviderException) { _status ->
+    UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_register_runtime_provider(
+        it,
+        
+        FfiConverterTypeRuntimeProviderRegistration.lower(`provider`),
+        FfiConverterTypeLocalDecisionProvider.lower(`callback`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Removes a provider instance. A selection of it is cleared and its in-flight work is cancelled. The result says
+     * whether the persisted verdicts are gone (`durable`) or the write is still owed (`purgePending`: a failed write,
+     * or the engine has not started); a thrown error means nothing changed, including `stopped`.
+     */
+    @Throws(RuntimeProviderException::class)override fun `removeRuntimeProvider`(`providerId`: kotlin.String): RuntimeProviderChange {
+            return FfiConverterTypeRuntimeProviderChange.lift(
+    callWithHandle {
+    uniffiRustCallWithError(RuntimeProviderException) { _status ->
+    UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_remove_runtime_provider(
+        it,
+        
+        FfiConverterString.lower(`providerId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Replaces a provider instance; its revision must be greater than the registered one. In-flight work for the
+     * selected model is cancelled and its late answers are discarded. The result says whether the old instance's
+     * persisted verdicts are gone (`durable`) or the write is still owed (`purgePending`: call
+     * `flushRuntimeProviderPurge`); a thrown error means nothing changed, including `stopped`.
+     */
+    @Throws(RuntimeProviderException::class)override fun `replaceRuntimeProvider`(`provider`: RuntimeProviderRegistration, `callback`: LocalDecisionProvider): RuntimeProviderChange {
+            return FfiConverterTypeRuntimeProviderChange.lift(
+    callWithHandle {
+    uniffiRustCallWithError(RuntimeProviderException) { _status ->
+    UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_replace_runtime_provider(
+        it,
+        
+        FfiConverterTypeRuntimeProviderRegistration.lower(`provider`),
+        FfiConverterTypeLocalDecisionProvider.lower(`callback`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * What is registered and selected now (no callbacks, no evidence).
+     */
+    @Throws(RuntimeProviderException::class)override fun `runtimeProviderSnapshot`(): RuntimeProviderSnapshot {
+            return FfiConverterTypeRuntimeProviderSnapshot.lift(
+    callWithHandle {
+    uniffiRustCallWithError(RuntimeProviderException) { _status ->
+    UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_runtime_provider_snapshot(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Selects the one model used for duplicate decisions. Independent of consent: it never switches inference on.
+     */
+    @Throws(RuntimeProviderException::class)override fun `selectRuntimeModel`(`providerId`: kotlin.String, `modelId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(RuntimeProviderException) { _status ->
+    UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_select_runtime_model(
+        it,
+        
+        FfiConverterString.lower(`providerId`),
+        FfiConverterString.lower(`modelId`),_status)
+}
+    }
+    
     
 
     
@@ -4272,6 +4512,25 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
     }
 
     
+    /**
+     * Records whether one model can answer now. Cheap: no evidence is built and the host is not called.
+     */
+    @Throws(RuntimeProviderException::class)override fun `updateRuntimeModelAvailability`(`providerId`: kotlin.String, `modelId`: kotlin.String, `available`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(RuntimeProviderException) { _status ->
+    UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_update_runtime_model_availability(
+        it,
+        
+        FfiConverterString.lower(`providerId`),
+        FfiConverterString.lower(`modelId`),
+        FfiConverterBoolean.lower(`available`),_status)
+}
+    }
+    
+    
+
+    
 
     
 
@@ -4296,6 +4555,27 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
         FfiConverterTypeEngineObserver.lower(`observer`),
         FfiConverterTypeLocalDecisionRegistration.lower(`registration`),
         FfiConverterTypeLocalDecisionProvider.lower(`provider`),_status)
+}
+    )
+    }
+    
+
+        
+    /**
+     * Builds an engine whose typed duplicate decisions go to whichever provider model the host registers, selects
+     * and makes available while it runs (`registerRuntimeProvider` and the methods after it), with no engine
+     * reconstruction. It starts with no provider and nothing selected, so it is rules-only until the host chooses.
+     * Registering, selecting and availability never switch inference on, and nothing is ever a fallback.
+     */
+    @Throws(FfiException::class) fun `newWithRuntimeProviders`(`config`: EngineConfig, `host`: EngineHostInterfaces, `observer`: EngineObserver): Engine {
+            return FfiConverterTypeEngine.lift(
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_timetug_engine_ffi_fn_constructor_engine_new_with_runtime_providers(
+    
+        
+        FfiConverterTypeEngineConfig.lower(`config`),
+        FfiConverterTypeEngineHostInterfaces.lower(`host`),
+        FfiConverterTypeEngineObserver.lower(`observer`),_status)
 }
     )
     }
@@ -12055,6 +12335,218 @@ public object FfiConverterTypeReminder: FfiConverterRustBuffer<Reminder> {
 
 
 
+/**
+ * One model of a provider instance and whether it can answer now.
+ */
+data class RuntimeModelRegistration (
+    /**
+     * Opaque, stable model identifier.
+     */
+    val `modelId`: kotlin.String
+    , 
+    /**
+     * Whether the model can answer now; change it with `updateRuntimeModelAvailability`.
+     */
+    val `available`: kotlin.Boolean
+    , 
+    /**
+     * Decision ids the model supports; empty means no restriction.
+     */
+    val `supported`: List<kotlin.String>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRuntimeModelRegistration: FfiConverterRustBuffer<RuntimeModelRegistration> {
+    override fun read(buf: ByteBuffer): RuntimeModelRegistration {
+        return RuntimeModelRegistration(
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RuntimeModelRegistration) = (
+            FfiConverterString.allocationSize(value.`modelId`) +
+            FfiConverterBoolean.allocationSize(value.`available`) +
+            FfiConverterSequenceString.allocationSize(value.`supported`)
+    )
+
+    override fun write(value: RuntimeModelRegistration, buf: ByteBuffer) {
+            FfiConverterString.write(value.`modelId`, buf)
+            FfiConverterBoolean.write(value.`available`, buf)
+            FfiConverterSequenceString.write(value.`supported`, buf)
+    }
+}
+
+
+
+/**
+ * A provider instance the host adds to a running engine.
+ */
+data class RuntimeProviderRegistration (
+    /**
+     * Opaque, stable provider identifier.
+     */
+    val `providerId`: kotlin.String
+    , 
+    /**
+     * Configuration revision; a replacement must carry a greater one.
+     */
+    val `revision`: kotlin.UInt
+    , 
+    /**
+     * Whether it runs on this device. Anything else can be managed but never selected.
+     */
+    val `onDevice`: kotlin.Boolean
+    , 
+    /**
+     * The provider's models.
+     */
+    val `models`: List<RuntimeModelRegistration>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRuntimeProviderRegistration: FfiConverterRustBuffer<RuntimeProviderRegistration> {
+    override fun read(buf: ByteBuffer): RuntimeProviderRegistration {
+        return RuntimeProviderRegistration(
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeRuntimeModelRegistration.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RuntimeProviderRegistration) = (
+            FfiConverterString.allocationSize(value.`providerId`) +
+            FfiConverterUInt.allocationSize(value.`revision`) +
+            FfiConverterBoolean.allocationSize(value.`onDevice`) +
+            FfiConverterSequenceTypeRuntimeModelRegistration.allocationSize(value.`models`)
+    )
+
+    override fun write(value: RuntimeProviderRegistration, buf: ByteBuffer) {
+            FfiConverterString.write(value.`providerId`, buf)
+            FfiConverterUInt.write(value.`revision`, buf)
+            FfiConverterBoolean.write(value.`onDevice`, buf)
+            FfiConverterSequenceTypeRuntimeModelRegistration.write(value.`models`, buf)
+    }
+}
+
+
+
+/**
+ * What is registered and selected now.
+ */
+data class RuntimeProviderSnapshot (
+    /**
+     * Registered provider instances, ordered by identifier.
+     */
+    val `providers`: List<RuntimeProviderRegistration>
+    , 
+    /**
+     * The selection, if any.
+     */
+    val `selection`: RuntimeSelection?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRuntimeProviderSnapshot: FfiConverterRustBuffer<RuntimeProviderSnapshot> {
+    override fun read(buf: ByteBuffer): RuntimeProviderSnapshot {
+        return RuntimeProviderSnapshot(
+            FfiConverterSequenceTypeRuntimeProviderRegistration.read(buf),
+            FfiConverterOptionalTypeRuntimeSelection.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RuntimeProviderSnapshot) = (
+            FfiConverterSequenceTypeRuntimeProviderRegistration.allocationSize(value.`providers`) +
+            FfiConverterOptionalTypeRuntimeSelection.allocationSize(value.`selection`)
+    )
+
+    override fun write(value: RuntimeProviderSnapshot, buf: ByteBuffer) {
+            FfiConverterSequenceTypeRuntimeProviderRegistration.write(value.`providers`, buf)
+            FfiConverterOptionalTypeRuntimeSelection.write(value.`selection`, buf)
+    }
+}
+
+
+
+/**
+ * The explicit selection.
+ */
+data class RuntimeSelection (
+    /**
+     * The selected provider instance.
+     */
+    val `providerId`: kotlin.String
+    , 
+    /**
+     * The selected model.
+     */
+    val `modelId`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRuntimeSelection: FfiConverterRustBuffer<RuntimeSelection> {
+    override fun read(buf: ByteBuffer): RuntimeSelection {
+        return RuntimeSelection(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RuntimeSelection) = (
+            FfiConverterString.allocationSize(value.`providerId`) +
+            FfiConverterString.allocationSize(value.`modelId`)
+    )
+
+    override fun write(value: RuntimeSelection, buf: ByteBuffer) {
+            FfiConverterString.write(value.`providerId`, buf)
+            FfiConverterString.write(value.`modelId`, buf)
+    }
+}
+
+
+
 data class ScheduledTakeover (
     val `event`: TimeTugCalendarEvent
     , 
@@ -15815,6 +16307,258 @@ public object FfiConverterTypeRuleEnd : FfiConverterRustBuffer<RuleEnd>{
 
 
 /**
+ * What a successful removal, replacement or flush says about the persisted verdicts of the provider. The registry
+ * change is always complete; only the disk is in question.
+ */
+
+enum class RuntimeProviderChange {
+    
+    /**
+     * The persisted state was written (or already matched) after the purge: a restart cannot replay the removed
+     * instance's verdicts.
+     */
+    DURABLE,
+    /**
+     * The purge is done in memory (or remembered, before `start`) but the disk may still hold the old verdicts.
+     * Call `flushRuntimeProviderPurge` until it returns `durable`.
+     */
+    PURGE_PENDING;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRuntimeProviderChange: FfiConverterRustBuffer<RuntimeProviderChange> {
+    override fun read(buf: ByteBuffer) = try {
+        RuntimeProviderChange.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: RuntimeProviderChange) = 4UL
+
+    override fun write(value: RuntimeProviderChange, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+
+/**
+ * Why a runtime provider operation was refused. A refused operation changes nothing.
+ */
+sealed class RuntimeProviderException: kotlin.Exception() {
+    
+    /**
+     * An identifier or a supported decision id is not acceptable, a model is listed twice, or a bound is exceeded.
+     */
+    class Invalid(
+        ) : RuntimeProviderException() {
+        override val message
+            get() = ""
+    }
+    
+    /**
+     * A provider with this identifier is registered already.
+     */
+    class Duplicate(
+        ) : RuntimeProviderException() {
+        override val message
+            get() = ""
+    }
+    
+    /**
+     * No provider with this identifier is registered.
+     */
+    class UnknownProvider(
+        ) : RuntimeProviderException() {
+        override val message
+            get() = ""
+    }
+    
+    /**
+     * The provider has no such model.
+     */
+    class UnknownModel(
+        ) : RuntimeProviderException() {
+        override val message
+            get() = ""
+    }
+    
+    /**
+     * A replacement must carry a greater revision.
+     */
+    class StaleRevision(
+        ) : RuntimeProviderException() {
+        override val message
+            get() = ""
+    }
+    
+    /**
+     * A provider that does not run on this device cannot be selected.
+     */
+    class RemoteNotSupported(
+        ) : RuntimeProviderException() {
+        override val message
+            get() = ""
+    }
+    
+    /**
+     * The model does not support the typed same-appointment decision.
+     */
+    class Unsupported(
+        ) : RuntimeProviderException() {
+        override val message
+            get() = ""
+    }
+    
+    /**
+     * The engine was not built with `newWithRuntimeProviders`.
+     */
+    class NotRuntimeEngine(
+        ) : RuntimeProviderException() {
+        override val message
+            get() = ""
+    }
+    
+    /**
+     * The engine was stopped; removing or replacing a provider is refused and changes nothing.
+     */
+    class Stopped(
+        ) : RuntimeProviderException() {
+        override val message
+            get() = ""
+    }
+    
+
+    
+
+
+    companion object ErrorHandler : UniffiRustCallStatusErrorHandler<RuntimeProviderException> {
+        override fun lift(error_buf: RustBuffer.ByValue): RuntimeProviderException = FfiConverterTypeRuntimeProviderError.lift(error_buf)
+    }
+
+    
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRuntimeProviderError : FfiConverterRustBuffer<RuntimeProviderException> {
+    override fun read(buf: ByteBuffer): RuntimeProviderException {
+        
+
+        return when(buf.getInt()) {
+            1 -> RuntimeProviderException.Invalid()
+            2 -> RuntimeProviderException.Duplicate()
+            3 -> RuntimeProviderException.UnknownProvider()
+            4 -> RuntimeProviderException.UnknownModel()
+            5 -> RuntimeProviderException.StaleRevision()
+            6 -> RuntimeProviderException.RemoteNotSupported()
+            7 -> RuntimeProviderException.Unsupported()
+            8 -> RuntimeProviderException.NotRuntimeEngine()
+            9 -> RuntimeProviderException.Stopped()
+            else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: RuntimeProviderException): ULong {
+        return when(value) {
+            is RuntimeProviderException.Invalid -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is RuntimeProviderException.Duplicate -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is RuntimeProviderException.UnknownProvider -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is RuntimeProviderException.UnknownModel -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is RuntimeProviderException.StaleRevision -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is RuntimeProviderException.RemoteNotSupported -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is RuntimeProviderException.Unsupported -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is RuntimeProviderException.NotRuntimeEngine -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is RuntimeProviderException.Stopped -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: RuntimeProviderException, buf: ByteBuffer) {
+        when(value) {
+            is RuntimeProviderException.Invalid -> {
+                buf.putInt(1)
+                Unit
+            }
+            is RuntimeProviderException.Duplicate -> {
+                buf.putInt(2)
+                Unit
+            }
+            is RuntimeProviderException.UnknownProvider -> {
+                buf.putInt(3)
+                Unit
+            }
+            is RuntimeProviderException.UnknownModel -> {
+                buf.putInt(4)
+                Unit
+            }
+            is RuntimeProviderException.StaleRevision -> {
+                buf.putInt(5)
+                Unit
+            }
+            is RuntimeProviderException.RemoteNotSupported -> {
+                buf.putInt(6)
+                Unit
+            }
+            is RuntimeProviderException.Unsupported -> {
+                buf.putInt(7)
+                Unit
+            }
+            is RuntimeProviderException.NotRuntimeEngine -> {
+                buf.putInt(8)
+                Unit
+            }
+            is RuntimeProviderException.Stopped -> {
+                buf.putInt(9)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+
+}
+
+
+
+/**
  * Whether an event repeats.
  */
 sealed class SeriesInfo {
@@ -17432,6 +18176,38 @@ public object FfiConverterOptionalTypeRecurrenceRule: FfiConverterRustBuffer<Rec
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeRuntimeSelection: FfiConverterRustBuffer<RuntimeSelection?> {
+    override fun read(buf: ByteBuffer): RuntimeSelection? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeRuntimeSelection.read(buf)
+    }
+
+    override fun allocationSize(value: RuntimeSelection?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeRuntimeSelection.allocationSize(value)
+        }
+    }
+
+    override fun write(value: RuntimeSelection?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeRuntimeSelection.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeScheduledTakeover: FfiConverterRustBuffer<ScheduledTakeover?> {
     override fun read(buf: ByteBuffer): ScheduledTakeover? {
         if (buf.get().toInt() == 0) {
@@ -18566,6 +19342,62 @@ public object FfiConverterSequenceTypeReminder: FfiConverterRustBuffer<List<Remi
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeReminder.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeRuntimeModelRegistration: FfiConverterRustBuffer<List<RuntimeModelRegistration>> {
+    override fun read(buf: ByteBuffer): List<RuntimeModelRegistration> {
+        val len = buf.getInt()
+        return List<RuntimeModelRegistration>(len) {
+            FfiConverterTypeRuntimeModelRegistration.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RuntimeModelRegistration>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRuntimeModelRegistration.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RuntimeModelRegistration>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRuntimeModelRegistration.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeRuntimeProviderRegistration: FfiConverterRustBuffer<List<RuntimeProviderRegistration>> {
+    override fun read(buf: ByteBuffer): List<RuntimeProviderRegistration> {
+        val len = buf.getInt()
+        return List<RuntimeProviderRegistration>(len) {
+            FfiConverterTypeRuntimeProviderRegistration.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RuntimeProviderRegistration>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRuntimeProviderRegistration.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RuntimeProviderRegistration>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRuntimeProviderRegistration.write(it, buf)
         }
     }
 }

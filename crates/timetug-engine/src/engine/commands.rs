@@ -160,6 +160,11 @@ impl Engine {
     pub(super) async fn stop(&self) {
         {
             let mut inner = self.lock();
+            // A last try for a purge whose write failed (`RuntimeProviderChange::PurgePending`), before persisting
+            // stops for good. Its result is not hidden: `flush_runtime_provider_purge` compares the saved state.
+            if inner.started && self.runtime_providers.is_some() {
+                self.persist_dedup(&mut inner);
+            }
             inner.stopped = true;
             self.activity.mark_stopped();
             for task in [

@@ -943,6 +943,44 @@ let engine = try Engine.newWithLocalDecisionProvider(
   support. Details and limits: [`bindings.md`](bindings.md#the-local-decision-provider-shared-150).
 - CI: `scripts/ci/swift-decision-smoke.sh` runs the bridge fixtures against the release XCFramework without the test clock.
 
+Added for #263 (additive; the C interface, the wire contract, the persisted-data fixtures and every constructor above are
+unchanged): providers managed while the engine runs. Design record: [`runtime-provider-lifecycle.md`](runtime-provider-lifecycle.md).
+
+```swift
+let engine = try Engine.newWithRuntimeProviders(config: config, host: interfaces, observer: observer)
+try engine.registerRuntimeProvider(
+    provider: RuntimeProviderRegistration(providerId: "com.example.model", revision: 0, onDevice: true,
+        models: [RuntimeModelRegistration(modelId: "m1", available: false, supported: [])]),
+    callback: myProvider)                                        // registered although unavailable
+try engine.selectRuntimeModel(providerId: "com.example.model", modelId: "m1")   // explicit; not consent
+try engine.updateRuntimeModelAvailability(providerId: "com.example.model", modelId: "m1", available: true)
+```
+
+- Registration, per-model availability, the one explicit selection and the user's inference setting are four separate facts.
+  Nothing is selected by default and registering, selecting or an availability update never switches inference on. A supported
+  model that is unavailable stays registered; when the host reports it available the same engine uses it (no reconstruction).
+- Also `replaceRuntimeProvider` (the `revision` must be greater; a new revision is a new cache identity), `removeRuntimeProvider`,
+  `flushRuntimeProviderPurge`, `clearRuntimeSelection` and `runtimeProviderSnapshot`. Errors are `RuntimeProviderError`. None of them calls the provider,
+  builds evidence or carries credentials; an availability update is a bool.
+- `replaceRuntimeProvider`, `removeRuntimeProvider` and `flushRuntimeProviderPurge` return a `RuntimeProviderChange`. The registry
+  change is always complete when one returns; the value says only whether the removed or replaced instance's persisted verdicts
+  are gone from disk. `durable`: the saved state was written (or already matched) after the purge, so a restart cannot replay
+  them. `purgePending`: the write failed, or the engine has not started (`start` applies it and writes), so the old verdict may
+  still be on disk and a fresh registration of the same provider, model and revision after a restart could read it. A thrown
+  error means nothing changed; `RuntimeProviderError.Stopped` is thrown for a removal or replacement after `shutdown`.
+  Host handling of `purgePending`: call `flushRuntimeProviderPurge` (after `start`, with backoff, and before quitting) until it
+  returns `durable`. Quitting calls `shutdown`, which makes one last write; a stopped engine never writes again, so if the flush
+  after `shutdown` is still `purgePending`, the next process must register that provider with a `revision` greater than any it
+  used before (kept in the host's own durable counter): revision 0 is the published identity and a higher revision is a
+  different cache identity. `durable` after a `shutdown` means the last write covered it. Registering and removing never touch
+  consent.
+- No send and no cache read unless the selected model is registered, available, on device, supports the decision and inference
+  is on. Losing that (removal, replacement, deselection, unavailability, a new selection) cancels the affected request and
+  discards its late answer, even if the same model comes back; changes to other providers do not cancel anything. Verdicts are
+  keyed by decision revision, provider, provider revision and model, so two providers never answer for each other.
+- A provider with `onDevice: false` can be managed but cannot be selected. There is no remote path, credential store or fallback;
+  the engine built this way never uses a `TextGenerator`.
+
 ## 8. Staying current
 
 This page is part of the release checklist: the C and C# sections are proven by tests (the C example is built and run by

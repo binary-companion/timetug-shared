@@ -614,7 +614,7 @@ impl CalendarStore {
     /// snapshot only when a verdict was recorded; call again until `None` to drain a backlog.
     pub async fn resolve_pending(&self, now: Timestamp) -> Option<CalendarSnapshot> {
         // First turn: claim the pass and choose the batch.
-        let (adjudicator, engine, batch, started_generation) = {
+        let (adjudicator, engine, batch, started_generation, started_epoch) = {
             let mut state = self.lock();
             let adjudicator = state.adjudicator.clone()?;
             let engine = state.active_engine()?;
@@ -644,7 +644,14 @@ impl CalendarStore {
                 state.is_resolving = false;
                 return None;
             }
-            (adjudicator, engine, batch, state.inference_generation)
+            let epoch = adjudicator.lifecycle_epoch();
+            (
+                adjudicator,
+                engine,
+                batch,
+                state.inference_generation,
+                epoch,
+            )
         };
         let mut guard = ResolvingGuard {
             store: self,
@@ -663,7 +670,7 @@ impl CalendarStore {
             &engine,
             &batch,
             &returned,
-            started_generation,
+            (started_generation, started_epoch),
             now,
         );
         state.is_resolving = false;
@@ -677,12 +684,18 @@ impl CalendarStore {
         engine: &EngineInfo,
         batch: &[AdjudicationRequest],
         returned: &[crate::dedup::adjudication::AdjudicationVerdict],
-        started_generation: u64,
+        (started_generation, started_epoch): (u64, u64),
         now: Timestamp,
     ) -> Option<CalendarSnapshot> {
         // Swift also checks `!Task.isCancelled`; a cancelled Rust future is dropped and never gets here.
         if state.inference_generation != started_generation
             || state.active_engine().map(|e| e.id) != Some(engine.id.clone())
+            // The adjudicator's live availability moved (even if it moved back) since the pass started: read here,
+            // under the same lock as the checks above, so no flap can slip in between the check and the write.
+            || state
+                .adjudicator
+                .as_ref()
+                .is_none_or(|adjudicator| adjudicator.lifecycle_epoch() != started_epoch)
         {
             return None;
         }
@@ -790,6 +803,23 @@ impl CalendarStore {
         state.lessons = LessonBook::default();
         state.verdicts = VerdictCache::default();
         state.make_snapshot(now)
+    }
+
+    /// Drops the cached typed verdicts of one provider id (every model, revision and instance) and returns a new
+    /// snapshot, or `None` when there were none. Takes only this store's lock and does not invalidate a pass in
+    /// flight: a pass that answered under the provider is discarded by the adjudicator's `lifecycle_epoch` check,
+    /// which runs under the same lock as this call, so it either records before this runs (and is dropped here) or
+    /// is refused after.
+    pub fn forget_typed_provider_verdicts(
+        &self,
+        provider_id: &str,
+        now: Timestamp,
+    ) -> Option<CalendarSnapshot> {
+        let mut state = self.lock();
+        state
+            .verdicts
+            .forget_typed_provider(provider_id)
+            .then(|| state.make_snapshot(now))
     }
 
     /// The lessons and verdicts to persist.

@@ -934,3 +934,215 @@ fn typed_construction_owns_the_callback_and_never_calls_legacy() {
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     assert_eq!(generator.0.load(Ordering::SeqCst), 0);
 }
+
+// ---------- runtime providers (TimeTug #263) ----------
+
+mod runtime_providers {
+    use super::*;
+    use crate::host::local_decision::{LocalDecisionProvider, LocalDecisionRequest};
+    use crate::host::runtime_providers::{
+        RuntimeModelRegistration, RuntimeProviderChange, RuntimeProviderError,
+        RuntimeProviderRegistration, RuntimeSelection,
+    };
+
+    struct Counting(AtomicUsize);
+
+    #[async_trait]
+    impl LocalDecisionProvider for Counting {
+        async fn decide(&self, _: LocalDecisionRequest) -> Option<String> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            None
+        }
+    }
+
+    fn registration(id: &str, revision: u32, available: bool) -> RuntimeProviderRegistration {
+        RuntimeProviderRegistration {
+            provider_id: id.into(),
+            revision,
+            on_device: true,
+            models: vec![RuntimeModelRegistration {
+                model_id: "m1".into(),
+                available,
+                supported: Vec::new(),
+            }],
+        }
+    }
+
+    fn runtime_engine(name: &str) -> (Arc<Engine>, TempDir) {
+        let dir = TempDir::new(name);
+        let engine = Engine::new_with_runtime_providers(
+            config(&dir.0),
+            interfaces(Arc::new(MemorySettings::default())),
+            Arc::new(Recorder(Arc::new(Observed::default()))),
+        )
+        .unwrap();
+        (engine, dir)
+    }
+
+    #[test]
+    fn a_runtime_engine_starts_rules_only_and_manages_providers_while_running() {
+        let (engine, _dir) = runtime_engine("runtime-lifecycle");
+        block_on(engine.start());
+        // Consent is off by default and stays off: registering and selecting never switch it on.
+        assert_eq!(
+            engine.current_summary().inference_status,
+            InferenceStatus::Disabled
+        );
+        let callback = Arc::new(Counting(AtomicUsize::new(0)));
+        let weak = Arc::downgrade(&callback);
+        // A supported but unavailable model registers and can be selected; consent is untouched.
+        engine
+            .register_runtime_provider(registration("p1", 0, false), callback.clone())
+            .unwrap();
+        drop(callback);
+        engine
+            .select_runtime_model("p1".into(), "m1".into())
+            .unwrap();
+        engine
+            .update_runtime_model_availability("p1".into(), "m1".into(), true)
+            .unwrap();
+        let snapshot = engine.runtime_provider_snapshot().unwrap();
+        assert_eq!(snapshot.providers.len(), 1);
+        assert!(snapshot.providers[0].models[0].available);
+        assert_eq!(
+            snapshot.selection,
+            Some(RuntimeSelection {
+                provider_id: "p1".into(),
+                model_id: "m1".into()
+            })
+        );
+        assert!(weak.upgrade().is_some(), "the engine owns the callback");
+        engine
+            .replace_runtime_provider(
+                registration("p1", 1, true),
+                Arc::new(Counting(AtomicUsize::new(0))),
+            )
+            .unwrap();
+        assert!(weak.upgrade().is_none(), "a replaced callback is released");
+        assert_eq!(
+            engine.current_summary().inference_status,
+            InferenceStatus::Disabled
+        );
+        engine.clear_runtime_selection().unwrap();
+        engine.remove_runtime_provider("p1".into()).unwrap();
+        assert!(
+            engine
+                .runtime_provider_snapshot()
+                .unwrap()
+                .providers
+                .is_empty()
+        );
+        engine.shutdown();
+    }
+
+    #[test]
+    fn removal_and_replacement_report_the_disk_and_a_stopped_engine_refuses_them() {
+        let (engine, _dir) = runtime_engine("runtime-durable");
+        let callback = Arc::new(Counting(AtomicUsize::new(0)));
+        // Before start nothing is loaded: pending, and a flush says so.
+        engine
+            .register_runtime_provider(registration("p1", 0, true), callback.clone())
+            .unwrap();
+        assert_eq!(
+            engine.remove_runtime_provider("p1".into()),
+            Ok(RuntimeProviderChange::PurgePending)
+        );
+        assert_eq!(
+            engine.flush_runtime_provider_purge(),
+            Ok(RuntimeProviderChange::PurgePending)
+        );
+        block_on(engine.start());
+        assert_eq!(
+            engine.flush_runtime_provider_purge(),
+            Ok(RuntimeProviderChange::Durable)
+        );
+        engine
+            .register_runtime_provider(registration("p2", 0, true), callback.clone())
+            .unwrap();
+        assert_eq!(
+            engine.replace_runtime_provider(registration("p2", 1, true), callback.clone()),
+            Ok(RuntimeProviderChange::Durable)
+        );
+        assert_eq!(
+            engine.remove_runtime_provider("p2".into()),
+            Ok(RuntimeProviderChange::Durable)
+        );
+        // Refusals change nothing.
+        engine
+            .register_runtime_provider(registration("p3", 0, true), callback.clone())
+            .unwrap();
+        engine.shutdown();
+        assert_eq!(
+            engine.remove_runtime_provider("p3".into()),
+            Err(RuntimeProviderError::Stopped)
+        );
+        assert_eq!(
+            engine.replace_runtime_provider(registration("p3", 1, true), callback.clone()),
+            Err(RuntimeProviderError::Stopped)
+        );
+        assert_eq!(
+            engine.runtime_provider_snapshot().unwrap().providers.len(),
+            1
+        );
+        engine.shutdown();
+    }
+
+    #[test]
+    fn management_never_calls_the_host_and_errors_map_one_to_one() {
+        let (engine, _dir) = runtime_engine("runtime-errors");
+        let callback = Arc::new(Counting(AtomicUsize::new(0)));
+        engine
+            .register_runtime_provider(registration("p1", 0, true), callback.clone())
+            .unwrap();
+        let again = engine.register_runtime_provider(registration("p1", 0, true), callback.clone());
+        assert_eq!(again, Err(RuntimeProviderError::Duplicate));
+        let stale = engine.replace_runtime_provider(registration("p1", 0, true), callback.clone());
+        assert_eq!(stale, Err(RuntimeProviderError::StaleRevision));
+        assert_eq!(
+            engine.remove_runtime_provider("zz".into()),
+            Err(RuntimeProviderError::UnknownProvider)
+        );
+        assert_eq!(
+            engine.select_runtime_model("p1".into(), "zz".into()),
+            Err(RuntimeProviderError::UnknownModel)
+        );
+        let mut remote = registration("r", 0, true);
+        remote.on_device = false;
+        engine
+            .register_runtime_provider(remote, callback.clone())
+            .unwrap();
+        assert_eq!(
+            engine.select_runtime_model("r".into(), "m1".into()),
+            Err(RuntimeProviderError::RemoteNotSupported)
+        );
+        assert_eq!(
+            engine.register_runtime_provider(registration(" bad", 0, true), callback.clone()),
+            Err(RuntimeProviderError::Invalid)
+        );
+        assert_eq!(callback.0.load(Ordering::SeqCst), 0);
+        engine.shutdown();
+    }
+
+    #[test]
+    fn engines_built_the_old_ways_refuse_the_runtime_interface() {
+        let dir = TempDir::new("runtime-legacy");
+        let engine = Engine::new(
+            config(&dir.0),
+            interfaces(Arc::new(MemorySettings::default())),
+            Arc::new(Recorder(Arc::new(Observed::default()))),
+        )
+        .unwrap();
+        assert_eq!(
+            engine.register_runtime_provider(
+                registration("p1", 0, true),
+                Arc::new(Counting(AtomicUsize::new(0)))
+            ),
+            Err(RuntimeProviderError::NotRuntimeEngine)
+        );
+        assert_eq!(
+            engine.runtime_provider_snapshot(),
+            Err(RuntimeProviderError::NotRuntimeEngine)
+        );
+        engine.shutdown();
+    }
+}

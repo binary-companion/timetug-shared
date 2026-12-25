@@ -482,6 +482,13 @@ pub trait DuplicateAdjudicator: Send + Sync {
         let _ = keyed;
         self.judge(requests).await
     }
+    /// A counter an implementation moves whenever its live availability changes in a way that could invalidate a
+    /// pass in flight, even one that changes back. The store reads it with `availability` when a pass starts and
+    /// again, under the same lock, before it records the verdicts; a different value discards them. The default
+    /// never changes.
+    fn lifecycle_epoch(&self) -> u64 {
+        0
+    }
 }
 
 /// One cached verdict (Swift's `VerdictCache.Entry`).
@@ -550,6 +557,18 @@ impl VerdictCache {
         );
     }
 
+    /// Drops every typed verdict whose engine id names `provider_id` (any model, revision or instance tag; the
+    /// revision and tag a runtime provider folds in come after `\u{1f}`, which no identifier contains). Legacy
+    /// entries and other providers are untouched. Returns whether anything was dropped.
+    pub fn forget_typed_provider(&mut self, provider_id: &str) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|_, entry| {
+            typed_engine_provider(&entry.engine.id)
+                .is_none_or(|provider| provider.split('\u{1f}').next() != Some(provider_id))
+        });
+        self.entries.len() != before
+    }
+
     /// Drops entries made under another policy version.
     pub fn discard_incompatible(&mut self) {
         let prefix = format!("j{}-", JudgmentInput::POLICY_VERSION);
@@ -616,7 +635,15 @@ impl VerdictCache {
 /// Public only so the engine crate, which builds these ids, can test that its format stays recognised; not an API.
 #[doc(hidden)]
 pub fn is_typed_engine_id(id: &str) -> bool {
-    fn prefixed(rest: &str) -> Option<&str> {
+    typed_engine_provider(id).is_some()
+}
+
+/// The provider part of a typed engine id (the text between the fingerprint and the model), or `None` when `id` does
+/// not have the whole typed shape. A runtime provider may fold a revision and an instance tag into it after a control
+/// character; the caller decides what that means. Public only for the engine crate; not an API.
+#[doc(hidden)]
+pub fn typed_engine_provider(id: &str) -> Option<&str> {
+    fn prefixed(rest: &str) -> Option<(&str, &str)> {
         let (length, rest) = rest.split_once(':')?;
         if length.is_empty()
             || !length.bytes().all(|b| b.is_ascii_digit())
@@ -625,32 +652,24 @@ pub fn is_typed_engine_id(id: &str) -> bool {
             return None;
         }
         let length: usize = length.parse().ok()?;
-        rest.get(length..)
+        Some((rest.get(..length)?, rest.get(length..)?))
     }
     fn tagged(rest: &str, tag: char, digits: impl Fn(&str) -> bool) -> Option<&str> {
         let rest = rest.strip_prefix(tag)?;
         let (token, rest) = rest.split_once(':')?;
         digits(token).then_some(rest)
     }
-    let Some(rest) = id.strip_prefix("typed:") else {
-        return false;
-    };
-    let parsed = prefixed(rest)
-        .and_then(|rest| rest.strip_prefix(':'))
-        .and_then(|rest| {
-            tagged(rest, 'r', |t| {
-                !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())
-            })
-        })
-        .and_then(|rest| {
-            tagged(rest, 'f', |t| {
-                t.len() == 16 && t.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-            })
-        })
-        .and_then(prefixed)
-        .and_then(|rest| rest.strip_prefix(':'))
-        .and_then(prefixed);
-    parsed == Some("")
+    let rest = id.strip_prefix("typed:")?;
+    let rest = prefixed(rest)?.1.strip_prefix(':')?;
+    let rest = tagged(rest, 'r', |t| {
+        !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())
+    })?;
+    let rest = tagged(rest, 'f', |t| {
+        t.len() == 16 && t.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })?;
+    let (provider, rest) = prefixed(rest)?;
+    let rest = rest.strip_prefix(':')?;
+    (prefixed(rest)?.1.is_empty()).then_some(provider)
 }
 
 pub(crate) struct Fingerprint;

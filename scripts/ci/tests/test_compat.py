@@ -508,6 +508,26 @@ class Workflow(unittest.TestCase):
                 if 'uses' not in step:
                     self.assertTrue(skipped_when_gate_is_off(step), f'{job}: {step.get("name")}')
 
+    def test_the_swift_api_check_runs_in_the_swift_job(self):
+        steps = workflow()['jobs']['swift-bindings']['steps']
+        self.assertEqual(steps[0]['with']['fetch-depth'], 0)
+        by_id = {step['id']: step for step in steps if 'id' in step}
+        self.assertIn('compat.py gate', by_id['gate']['run'])
+        self.assertIn('compat.py swift-api "$BASELINE"', by_id['swift']['run'])
+        self.assertIn("steps.gate.outputs.run == 'true'", by_id['swift']['if'])
+        diff = [step for step in steps if 'diagnose-api-breaking-changes' in step.get('run', '')]
+        self.assertEqual(len(diff), 1)
+        self.assertIn("steps.swift.outputs.run == 'true'", diff[0]['if'])
+        self.assertIn("steps.xcframework.outcome == 'success'", diff[0]['if'])
+
+    def test_the_macos_job_builds_the_apple_targets_and_runs_the_csharp_tests(self):
+        runs = '\n'.join(step.get('run', '') for step in workflow()['jobs']['macos']['steps'])
+        for needle in ('cargo test --workspace --locked', 'c-smoke/run.sh', 'c-harness/run.sh',
+                       'x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim',
+                       'dotnet build dotnet/TimeTug.Engine.Bench', 'dotnet test dotnet/TimeTug.Engine.Tests',
+                       'count-dotnet-tests.py'):
+            self.assertIn(needle, runs)
+
     def test_the_compat_job_runs_every_check(self):
         runs = '\n'.join(step.get('run', '') for step in workflow()['jobs']['compat']['steps'])
         self.assertIn('compat.py frozen "$BASELINE"', runs)
