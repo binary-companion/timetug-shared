@@ -68,8 +68,8 @@ impl Engine {
         &self,
         provider_id: &str,
     ) -> Result<RemoteTestOutcome, RuntimeProviderError> {
-        let (backend, identity) = self.registry()?.consented_remote(provider_id)?;
-        test_connection(&backend, &identity).await
+        let (backend, identity, consent) = self.registry()?.consented_remote(provider_id)?;
+        test_connection(&backend, &identity, consent).await
     }
 
     /// Replaces a provider instance; its `revision` must be strictly greater than the current one. The returned

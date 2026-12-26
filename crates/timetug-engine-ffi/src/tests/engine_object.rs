@@ -1030,6 +1030,60 @@ mod runtime_providers {
     }
 
     #[test]
+    fn cancelling_a_connection_test_drops_the_exchange() {
+        #[derive(Default)]
+        struct Hanging {
+            entered: AtomicUsize,
+            dropped: AtomicUsize,
+        }
+        struct Dropped<'a>(&'a AtomicUsize);
+        impl Drop for Dropped<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        #[async_trait::async_trait]
+        impl RemoteTransport for Hanging {
+            async fn send(&self, _: RemoteRequest) -> RemoteReply {
+                let _dropped = Dropped(&self.dropped);
+                self.entered.fetch_add(1, Ordering::SeqCst);
+                std::future::pending().await
+            }
+        }
+        fn wait(count: &AtomicUsize) {
+            let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while count.load(Ordering::SeqCst) == 0 {
+                assert!(std::time::Instant::now() < limit, "nothing happened");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+
+        let (engine, _dir) = runtime_engine("remote-test-cancel");
+        let transport = Arc::new(Hanging::default());
+        engine
+            .register_remote_provider(
+                RemoteProviderRegistration {
+                    provider_id: "cloud".into(),
+                    revision: 0,
+                    protocol: RemoteProtocol::Anthropic,
+                    endpoint: "https://api.example.invalid/v1/messages".into(),
+                    model_id: "m".into(),
+                },
+                transport.clone(),
+            )
+            .unwrap();
+        engine
+            .set_remote_provider_consent("cloud".into(), true)
+            .unwrap();
+        let mut test = Box::pin(engine.test_remote_provider("cloud".into()));
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(std::future::Future::poll(test.as_mut(), &mut context).is_pending());
+        wait(&transport.entered);
+        drop(test);
+        wait(&transport.dropped);
+    }
+
+    #[test]
     fn a_runtime_engine_starts_rules_only_and_manages_providers_while_running() {
         let (engine, _dir) = runtime_engine("runtime-lifecycle");
         block_on(engine.start());

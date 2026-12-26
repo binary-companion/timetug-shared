@@ -340,3 +340,42 @@ async fn a_connection_test_needs_consent_and_sends_no_calendar_data() {
         assert_eq!(h.engine.test_remote_provider("cloud").await, Ok(outcome));
     }
 }
+
+/// Starts a connection test, waits until its transport is suspended, then applies `change`.
+async fn test_interrupted_by(change: fn(&EngineHarness)) {
+    let gate = Arc::new(Gate::new());
+    let wire = wire(same(), Some(gate.clone()));
+    let h = run().await;
+    register(&h, &wire);
+    h.engine.set_remote_provider_consent("cloud", true).unwrap();
+    let started = tokio::time::Instant::now();
+    let (outcome, ()) = tokio::join!(h.engine.test_remote_provider("cloud"), async {
+        h.wait_until("the suspended test", || gate.is_waiting_now())
+            .await;
+        change(&h);
+    });
+    assert_eq!(outcome, Err(RuntimeProviderError::RemoteNotSupported));
+    assert_eq!(wire.cancelled.get(), 1, "the exchange was dropped");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "the change ended it, not the 30 s deadline"
+    );
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn withdrawing_consent_cancels_a_connection_test_in_flight() {
+    test_interrupted_by(|h| {
+        h.engine
+            .set_remote_provider_consent("cloud", false)
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn removing_a_provider_cancels_its_connection_test_in_flight() {
+    test_interrupted_by(|h| {
+        h.engine.remove_runtime_provider("cloud").unwrap();
+    })
+    .await;
+}

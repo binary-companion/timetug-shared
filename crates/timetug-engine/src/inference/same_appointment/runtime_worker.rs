@@ -137,6 +137,7 @@ async fn decide(
 pub(crate) async fn test_connection(
     backend: &RemoteBackend,
     identity: &ProviderIdentity,
+    consent: CancelToken,
 ) -> Result<RemoteTestOutcome, RuntimeProviderError> {
     let event = AdjudicationEvent {
         title: "Connection test".into(),
@@ -154,11 +155,15 @@ pub(crate) async fn test_connection(
         timer,
         request: CancelToken::new(),
         task: current_token(),
-        lifecycle: None,
+        lifecycle: Some(consent.clone()),
     });
     let built = request(&pair, RequestPolicy::new(deadline, control))
         .map_err(|_| RuntimeProviderError::Invalid)?;
     let outcome = decide(Box::new(backend.provider()), identity, &built).await;
+    // Withdrawn, removed or replaced while it ran: whatever came back is not reported.
+    if consent.is_cancelled() {
+        return Err(RuntimeProviderError::RemoteNotSupported);
+    }
     Ok(match outcome {
         Some(DecisionOutcome::Chosen { .. }) => RemoteTestOutcome::Succeeded,
         Some(DecisionOutcome::Failed { reason, .. }) => match reason {

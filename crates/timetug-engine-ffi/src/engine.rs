@@ -199,6 +199,15 @@ struct Session {
     shut_down: AtomicBool,
 }
 
+/// Stops a spawned task when the caller's future is dropped; dropping a `JoinHandle` alone only detaches it.
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// The engine behind the bindings.
 #[derive(uniffi::Object)]
 pub struct Engine {
@@ -702,11 +711,12 @@ impl Engine {
     ) -> Result<RemoteTestOutcome, RuntimeProviderError> {
         let engine = self.session.engine.clone();
         // On the engine's runtime, which has the timer; the caller's executor is the host's.
-        let test = self
-            .session
-            .handle
-            .spawn(async move { engine.test_remote_provider(&provider_id).await });
-        match test.await {
+        let mut test = AbortOnDrop(
+            self.session
+                .handle
+                .spawn(async move { engine.test_remote_provider(&provider_id).await }),
+        );
+        match (&mut test.0).await {
             Ok(outcome) => Ok(outcome?.into()),
             Err(_) => Err(RuntimeProviderError::Stopped),
         }

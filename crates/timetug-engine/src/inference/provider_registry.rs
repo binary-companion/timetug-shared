@@ -152,6 +152,15 @@ struct Entry {
     /// The user's consent to send to this remote instance. It is not persisted here and never survives removal or
     /// replacement, which can change the destination.
     consented: bool,
+    /// Cancelled when that consent ends, for work that does not depend on the selection (a connection test).
+    consent: CancelToken,
+}
+
+impl Drop for Entry {
+    /// Removal and replacement drop the entry, and its consent with it.
+    fn drop(&mut self) {
+        self.consent.cancel();
+    }
 }
 
 impl Entry {
@@ -310,14 +319,19 @@ impl ProviderRegistry {
             return Err(RuntimeProviderError::RemoteNotSupported);
         }
         entry.consented = granted;
+        if !granted {
+            entry.consent.cancel();
+            entry.consent = CancelToken::new();
+        }
         Ok(state.settle())
     }
 
-    /// A consented remote instance and its identity, whether or not it is selected (for a connection test).
+    /// A consented remote instance, its identity and the token cancelled when the consent ends, whether or not it is
+    /// selected (for a connection test).
     pub(crate) fn consented_remote(
         &self,
         provider_id: &str,
-    ) -> Result<(Arc<RemoteBackend>, ProviderIdentity), RuntimeProviderError> {
+    ) -> Result<(Arc<RemoteBackend>, ProviderIdentity, CancelToken), RuntimeProviderError> {
         let state = self.lock();
         let entry = state
             .providers
@@ -330,6 +344,7 @@ impl ProviderRegistry {
                     provider_id: provider_id.to_owned(),
                     model_id: model.model_id.clone(),
                 },
+                entry.consent.clone(),
             )),
             _ => Err(RuntimeProviderError::RemoteNotSupported),
         }
@@ -363,6 +378,7 @@ impl ProviderRegistry {
                 models: provider.models,
                 backend,
                 consented: false,
+                consent: CancelToken::new(),
             },
         );
         Ok(state.settle())
@@ -405,6 +421,7 @@ impl ProviderRegistry {
                 models: provider.models,
                 backend: Backend::Host(callback),
                 consented: false,
+                consent: CancelToken::new(),
             },
         );
         Ok(state.settle())
