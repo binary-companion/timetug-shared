@@ -489,6 +489,11 @@ pub trait DuplicateAdjudicator: Send + Sync {
     fn lifecycle_epoch(&self) -> u64 {
         0
     }
+    /// Whether `engine` may be sent evidence. The default allows only an on-device engine; an implementation that
+    /// holds the user's consent for a remote one says so here.
+    fn permits(&self, engine: &EngineInfo) -> bool {
+        engine.is_on_device
+    }
 }
 
 /// One cached verdict (Swift's `VerdictCache.Entry`).

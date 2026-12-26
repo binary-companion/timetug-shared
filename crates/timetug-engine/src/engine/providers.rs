@@ -10,6 +10,8 @@ use crate::inference::provider_registry::{
     ProviderRegistry, RuntimeProvider, RuntimeProviderChange, RuntimeProviderError,
     RuntimeProviderSnapshot,
 };
+use crate::inference::remote_provider::{RemoteRegistration, RemoteTestOutcome, RemoteTransport};
+use crate::inference::same_appointment::runtime_worker::test_connection;
 
 impl Engine {
     fn registry(&self) -> Result<&Arc<ProviderRegistry>, RuntimeProviderError> {
@@ -36,6 +38,38 @@ impl Engine {
     ) -> Result<(), RuntimeProviderError> {
         let result = self.registry()?.register(provider, callback);
         self.after(result)
+    }
+
+    /// Adds a remote provider and its one model. It has no consent, so it cannot be selected and nothing is sent
+    /// until `set_remote_provider_consent`. `Invalid` for an endpoint that is not plain `https`.
+    pub fn register_remote_provider(
+        &self,
+        registration: RemoteRegistration,
+        transport: Arc<dyn RemoteTransport>,
+    ) -> Result<(), RuntimeProviderError> {
+        let result = self.registry()?.register_remote(registration, transport);
+        self.after(result)
+    }
+
+    /// Records or withdraws the user's consent for one remote provider. Withdrawing cancels its work in flight. The
+    /// engine does not persist it: the host restores it after registering.
+    pub fn set_remote_provider_consent(
+        &self,
+        provider_id: &str,
+        granted: bool,
+    ) -> Result<(), RuntimeProviderError> {
+        let result = self.registry()?.set_remote_consent(provider_id, granted);
+        self.after(result)
+    }
+
+    /// Sends one synthetic question (no calendar data) to a consented remote provider and reports how it went.
+    /// `RemoteNotSupported` without consent: nothing is sent.
+    pub async fn test_remote_provider(
+        &self,
+        provider_id: &str,
+    ) -> Result<RemoteTestOutcome, RuntimeProviderError> {
+        let (backend, identity, consent) = self.registry()?.consented_remote(provider_id)?;
+        test_connection(&backend, &identity, consent).await
     }
 
     /// Replaces a provider instance; its `revision` must be strictly greater than the current one. The returned

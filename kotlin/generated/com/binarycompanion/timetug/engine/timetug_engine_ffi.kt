@@ -772,6 +772,9 @@ internal interface UniffiCallbackInterfaceEngineObserverMethod0 : com.sun.jna.Ca
 internal interface UniffiCallbackInterfaceEngineObserverMethod1 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`event`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
+internal interface UniffiCallbackInterfaceRemoteTransportMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`request`: RustBuffer.ByValue,`uniffiFutureCallback`: UniffiForeignFutureCompleteRustBuffer,`uniffiCallbackData`: Long,`uniffiOutDroppedCallback`: UniffiForeignFutureDroppedCallbackStruct,)
+}
 internal interface UniffiCallbackInterfaceSettingsStorageMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
 }
@@ -1027,6 +1030,25 @@ internal open class UniffiVTableCallbackInterfaceEngineObserver(
     }
 
 }
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "send")
+internal open class UniffiVTableCallbackInterfaceRemoteTransport(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `send`: UniffiCallbackInterfaceRemoteTransportMethod0? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `send`: UniffiCallbackInterfaceRemoteTransportMethod0? = null,
+    ): UniffiVTableCallbackInterfaceRemoteTransport(`uniffiFree`,`uniffiClone`,`send`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceRemoteTransport) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `send` = other.`send`
+    }
+
+}
 @Structure.FieldOrder("uniffiFree", "uniffiClone", "load", "save")
 internal open class UniffiVTableCallbackInterfaceSettingsStorage(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
@@ -1218,6 +1240,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_flush_runtime_provider_purge(
     ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_engine_register_remote_provider(
+    ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_register_runtime_provider(
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_remove_runtime_provider(
@@ -1230,11 +1254,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_send(
     ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_engine_set_remote_provider_consent(
+    ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_set_time_zone(
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_shutdown(
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_start(
+    ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_engine_test_remote_provider(
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_update_runtime_model_availability(
     ): Int
@@ -1275,6 +1303,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_timetug_engine_ffi_checksum_method_engineobserver_state_changed(
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engineobserver_event(
+    ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_remotetransport_send(
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_settingsstorage_load(
     ): Int
@@ -1351,6 +1381,7 @@ internal object UniffiLib {
         uniffiCallbackInterfaceHttpTransport.register(this)
         uniffiCallbackInterfaceLocalDecisionProvider.register(this)
         uniffiCallbackInterfaceOAuthRedirectSession.register(this)
+        uniffiCallbackInterfaceRemoteTransport.register(this)
         uniffiCallbackInterfaceSettingsStorage.register(this)
         uniffiCallbackInterfaceSignInPrompting.register(this)
         uniffiCallbackInterfaceSystemCalendarSource.register(this)
@@ -1386,6 +1417,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_timetug_engine_ffi_fn_method_engine_flush_runtime_provider_purge(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_register_remote_provider(`ptr`: Long,`provider`: RustBuffer.ByValue,`transport`: Long,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_timetug_engine_ffi_fn_method_engine_register_runtime_provider(`ptr`: Long,`provider`: RustBuffer.ByValue,`callback`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_method_engine_remove_runtime_provider(`ptr`: Long,`providerId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1398,11 +1431,15 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_method_engine_send(`ptr`: Long,`command`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_set_remote_provider_consent(`ptr`: Long,`providerId`: RustBuffer.ByValue,`granted`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_timetug_engine_ffi_fn_method_engine_set_time_zone(`ptr`: Long,`identifier`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_method_engine_shutdown(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_method_engine_start(`ptr`: Long,
+    ): Long
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_test_remote_provider(`ptr`: Long,`providerId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_timetug_engine_ffi_fn_method_engine_update_runtime_model_availability(`ptr`: Long,`providerId`: RustBuffer.ByValue,`modelId`: RustBuffer.ByValue,`available`: Byte,uniffi_out_err: Pointer, 
     ): Unit
@@ -1498,6 +1535,14 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_method_engineobserver_event(`ptr`: Long,`event`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_timetug_engine_ffi_fn_clone_remotetransport(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_timetug_engine_ffi_fn_free_remotetransport(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_timetug_engine_ffi_fn_init_callback_vtable_remotetransport(`vtable`: UniffiVTableCallbackInterfaceRemoteTransport,
+    ): Unit
+    external fun uniffi_timetug_engine_ffi_fn_method_remotetransport_send(`ptr`: Long,`request`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_timetug_engine_ffi_fn_clone_settingsstorage(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_timetug_engine_ffi_fn_free_settingsstorage(`handle`: Long,uniffi_out_err: Pointer, 
@@ -1793,6 +1838,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_flush_runtime_provider_purge() and 0xFFFF) != 4323) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_register_remote_provider() and 0xFFFF) != 23002) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_register_runtime_provider() and 0xFFFF) != 28861) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1811,6 +1859,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_send() and 0xFFFF) != 55199) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_set_remote_provider_consent() and 0xFFFF) != 15316) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_set_time_zone() and 0xFFFF) != 39098) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1818,6 +1869,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_start() and 0xFFFF) != 47114) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_test_remote_provider() and 0xFFFF) != 56833) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_update_runtime_model_availability() and 0xFFFF) != 23594) {
@@ -1878,6 +1932,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engineobserver_event() and 0xFFFF) != 14664) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_remotetransport_send() and 0xFFFF) != 50447) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_settingsstorage_load() and 0xFFFF) != 63483) {
@@ -2274,6 +2331,33 @@ private class JavaLangRefCleanable(
     val cleanable: java.lang.ref.Cleaner.Cleanable
 ) : UniffiCleaner.Cleanable {
     override fun clean() = cleanable.clean()
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterUShort: FfiConverter<UShort, Short> {
+    override fun lift(value: Short): UShort {
+        return value.toUShort()
+    }
+
+    fun lift(value: Int): UShort {
+        return value.toUShort()
+    }
+
+    override fun read(buf: ByteBuffer): UShort {
+        return lift(buf.getShort())
+    }
+
+    override fun lower(value: UShort): Short {
+        return value.toShort()
+    }
+
+    override fun allocationSize(value: UShort) = 2UL
+
+    override fun write(value: UShort, buf: ByteBuffer) {
+        buf.putShort(value.toShort())
+    }
 }
 
 /**
@@ -4025,6 +4109,12 @@ public interface EngineInterface {
     fun `flushRuntimeProviderPurge`(): RuntimeProviderChange
     
     /**
+     * Adds a remote provider (OpenAI, Anthropic or Jev) with its one model. It starts without consent: it cannot
+     * be selected and `transport` is never called until `setRemoteProviderConsent`.
+     */
+    fun `registerRemoteProvider`(`provider`: RemoteProviderRegistration, `transport`: RemoteTransport)
+    
+    /**
      * Adds a provider instance to a runtime-provider engine. Throws `RuntimeProviderError.Duplicate` for an
      * identifier that is registered already. Never calls `callback`.
      */
@@ -4063,6 +4153,12 @@ public interface EngineInterface {
     suspend fun `send`(`command`: EngineCommand)
     
     /**
+     * Records or withdraws the user's consent to send to one remote provider. Withdrawing cancels its work in
+     * flight. The engine does not persist it: restore it after registering.
+     */
+    fun `setRemoteProviderConsent`(`providerId`: kotlin.String, `granted`: kotlin.Boolean)
+    
+    /**
      * Records the current time zone identifier. Follow it with `send(.system(.timeZoneChanged))` so the engine
      * republishes. Throws `FfiError.InvalidConfig` for an identifier the engine does not know (the zone is unchanged).
      */
@@ -4080,6 +4176,11 @@ public interface EngineInterface {
      * observer's first call, a state summary, comes with it.
      */
     suspend fun `start`()
+    
+    /**
+     * Sends one made-up question (no calendar data) to a consented remote provider and reports how it went.
+     */
+    suspend fun `testRemoteProvider`(`providerId`: kotlin.String): RemoteTestOutcome
     
     /**
      * Records whether one model can answer now. Cheap: no evidence is built and the host is not called.
@@ -4330,6 +4431,25 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
+     * Adds a remote provider (OpenAI, Anthropic or Jev) with its one model. It starts without consent: it cannot
+     * be selected and `transport` is never called until `setRemoteProviderConsent`.
+     */
+    @Throws(RuntimeProviderException::class)override fun `registerRemoteProvider`(`provider`: RemoteProviderRegistration, `transport`: RemoteTransport)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(RuntimeProviderException) { _status ->
+    UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_register_remote_provider(
+        it,
+        
+        FfiConverterTypeRemoteProviderRegistration.lower(`provider`),
+        FfiConverterTypeRemoteTransport.lower(`transport`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Adds a provider instance to a runtime-provider engine. Throws `RuntimeProviderError.Duplicate` for an
      * identifier that is registered already. Never calls `callback`.
      */
@@ -4453,6 +4573,25 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
+     * Records or withdraws the user's consent to send to one remote provider. Withdrawing cancels its work in
+     * flight. The engine does not persist it: restore it after registering.
+     */
+    @Throws(RuntimeProviderException::class)override fun `setRemoteProviderConsent`(`providerId`: kotlin.String, `granted`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(RuntimeProviderException) { _status ->
+    UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_set_remote_provider_consent(
+        it,
+        
+        FfiConverterString.lower(`providerId`),
+        FfiConverterBoolean.lower(`granted`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Records the current time zone identifier. Follow it with `send(.system(.timeZoneChanged))` so the engine
      * republishes. Throws `FfiError.InvalidConfig` for an identifier the engine does not know (the zone is unchanged).
      */
@@ -4508,6 +4647,31 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
         
         // Error FFI converter
         UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Sends one made-up question (no calendar data) to a consented remote provider and reports how it went.
+     */
+    @Throws(RuntimeProviderException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `testRemoteProvider`(`providerId`: kotlin.String) : RemoteTestOutcome {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_test_remote_provider(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`providerId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_timetug_engine_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_timetug_engine_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_timetug_engine_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeRemoteTestOutcome.lift(it) },
+        // Error FFI converter
+        RuntimeProviderException.ErrorHandler,
     )
     }
 
@@ -6585,6 +6749,365 @@ public object FfiConverterTypeOAuthRedirectSession: FfiConverter<OAuthRedirectSe
     override fun allocationSize(value: OAuthRedirectSession) = 8UL
 
     override fun write(value: OAuthRedirectSession, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * The host's HTTPS client for remote providers. Send the credential only to the request's host, follow no redirect
+ * elsewhere, and abandon the request when the task is cancelled.
+ */
+public interface RemoteTransport {
+    
+    /**
+     * Sends one request. Catch errors locally.
+     */
+    suspend fun `send`(`request`: RemoteRequest): RemoteReply
+    
+    companion object
+}
+
+/**
+ * The host's HTTPS client for remote providers. Send the credential only to the request's host, follow no redirect
+ * elsewhere, and abandon the request when the task is cancelled.
+ */
+open class RemoteTransportImpl: Disposable, AutoCloseable, RemoteTransport
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_timetug_engine_ffi_fn_free_remotetransport(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_timetug_engine_ffi_fn_clone_remotetransport(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
+        }
+    }
+
+    
+    /**
+     * Sends one request. Catch errors locally.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `send`(`request`: RemoteRequest) : RemoteReply {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_timetug_engine_ffi_fn_method_remotetransport_send(
+                uniffiHandle,
+                
+        FfiConverterTypeRemoteRequest.lower(`request`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_timetug_engine_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_timetug_engine_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_timetug_engine_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeRemoteReply.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceRemoteTransport {
+    internal object `send`: UniffiCallbackInterfaceRemoteTransportMethod0 {
+        override fun callback(`uniffiHandle`: Long,`request`: RustBuffer.ByValue,`uniffiFutureCallback`: UniffiForeignFutureCompleteRustBuffer,`uniffiCallbackData`: Long,`uniffiOutDroppedCallback`: UniffiForeignFutureDroppedCallbackStruct,) {
+            val uniffiObj = FfiConverterTypeRemoteTransport.handleMap.get(uniffiHandle)
+            val makeCall = suspend { ->
+                uniffiObj.`send`(
+                    FfiConverterTypeRemoteRequest.lift(`request`),
+                )
+            }
+            val uniffiHandleSuccess = { returnValue: RemoteReply ->
+                val uniffiResult = UniffiForeignFutureResultRustBuffer.UniffiByValue(
+                    FfiConverterTypeRemoteReply.lower(returnValue),
+                    UniffiRustCallStatus.ByValue()
+                )
+                uniffiResult.write()
+                uniffiFutureCallback.callback(uniffiCallbackData, uniffiResult)
+            }
+            val uniffiHandleError = { callStatus: UniffiRustCallStatus.ByValue ->
+                uniffiFutureCallback.callback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer.UniffiByValue(
+                        RustBuffer.ByValue(),
+                        callStatus,
+                    ),
+                )
+            }
+            uniffiTraitInterfaceCallAsync(
+                makeCall,
+                uniffiHandleSuccess,
+                uniffiHandleError,
+                uniffiOutDroppedCallback
+            )
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeRemoteTransport.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypeRemoteTransport.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceRemoteTransport.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `send`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_timetug_engine_ffi_fn_init_callback_vtable_remotetransport(vtable)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRemoteTransport: FfiConverter<RemoteTransport, Long> {
+    internal val handleMap = UniffiHandleMap<RemoteTransport>()
+
+    override fun lower(value: RemoteTransport): Long {
+        if (value is RemoteTransportImpl) {
+             // Rust-implemented object.  Clone the handle and return it
+            return value.uniffiCloneHandle()
+         } else {
+            // Kotlin object, generate a new vtable handle and return that.
+            return handleMap.insert(value)
+         }
+    }
+
+    override fun lift(value: Long): RemoteTransport {
+        if ((value and 1.toLong()) == 0.toLong()) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return RemoteTransportImpl(UniffiWithHandle, value)
+        } else {
+            // Kotlin-generated handle, get the object from the handle map
+            return handleMap.remove(value)
+        }
+    }
+
+    override fun read(buf: ByteBuffer): RemoteTransport {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: RemoteTransport) = 8UL
+
+    override fun write(value: RemoteTransport, buf: ByteBuffer) {
         buf.putLong(lower(value))
     }
 }
@@ -12336,6 +12859,132 @@ public object FfiConverterTypeReminder: FfiConverterRustBuffer<Reminder> {
 
 
 /**
+ * A remote provider instance with its one model.
+ */
+data class RemoteProviderRegistration (
+    /**
+     * Opaque, stable provider identifier.
+     */
+    val `providerId`: kotlin.String
+    , 
+    /**
+     * Configuration revision; raise it when the endpoint or protocol changes.
+     */
+    val `revision`: kotlin.UInt
+    , 
+    /**
+     * The wire protocol.
+     */
+    val `protocol`: RemoteProtocol
+    , 
+    /**
+     * The full `https://` request URL, without credentials.
+     */
+    val `endpoint`: kotlin.String
+    , 
+    /**
+     * The model identifier sent on the wire.
+     */
+    val `modelId`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRemoteProviderRegistration: FfiConverterRustBuffer<RemoteProviderRegistration> {
+    override fun read(buf: ByteBuffer): RemoteProviderRegistration {
+        return RemoteProviderRegistration(
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterTypeRemoteProtocol.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RemoteProviderRegistration) = (
+            FfiConverterString.allocationSize(value.`providerId`) +
+            FfiConverterUInt.allocationSize(value.`revision`) +
+            FfiConverterTypeRemoteProtocol.allocationSize(value.`protocol`) +
+            FfiConverterString.allocationSize(value.`endpoint`) +
+            FfiConverterString.allocationSize(value.`modelId`)
+    )
+
+    override fun write(value: RemoteProviderRegistration, buf: ByteBuffer) {
+            FfiConverterString.write(value.`providerId`, buf)
+            FfiConverterUInt.write(value.`revision`, buf)
+            FfiConverterTypeRemoteProtocol.write(value.`protocol`, buf)
+            FfiConverterString.write(value.`endpoint`, buf)
+            FfiConverterString.write(value.`modelId`, buf)
+    }
+}
+
+
+
+/**
+ * One HTTPS `POST` for the host to send. The body holds event titles: keep it out of logs.
+ */
+data class RemoteRequest (
+    /**
+     * The registered endpoint.
+     */
+    val `url`: kotlin.String
+    , 
+    /**
+     * Protocol headers. The host adds the credential header.
+     */
+    val `headers`: Map<kotlin.String, kotlin.String>
+    , 
+    /**
+     * The JSON body.
+     */
+    val `body`: kotlin.ByteArray
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRemoteRequest: FfiConverterRustBuffer<RemoteRequest> {
+    override fun read(buf: ByteBuffer): RemoteRequest {
+        return RemoteRequest(
+            FfiConverterString.read(buf),
+            FfiConverterMapStringString.read(buf),
+            FfiConverterByteArray.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RemoteRequest) = (
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterMapStringString.allocationSize(value.`headers`) +
+            FfiConverterByteArray.allocationSize(value.`body`)
+    )
+
+    override fun write(value: RemoteRequest, buf: ByteBuffer) {
+            FfiConverterString.write(value.`url`, buf)
+            FfiConverterMapStringString.write(value.`headers`, buf)
+            FfiConverterByteArray.write(value.`body`, buf)
+    }
+}
+
+
+
+/**
  * One model of a provider instance and whether it can answer now.
  */
 data class RuntimeModelRegistration (
@@ -16163,6 +16812,217 @@ public object FfiConverterTypeReminderType : FfiConverterRustBuffer<ReminderType
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * The wire protocol of a remote provider.
+ */
+
+enum class RemoteProtocol {
+    
+    /**
+     * OpenAI Responses API with Structured Outputs.
+     */
+    OPEN_AI,
+    /**
+     * Anthropic Messages API with Structured Outputs.
+     */
+    ANTHROPIC,
+    /**
+     * TypeSafe System One.
+     */
+    JEV;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRemoteProtocol: FfiConverterRustBuffer<RemoteProtocol> {
+    override fun read(buf: ByteBuffer) = try {
+        RemoteProtocol.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: RemoteProtocol) = 4UL
+
+    override fun write(value: RemoteProtocol, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * What the host got.
+ */
+sealed class RemoteReply {
+    
+    /**
+     * An HTTP response, whatever its status.
+     */
+    data class Response(
+        /**
+         * The status.
+         */
+        val `status`: kotlin.UShort, 
+        /**
+         * The body.
+         */
+        val `body`: kotlin.ByteArray) : RemoteReply()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The destination could not be reached, or the host's own limit refused to send.
+     */
+    object Unavailable : RemoteReply()
+    
+    
+    /**
+     * The exchange failed part-way, or there is no credential.
+     */
+    object Failed : RemoteReply()
+    
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRemoteReply : FfiConverterRustBuffer<RemoteReply>{
+    override fun read(buf: ByteBuffer): RemoteReply {
+        return when(buf.getInt()) {
+            1 -> RemoteReply.Response(
+                FfiConverterUShort.read(buf),
+                FfiConverterByteArray.read(buf),
+                )
+            2 -> RemoteReply.Unavailable
+            3 -> RemoteReply.Failed
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: RemoteReply): ULong = when(value) {
+        is RemoteReply.Response -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUShort.allocationSize(value.`status`)
+                + FfiConverterByteArray.allocationSize(value.`body`)
+            )
+        }
+        is RemoteReply.Unavailable -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is RemoteReply.Failed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: RemoteReply, buf: ByteBuffer) {
+        when(value) {
+            is RemoteReply.Response -> {
+                buf.putInt(1)
+                FfiConverterUShort.write(value.`status`, buf)
+                FfiConverterByteArray.write(value.`body`, buf)
+                Unit
+            }
+            is RemoteReply.Unavailable -> {
+                buf.putInt(2)
+                Unit
+            }
+            is RemoteReply.Failed -> {
+                buf.putInt(3)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * What a connection test found.
+ */
+
+enum class RemoteTestOutcome {
+    
+    /**
+     * The provider answered with one of the offered choices.
+     */
+    SUCCEEDED,
+    /**
+     * The destination could not be reached.
+     */
+    UNREACHABLE,
+    /**
+     * A non-success status, a provider error or a broken exchange.
+     */
+    PROVIDER_ERROR,
+    /**
+     * A refusal or a reply that was not one of the offered choices.
+     */
+    BAD_REPLY,
+    /**
+     * No answer in time.
+     */
+    TIMED_OUT;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRemoteTestOutcome: FfiConverterRustBuffer<RemoteTestOutcome> {
+    override fun read(buf: ByteBuffer) = try {
+        RemoteTestOutcome.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: RemoteTestOutcome) = 4UL
+
+    override fun write(value: RemoteTestOutcome, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
     }
 }
 

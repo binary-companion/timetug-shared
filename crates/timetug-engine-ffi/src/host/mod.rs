@@ -14,6 +14,7 @@ pub mod external_tokens;
 pub mod http;
 pub mod local_decision;
 pub mod observer;
+pub mod remote_provider;
 pub mod runtime_providers;
 pub mod settings_storage;
 pub mod sign_in;

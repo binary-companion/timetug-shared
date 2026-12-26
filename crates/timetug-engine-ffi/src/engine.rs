@@ -47,6 +47,9 @@ use crate::host::local_decision::{
     LocalDecisionAdapter, LocalDecisionProvider, LocalDecisionRegistration,
 };
 use crate::host::observer::EngineObserver;
+use crate::host::remote_provider::{
+    RemoteProviderRegistration, RemoteTestOutcome, RemoteTransport, RemoteTransportAdapter,
+};
 use crate::host::runtime_providers::{
     RuntimeProviderChange, RuntimeProviderError, RuntimeProviderRegistration,
     RuntimeProviderSnapshot,
@@ -194,6 +197,15 @@ struct Session {
     stop: Mutex<Option<oneshot::Sender<()>>>,
     stopped_signal: Arc<Signal>,
     shut_down: AtomicBool,
+}
+
+/// Stops a spawned task when the caller's future is dropped; dropping a `JoinHandle` alone only detaches it.
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// The engine behind the bindings.
@@ -662,6 +674,52 @@ impl Engine {
             provider.into(),
             Arc::new(LocalDecisionAdapter::new(callback)),
         )?)
+    }
+
+    /// Adds a remote provider (OpenAI, Anthropic or Jev) with its one model. It starts without consent: it cannot
+    /// be selected and `transport` is never called until `setRemoteProviderConsent`.
+    pub fn register_remote_provider(
+        &self,
+        provider: RemoteProviderRegistration,
+        transport: Arc<dyn RemoteTransport>,
+    ) -> Result<(), RuntimeProviderError> {
+        let _runtime = self.session.handle.enter();
+        Ok(self.session.engine.register_remote_provider(
+            provider.into(),
+            Arc::new(RemoteTransportAdapter::new(transport)),
+        )?)
+    }
+
+    /// Records or withdraws the user's consent to send to one remote provider. Withdrawing cancels its work in
+    /// flight. The engine does not persist it: restore it after registering.
+    pub fn set_remote_provider_consent(
+        &self,
+        provider_id: String,
+        granted: bool,
+    ) -> Result<(), RuntimeProviderError> {
+        let _runtime = self.session.handle.enter();
+        Ok(self
+            .session
+            .engine
+            .set_remote_provider_consent(&provider_id, granted)?)
+    }
+
+    /// Sends one made-up question (no calendar data) to a consented remote provider and reports how it went.
+    pub async fn test_remote_provider(
+        &self,
+        provider_id: String,
+    ) -> Result<RemoteTestOutcome, RuntimeProviderError> {
+        let engine = self.session.engine.clone();
+        // On the engine's runtime, which has the timer; the caller's executor is the host's.
+        let mut test = AbortOnDrop(
+            self.session
+                .handle
+                .spawn(async move { engine.test_remote_provider(&provider_id).await }),
+        );
+        match (&mut test.0).await {
+            Ok(outcome) => Ok(outcome?.into()),
+            Err(_) => Err(RuntimeProviderError::Stopped),
+        }
     }
 
     /// Replaces a provider instance; its revision must be greater than the registered one. In-flight work for the

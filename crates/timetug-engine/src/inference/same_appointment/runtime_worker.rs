@@ -13,18 +13,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use inference_connectors::{ProviderIdentity, RequestPolicy, SendRegistry};
+use inference_connectors::{
+    DecisionOutcome, DecisionProvider, FailureReason, ProviderIdentity, RequestPolicy, SendRegistry,
+};
 use timetug_core::dedup::adjudication::{
-    AdjudicationRequest, AdjudicationVerdict, AdjudicatorAvailability, DuplicateAdjudicator,
-    EngineInfo,
+    AdjudicationEvent, AdjudicationRequest, AdjudicationVerdict, AdjudicatorAvailability,
+    DuplicateAdjudicator, EngineInfo,
 };
 
 use super::worker::{Control, EndRequest, engine_id_at, vote};
-use super::{BuildRequest, current_fingerprint};
+use super::{BuildRequest, current_fingerprint, request};
 use crate::accounts::cancellation::{CancelToken, current_token};
 use crate::clock::DecisionTimer;
 use crate::inference::local_decision::{LocalDecisionRegistration, LocalProvider};
-use crate::inference::provider_registry::{Current, ProviderRegistry};
+use crate::inference::provider_registry::{
+    Backend, Current, ProviderRegistry, RuntimeProviderError,
+};
+use crate::inference::remote_provider::{RemoteBackend, RemoteTestOutcome};
 
 /// The cache identity of a verdict under the runtime registry. A provider revision above zero is folded into the
 /// provider part with a control character, which no valid identifier contains, so a replacement with a new revision
@@ -78,7 +83,7 @@ impl RuntimeAdjudicator {
                 current.instance.as_deref(),
             ),
             current.identity.model_id.clone(),
-            true,
+            matches!(current.backend, Backend::Host(_)),
         )
     }
 
@@ -95,21 +100,79 @@ impl RuntimeAdjudicator {
         current: &Current,
         request: &inference_connectors::DecisionRequest,
     ) -> Option<inference_connectors::DecisionOutcome> {
-        let snapshot = LocalDecisionRegistration {
-            provider_id: current.identity.provider_id.clone(),
-            model_id: current.identity.model_id.clone(),
-            available: true,
-            on_device: true,
-            supported: current.supported.clone(),
+        let provider: Box<dyn DecisionProvider + Send + Sync> = match &current.backend {
+            Backend::Host(callback) => {
+                let snapshot = LocalDecisionRegistration {
+                    provider_id: current.identity.provider_id.clone(),
+                    model_id: current.identity.model_id.clone(),
+                    available: true,
+                    on_device: true,
+                    supported: current.supported.clone(),
+                };
+                Box::new(LocalProvider::new(
+                    &snapshot,
+                    callback.clone(),
+                    self.timer.clone(),
+                )?)
+            }
+            Backend::Remote(backend) => Box::new(backend.provider()),
         };
-        let provider = LocalProvider::new(&snapshot, current.callback.clone(), self.timer.clone())?;
-        let mut registry = SendRegistry::default();
-        registry.register(Box::new(provider)).ok()?;
-        registry
-            .decide(&current.identity.provider_id, request)
-            .await
-            .ok()
+        decide(provider, &current.identity, request).await
     }
+}
+
+/// One request through a one-entry library registry, which applies its preflight, deadline and cancellation race
+/// and answer validation.
+async fn decide(
+    provider: Box<dyn DecisionProvider + Send + Sync>,
+    identity: &ProviderIdentity,
+    request: &inference_connectors::DecisionRequest,
+) -> Option<DecisionOutcome> {
+    let mut registry = SendRegistry::default();
+    registry.register(provider).ok()?;
+    registry.decide(&identity.provider_id, request).await.ok()
+}
+
+/// The connection test: the real decision over two made-up events, so no calendar data leaves.
+pub(crate) async fn test_connection(
+    backend: &RemoteBackend,
+    identity: &ProviderIdentity,
+    consent: CancelToken,
+) -> Result<RemoteTestOutcome, RuntimeProviderError> {
+    let event = AdjudicationEvent {
+        title: "Connection test".into(),
+        start: calendar_core::Timestamp::UNIX_EPOCH,
+        end: calendar_core::Timestamp::UNIX_EPOCH,
+        location: None,
+        notes: None,
+        attendee_names: Vec::new(),
+        calendar_title: None,
+    };
+    let pair = AdjudicationRequest::new("connection-test", event.clone(), event, Vec::new());
+    let timer = DecisionTimer::System;
+    let deadline = timer.now() + Duration::from_secs(super::worker::TypedAdjudicator::DEADLINE);
+    let control = Arc::new(Control {
+        timer,
+        request: CancelToken::new(),
+        task: current_token(),
+        lifecycle: Some(consent.clone()),
+    });
+    let built = request(&pair, RequestPolicy::new(deadline, control))
+        .map_err(|_| RuntimeProviderError::Invalid)?;
+    let outcome = decide(Box::new(backend.provider()), identity, &built).await;
+    // Withdrawn, removed or replaced while it ran: whatever came back is not reported.
+    if consent.is_cancelled() {
+        return Err(RuntimeProviderError::RemoteNotSupported);
+    }
+    Ok(match outcome {
+        Some(DecisionOutcome::Chosen { .. }) => RemoteTestOutcome::Succeeded,
+        Some(DecisionOutcome::Failed { reason, .. }) => match reason {
+            FailureReason::Unavailable => RemoteTestOutcome::Unreachable,
+            FailureReason::Refused | FailureReason::InvalidOutput => RemoteTestOutcome::BadReply,
+            _ => RemoteTestOutcome::ProviderError,
+        },
+        _ => RemoteTestOutcome::TimedOut,
+    })
 }
 
 #[async_trait]
@@ -127,6 +190,16 @@ impl DuplicateAdjudicator for RuntimeAdjudicator {
 
     fn lifecycle_epoch(&self) -> u64 {
         self.registry.epoch()
+    }
+
+    /// An on-device engine, or exactly the selection the registry holds eligible, which for a remote provider means
+    /// it has consent.
+    fn permits(&self, engine: &EngineInfo) -> bool {
+        engine.is_on_device
+            || self
+                .registry
+                .current()
+                .is_some_and(|current| Self::engine_of(&current) == *engine)
     }
 
     async fn judge(&self, requests: &[AdjudicationRequest]) -> Vec<AdjudicationVerdict> {

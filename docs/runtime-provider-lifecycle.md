@@ -47,7 +47,8 @@ The legacy constructors (`Engine::new`, `new_for_typed_probe`, `new_with_local_d
   host pushes `available = true` it becomes eligible with no engine reconstruction and the engine re-snapshots and
   restarts resolution. While unavailable the store has no active engine, so it sends nothing and reads no cache.
 - **Remote.** A provider registered with `on_device = false` can be managed (listed, updated, removed) but is never
-  eligible and cannot be selected (`RemoteNotSupported`). No remote path exists in this batch.
+  eligible and cannot be selected (`RemoteNotSupported`). Remote judging goes through `registerRemoteProvider` and
+  consent (see "Remote providers").
 - **No fallback.** There is no fallback order, no default selection and no legacy generator in this mode. Removing or
   deselecting the selected provider leaves the engine rules-only.
 - **Epoch and cancellation.** The registry keeps the identity of the currently eligible selection. Any change of that
@@ -102,8 +103,7 @@ The legacy constructors (`Engine::new`, `new_for_typed_probe`, `new_with_local_d
   off clears the selection and returns `Ok(())`; the host learns the outcome from `runtime_provider_snapshot`.
 - **`on_device` is host-asserted.** The engine cannot verify where a backend runs. A host that labels a remote backend
   `on_device = true` defeats the no-remote guard; telling the truth about `on_device` is the host's responsibility.
-  Remote providers are managed-only here; enabling them later needs an explicit remote-consent contract and a
-  no-send test.
+  Host-callback providers that are not on device stay managed-only.
 - **Engine reaction.** After a change that affects the selection's eligibility the engine, outside every lock the
   registry holds, re-snapshots through the store (pending requests are re-keyed to the new engine id), republishes the
   inference status and, when inference is on, schedules resolution.
@@ -113,6 +113,18 @@ The legacy constructors (`Engine::new`, `new_for_typed_probe`, `new_with_local_d
   the re-resolution, so `Stop` cannot slip in between.
   Within the store the order is unchanged: its state lock, then the registry's leaf mutex. The registry never calls the store, the
   engine or a host callback while holding its mutex.
+
+## Remote providers (TimeTug #169)
+
+`registerRemoteProvider` adds an OpenAI, Anthropic or Jev provider with one model, using the
+`inference-connectors` adapters over the host's `RemoteTransport`. The host's transport attaches the credential; no
+key, header secret or display name crosses into the engine. It is eligible only while `setRemoteProviderConsent` has
+recorded consent for that instance. Consent is not persisted by the engine and does not survive removal or
+replacement. Withdrawing it moves the epoch, so work in flight is cancelled and its answer discarded. A host-callback
+provider with `on_device = false` still cannot be selected. `testRemoteProvider` sends one made-up question (no
+calendar data) to a consented provider. A remote provider gets the same allowlisted evidence as a local one (the two
+titles, the start and end offsets and the overlap), and its engine reports `isOnDevice = false`. Raise `revision`
+when the endpoint or protocol changes: the verdict cache identity includes the revision, not the endpoint.
 
 ## Compatibility
 

@@ -206,8 +206,11 @@ impl State {
         if !self.inference_enabled {
             return None;
         }
-        match self.adjudicator.as_ref()?.availability() {
-            AdjudicatorAvailability::Available(engine) if engine.is_on_device => Some(engine),
+        let adjudicator = self.adjudicator.as_ref()?;
+        match adjudicator.availability() {
+            AdjudicatorAvailability::Available(engine) if adjudicator.permits(&engine) => {
+                Some(engine)
+            }
             _ => None,
         }
     }
@@ -590,7 +593,7 @@ impl CalendarStore {
                 InferenceStatus::Unavailable { reason }
             }
             AdjudicatorAvailability::Available(engine) => {
-                if engine.is_on_device {
+                if adjudicator.permits(&engine) {
                     InferenceStatus::Active(engine)
                 } else {
                     InferenceStatus::NotOnDevice
