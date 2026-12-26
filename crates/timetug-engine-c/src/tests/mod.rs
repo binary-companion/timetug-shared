@@ -12,3 +12,4 @@ mod delivery_tests;
 mod lifecycle_tests;
 mod remote_external_token_source_tests;
 mod remote_host_services_tests;
+mod remote_inference_tests;

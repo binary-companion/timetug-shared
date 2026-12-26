@@ -1,0 +1,8 @@
+{
+  "id": "cmd-25",
+  "payload": {
+    "providerID": "openai"
+  },
+  "type": "inference.provider.test",
+  "v": 1
+}

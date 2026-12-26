@@ -228,6 +228,11 @@ public sealed record EngineCapabilities
     /// wire when false, so the message of a host that did not opt in is the one of earlier releases.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ExternalTokens { get; init; }
+
+    /// <summary>True when the engine accepts remote providers (<see cref="IRemoteInferenceHost"/>). Absent on the wire
+    /// when false.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RemoteInference { get; init; }
 }
 
 /// <summary>Payload of <c>event.takeoverDue</c>.</summary>
@@ -297,6 +302,11 @@ public abstract record EngineEvent
 
     /// <summary><c>event.diagnostic</c>.</summary>
     public sealed record Diagnostic(EngineDiagnostic Info) : EngineEvent;
+
+    /// <summary><c>event.providerTest</c>: what <see cref="EngineCommand.TestProvider"/> found. <paramref name="Outcome"/>
+    /// is <c>succeeded</c>, <c>unreachable</c>, <c>providerError</c>, <c>badReply</c>, <c>timedOut</c> or
+    /// <c>notAllowed</c> (unknown provider or no consent).</summary>
+    public sealed record ProviderTested(string ProviderID, string Outcome) : EngineEvent;
 }
 
 // MARK: - Commands
@@ -389,6 +399,39 @@ public abstract record EngineCommand
     }
 
     public sealed record ForgetCorrections : EngineCommand { internal override string WireType => "dedup.forget"; }
+
+    /// <summary>Adds a remote provider and its one model. <paramref name="Protocol"/> is <c>openai</c>,
+    /// <c>anthropic</c> or <c>jev</c>; <paramref name="Endpoint"/> a full <c>https</c> URL. It has no consent yet, so
+    /// nothing is sent to it. Raise <paramref name="Revision"/> when the endpoint or protocol changes.</summary>
+    public sealed record RegisterProvider(string ProviderID, string Protocol, int Revision, string Endpoint, string ModelID) : EngineCommand
+    {
+        internal override string WireType => "inference.provider.register";
+    }
+
+    public sealed record RemoveProvider(string ProviderID) : EngineCommand
+    {
+        internal override string WireType => "inference.provider.remove";
+    }
+
+    /// <summary>Records or withdraws the user's consent. The engine does not keep it across runs: send it again after
+    /// registering. Withdrawing cancels work in flight.</summary>
+    public sealed record SetProviderConsent(string ProviderID, bool Granted) : EngineCommand
+    {
+        internal override string WireType => "inference.provider.consent";
+    }
+
+    /// <summary>Makes a consented provider's model the duplicate finder. Both null selects nothing.</summary>
+    public sealed record SelectProvider(string? ProviderID, string? ModelID) : EngineCommand
+    {
+        internal override string WireType => "inference.provider.select";
+    }
+
+    /// <summary>Sends one synthetic question, no calendar data; answered by
+    /// <see cref="EngineEvent.ProviderTested"/>.</summary>
+    public sealed record TestProvider(string ProviderID) : EngineCommand
+    {
+        internal override string WireType => "inference.provider.test";
+    }
 
     /// <summary><paramref name="Kind"/>: one of <see cref="SystemEventKind"/>. <paramref name="TimeZone"/>: an IANA
     /// zone id, with <see cref="SystemEventKind.TimeZoneChanged"/> only.</summary>

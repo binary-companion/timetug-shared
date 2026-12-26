@@ -1,0 +1,12 @@
+{
+  "id": "cmd-21",
+  "payload": {
+    "endpoint": "https://api.openai.com/v1/responses",
+    "modelID": "example-model",
+    "protocol": "openai",
+    "providerID": "openai",
+    "revision": 1
+  },
+  "type": "inference.provider.register",
+  "v": 1
+}

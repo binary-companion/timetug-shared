@@ -42,16 +42,19 @@ use serde_json::Value;
 use timetug_core::dedup::adjudication::EngineInfo;
 use timetug_engine::diagnostic::{EngineDiagnostic, EngineDiagnosticSink, Level};
 use timetug_engine::host::SignInPrompting;
+use timetug_engine::inference::remote_provider::{
+    RemoteRequest, RemoteResponse, RemoteTransport, RemoteTransportError,
+};
 use timetug_engine::inference::text_generator::{TextGenerator, TextGeneratorAvailability};
 use timetug_engine_protocol::service_messages::{
     AuthAuthorizeReply, AuthAuthorizeRequest, AuthBeginRedirectReply, AuthCloseRedirectRequest,
     AuthPromptCredentialsReply, AuthPromptCredentialsRequest, CredentialsGetReply,
     CredentialsKeyRequest, CredentialsSetRequest, CredentialsSnapshotReply,
     CredentialsUpdateRefreshTokenReply, CredentialsUpdateRefreshTokenRequest, HttpSendReply,
-    HttpSendRequest, ReplyErrorKind, SignInLastValuesReply, SignInPrepareRequest,
-    TextAvailabilityReply, TextGenerateReply, TextGenerateRequest, TokenCancelSignInRequest,
-    TokenGetReply, TokenGetRequest, TokenSignInReply, TokenSignInRequest, WireCredentialField,
-    WireCredentialHelp,
+    HttpSendRequest, InferenceCancelRequest, InferenceSendReply, InferenceSendRequest,
+    ReplyErrorKind, SignInLastValuesReply, SignInPrepareRequest, TextAvailabilityReply,
+    TextGenerateReply, TextGenerateRequest, TokenCancelSignInRequest, TokenGetReply,
+    TokenGetRequest, TokenSignInReply, TokenSignInRequest, WireCredentialField, WireCredentialHelp,
 };
 use timetug_engine_protocol::state_mapping::json_value;
 use timetug_engine_protocol::wire_types::WireDates;
@@ -745,6 +748,89 @@ impl ExternalTokenSource for RemoteExternalTokenSource {
             ))),
             "unavailable" => Err(Self::unavailable()),
             _ => Err(Self::incomplete()),
+        }
+    }
+}
+
+// MARK: - Remote inference
+
+/// Tells the host to abandon an exchange whose answer nobody waits for any more.
+struct AbandonExchange {
+    table: Arc<RequestTable>,
+    exchange_id: String,
+    answered: bool,
+}
+
+impl Drop for AbandonExchange {
+    fn drop(&mut self) {
+        if self.answered {
+            return;
+        }
+        let table = self.table.clone();
+        let request = InferenceCancelRequest {
+            exchange_id: std::mem::take(&mut self.exchange_id),
+        };
+        spawn_detached(async move {
+            let _ = table
+                .request(
+                    "service.inference.cancel",
+                    Some(wire(&request)),
+                    Some(HOST_SERVICE_TIMEOUT),
+                )
+                .await;
+        });
+    }
+}
+
+/// One remote provider's HTTPS exchange, over `service.inference.send`.
+pub struct RemoteInferenceTransport {
+    table: Arc<RequestTable>,
+    provider_id: String,
+}
+
+impl RemoteInferenceTransport {
+    /// Creates the transport of one provider.
+    pub fn new(table: Arc<RequestTable>, provider_id: String) -> RemoteInferenceTransport {
+        RemoteInferenceTransport { table, provider_id }
+    }
+}
+
+#[async_trait]
+impl RemoteTransport for RemoteInferenceTransport {
+    async fn send(&self, request: RemoteRequest) -> Result<RemoteResponse, RemoteTransportError> {
+        let exchange_id = uuid_string(Uuid::new_v4());
+        let mut abandon = AbandonExchange {
+            table: self.table.clone(),
+            exchange_id: exchange_id.clone(),
+            answered: false,
+        };
+        let payload = InferenceSendRequest {
+            exchange_id,
+            provider_id: self.provider_id.clone(),
+            url: request.url,
+            headers: request.headers.into_iter().collect(),
+            body: base64::engine::general_purpose::STANDARD.encode(request.body),
+        };
+        let reply: Result<InferenceSendReply, RequestError> = self
+            .table
+            .call(
+                "service.inference.send",
+                Some(wire(&payload)),
+                Some(HOST_SERVICE_TIMEOUT),
+            )
+            .await;
+        abandon.answered = true;
+        match reply {
+            Ok(reply) => Ok(RemoteResponse {
+                status: reply.status,
+                body: BASE64_LENIENT
+                    .decode(reply.body)
+                    .map_err(|_| RemoteTransportError::Failed)?,
+            }),
+            Err(RequestError::Service(error)) if error.kind == ReplyErrorKind::Network => {
+                Err(RemoteTransportError::Unavailable)
+            }
+            Err(_) => Err(RemoteTransportError::Failed),
         }
     }
 }

@@ -1,0 +1,9 @@
+{
+  "id": "cmd-25",
+  "payload": {
+    "outcome": "succeeded",
+    "providerID": "openai"
+  },
+  "type": "event.providerTest",
+  "v": 1
+}

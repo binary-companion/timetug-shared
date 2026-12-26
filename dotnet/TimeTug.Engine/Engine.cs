@@ -108,6 +108,8 @@ internal sealed class NativeEngine : IEngine
     /// <summary>The sign-ins waiting for a person, by sign-in id: <c>service.token.cancelSignIn</c> cancels the token the
     /// host's <see cref="IExternalTokenHost.SignInAsync"/> was given.</summary>
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _signIns = new(StringComparer.Ordinal);
+    /// <summary>The remote exchanges in flight, by exchange id, so <c>service.inference.cancel</c> can end one.</summary>
+    private readonly ConcurrentDictionary<string, CancellationTokenSource> _exchanges = new(StringComparer.Ordinal);
     private GCHandle _self;
     private nint _handle;
     private int _disposed;
@@ -138,6 +140,7 @@ internal sealed class NativeEngine : IEngine
                 pair => pair.Key, pair => new WireConnectorClient(pair.Value.ClientID, pair.Value.ClientSecret)),
             TextGeneration = options.Host.TextGenerator is not null,
             ExternalTokens = options.Host is IExternalTokenHost,
+            RemoteInference = options.Host is IRemoteInferenceHost,
             TimeZone = options.TimeZone,
             Testing = options.Testing,
             TestClockStart = options.TestClockStart,
@@ -293,6 +296,9 @@ internal sealed class NativeEngine : IEngine
             case "event.joinRequested":
                 _events.Writer.TryWrite(Read(envelope.Payload, WireJson.Default.EventJoinRequested));
                 break;
+            case "event.providerTest":
+                _events.Writer.TryWrite(Read(envelope.Payload, WireJson.Default.EventProviderTested));
+                break;
             case "event.diagnostic":
                 var diagnostic = Read(envelope.Payload, WireJson.Default.EngineDiagnostic) with { CommandId = IdText(envelope.Id) };
                 _events.Writer.TryWrite(new EngineEvent.Diagnostic(diagnostic));
@@ -363,7 +369,8 @@ internal sealed class NativeEngine : IEngine
     /// data (an address, a token); the kind is all the engine needs.</summary>
     internal async Task<string> ReplyAsync(string type, JsonNode? payload)
     {
-        var discreet = type.StartsWith("service.token.", StringComparison.Ordinal);
+        var discreet = type.StartsWith("service.token.", StringComparison.Ordinal)
+                       || type.StartsWith("service.inference.", StringComparison.Ordinal);
         try
         {
             return await AnswerAsync(type, payload, _lifetime.Token).ConfigureAwait(false);
@@ -517,6 +524,38 @@ internal sealed class NativeEngine : IEngine
                 }
                 try { host.CancelSignIn(request.SignInID); }
                 catch (Exception) { /* best effort: the host's dialog may be gone already */ }
+                return Empty;
+            }
+            case "service.inference.send":
+            {
+                var request = Read(payload, WireJson.Default.InferenceSendRequest);
+                var host = _host as IRemoteInferenceHost
+                    ?? throw new EngineServiceException(ServiceErrorKind.NotFound, "the host has no remote inference");
+                using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+                // Registered before the first await, so a cancel that follows always finds it.
+                _exchanges[request.ExchangeID] = cancellation;
+                try
+                {
+                    var response = await host.SendInferenceAsync(
+                        new InferenceRequest(request.ProviderID, request.Url, request.Headers,
+                                             Convert.FromBase64String(request.Body)),
+                        cancellation.Token).ConfigureAwait(false);
+                    return Result(new InferenceSendReply(response.Status, Convert.ToBase64String(response.Body)),
+                                  WireJson.Default.InferenceSendReply);
+                }
+                finally
+                {
+                    _exchanges.TryRemove(request.ExchangeID, out _);
+                }
+            }
+            case "service.inference.cancel":
+            {
+                var request = Read(payload, WireJson.Default.InferenceCancelRequest);
+                if (_exchanges.TryGetValue(request.ExchangeID, out var waiting))
+                {
+                    try { waiting.Cancel(); }
+                    catch (Exception) { /* the exchange ended meanwhile, or a host callback threw: best effort */ }
+                }
                 return Empty;
             }
             default:

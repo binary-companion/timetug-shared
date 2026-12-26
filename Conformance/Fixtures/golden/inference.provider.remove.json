@@ -1,0 +1,8 @@
+{
+  "id": "cmd-22",
+  "payload": {
+    "providerID": "openai"
+  },
+  "type": "inference.provider.remove",
+  "v": 1
+}

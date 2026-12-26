@@ -74,6 +74,10 @@ pub struct WireConfig {
     /// True when the host answers the `service.token.*` requests (it supplies access tokens from the operating system's
     /// own account service). Absent in the JSON means false; without it the engine offers no brokered kind.
     pub external_tokens: bool,
+    /// True when the host answers `service.inference.*`, which lets it register remote decision providers
+    /// (`inference.provider.*`). Those replace the host's text model as the duplicate finder. Absent means false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub remote_inference: bool,
     /// An IANA zone id; `None` means the process zone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_zone: Option<String>,
@@ -95,6 +99,7 @@ struct Raw {
     connectors: Option<BTreeMap<String, ConnectorClient>>,
     text_generation: Option<bool>,
     external_tokens: Option<bool>,
+    remote_inference: Option<bool>,
     time_zone: Option<String>,
     testing: Option<bool>,
     test_clock_start: Option<String>,
@@ -113,6 +118,7 @@ impl WireConfig {
             connectors: BTreeMap::new(),
             text_generation: false,
             external_tokens: false,
+            remote_inference: false,
             time_zone: None,
             testing: false,
             test_clock_start: None,
@@ -139,6 +145,7 @@ impl WireConfig {
             connectors: raw.connectors.unwrap_or_default(),
             text_generation: raw.text_generation.unwrap_or(false),
             external_tokens: raw.external_tokens.unwrap_or(false),
+            remote_inference: raw.remote_inference.unwrap_or(false),
             time_zone: raw.time_zone,
             testing: raw.testing.unwrap_or(false),
             test_clock_start: raw.test_clock_start,
