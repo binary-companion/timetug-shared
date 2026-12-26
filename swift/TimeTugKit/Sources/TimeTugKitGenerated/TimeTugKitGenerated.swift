@@ -494,6 +494,22 @@ private let UNIFFI_CALLBACK_UNEXPECTED_ERROR: Int32 = 2
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt16: FfiConverterPrimitive {
+    typealias FfiType = UInt16
+    typealias SwiftType = UInt16
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt16 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
     typealias FfiType = UInt32
     typealias SwiftType = UInt32
@@ -1779,6 +1795,12 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func flushRuntimeProviderPurge() throws  -> RuntimeProviderChange
     
     /**
+     * Adds a remote provider (OpenAI, Anthropic or Jev) with its one model. It starts without consent: it cannot
+     * be selected and `transport` is never called until `setRemoteProviderConsent`.
+     */
+    func registerRemoteProvider(provider: RemoteProviderRegistration, transport: RemoteTransport) throws 
+    
+    /**
      * Adds a provider instance to a runtime-provider engine. Throws `RuntimeProviderError.Duplicate` for an
      * identifier that is registered already. Never calls `callback`.
      */
@@ -1817,6 +1839,12 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func send(command: EngineCommand) async 
     
     /**
+     * Records or withdraws the user's consent to send to one remote provider. Withdrawing cancels its work in
+     * flight. The engine does not persist it: restore it after registering.
+     */
+    func setRemoteProviderConsent(providerId: String, granted: Bool) throws 
+    
+    /**
      * Records the current time zone identifier. Follow it with `send(.system(.timeZoneChanged))` so the engine
      * republishes. Throws `FfiError.InvalidConfig` for an identifier the engine does not know (the zone is unchanged).
      */
@@ -1834,6 +1862,11 @@ public protocol EngineProtocol: AnyObject, Sendable {
      * observer's first call, a state summary, comes with it.
      */
     func start() async 
+    
+    /**
+     * Sends one made-up question (no calendar data) to a consented remote provider and reports how it went.
+     */
+    func testRemoteProvider(providerId: String) async throws  -> RemoteTestOutcome
     
     /**
      * Records whether one model can answer now. Cheap: no evidence is built and the host is not called.
@@ -2049,6 +2082,20 @@ open func flushRuntimeProviderPurge()throws  -> RuntimeProviderChange  {
 }
     
     /**
+     * Adds a remote provider (OpenAI, Anthropic or Jev) with its one model. It starts without consent: it cannot
+     * be selected and `transport` is never called until `setRemoteProviderConsent`.
+     */
+open func registerRemoteProvider(provider: RemoteProviderRegistration, transport: RemoteTransport)throws   {try rustCallWithError(FfiConverterTypeRuntimeProviderError_lift) {
+        uniffiCallStatus in
+    uniffi_timetug_engine_ffi_fn_method_engine_register_remote_provider(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeRemoteProviderRegistration_lower(provider),
+        FfiConverterTypeRemoteTransport_lower(transport),uniffiCallStatus
+    )
+}
+}
+    
+    /**
      * Adds a provider instance to a runtime-provider engine. Throws `RuntimeProviderError.Duplicate` for an
      * identifier that is registered already. Never calls `callback`.
      */
@@ -2142,6 +2189,20 @@ open func send(command: EngineCommand)async   {
 }
     
     /**
+     * Records or withdraws the user's consent to send to one remote provider. Withdrawing cancels its work in
+     * flight. The engine does not persist it: restore it after registering.
+     */
+open func setRemoteProviderConsent(providerId: String, granted: Bool)throws   {try rustCallWithError(FfiConverterTypeRuntimeProviderError_lift) {
+        uniffiCallStatus in
+    uniffi_timetug_engine_ffi_fn_method_engine_set_remote_provider_consent(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(providerId),
+        FfiConverterBool.lower(granted),uniffiCallStatus
+    )
+}
+}
+    
+    /**
      * Records the current time zone identifier. Follow it with `send(.system(.timeZoneChanged))` so the engine
      * republishes. Throws `FfiError.InvalidConfig` for an identifier the engine does not know (the zone is unchanged).
      */
@@ -2185,6 +2246,25 @@ open func start()async   {
             liftFunc: { $0 },
             errorHandler: nil
             
+        )
+}
+    
+    /**
+     * Sends one made-up question (no calendar data) to a consented remote provider and reports how it went.
+     */
+open func testRemoteProvider(providerId: String)async throws  -> RemoteTestOutcome  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_timetug_engine_ffi_fn_method_engine_test_remote_provider(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(providerId)
+                )
+            },
+            pollFunc: ffi_timetug_engine_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_timetug_engine_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_timetug_engine_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeRemoteTestOutcome_lift,
+            errorHandler: FfiConverterTypeRuntimeProviderError_lift
         )
 }
     
@@ -3632,6 +3712,246 @@ public func FfiConverterTypeOAuthRedirectSession_lift(_ handle: UInt64) throws -
 #endif
 @Sendable public func FfiConverterTypeOAuthRedirectSession_lower(_ value: OAuthRedirectSession) -> UInt64 {
     return FfiConverterTypeOAuthRedirectSession.lower(value)
+}
+
+
+
+
+
+
+/**
+ * The host's HTTPS client for remote providers. Send the credential only to the request's host, follow no redirect
+ * elsewhere, and abandon the request when the task is cancelled.
+ */
+public protocol RemoteTransport: AnyObject, Sendable {
+    
+    /**
+     * Sends one request. Catch errors locally.
+     */
+    func send(request: RemoteRequest) async  -> RemoteReply
+    
+}
+/**
+ * The host's HTTPS client for remote providers. Send the credential only to the request's host, follow no redirect
+ * elsewhere, and abandon the request when the task is cancelled.
+ */
+open class RemoteTransportImpl: RemoteTransport, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_timetug_engine_ffi_fn_clone_remotetransport(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_timetug_engine_ffi_fn_free_remotetransport(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Sends one request. Catch errors locally.
+     */
+open func send(request: RemoteRequest)async  -> RemoteReply  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_timetug_engine_ffi_fn_method_remotetransport_send(
+                        self.uniffiCloneHandle(),FfiConverterTypeRemoteRequest_lower(request)
+                )
+            },
+            pollFunc: ffi_timetug_engine_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_timetug_engine_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_timetug_engine_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeRemoteReply_lift,
+            errorHandler: nil
+            
+        )
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceRemoteTransport {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceRemoteTransport = UniffiVTableCallbackInterfaceRemoteTransport(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeRemoteTransport.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface RemoteTransport: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeRemoteTransport.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface RemoteTransport: handle missing in uniffiClone")
+            }
+        },
+        send: { (
+            uniffiHandle: UInt64,
+            request: RustBuffer,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            nonisolated(unsafe) let request = request
+
+            let makeCall: @Sendable () async throws -> RemoteReply = {
+                () async throws -> RemoteReply in
+                guard let uniffiObj = try? FfiConverterTypeRemoteTransport.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return await uniffiObj.send(
+                     request: try FfiConverterTypeRemoteRequest_lift(request)
+                )
+            }
+
+            let uniffiHandleSuccess: @Sendable (RemoteReply) -> () = { (returnValue) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: FfiConverterTypeRemoteReply_lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError: @Sendable (Int8, RustBuffer) -> () = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: RustBuffer.empty(),
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsync(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceRemoteTransport> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceRemoteTransport>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitRemoteTransport() {
+    uniffi_timetug_engine_ffi_fn_init_callback_vtable_remotetransport(UniffiCallbackInterfaceRemoteTransport.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRemoteTransport: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<RemoteTransport>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = RemoteTransport
+
+    public static func lift(_ handle: UInt64) throws -> RemoteTransport {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return RemoteTransportImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: RemoteTransport) -> UInt64 {
+         if let rustImpl = value as? RemoteTransportImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RemoteTransport {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: RemoteTransport, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRemoteTransport_lift(_ handle: UInt64) throws -> RemoteTransport {
+    return try FfiConverterTypeRemoteTransport.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeRemoteTransport_lower(_ value: RemoteTransport) -> UInt64 {
+    return FfiConverterTypeRemoteTransport.lower(value)
 }
 
 
@@ -9417,6 +9737,184 @@ public func FfiConverterTypeReminder_lift(_ buf: RustBuffer) throws -> Reminder 
 
 
 /**
+ * A remote provider instance with its one model.
+ */
+public struct RemoteProviderRegistration: Equatable, Hashable {
+    /**
+     * Opaque, stable provider identifier.
+     */
+    public var providerId: String
+    /**
+     * Configuration revision; raise it when the endpoint or protocol changes.
+     */
+    public var revision: UInt32
+    /**
+     * The wire protocol.
+     */
+    public var `protocol`: RemoteProtocol
+    /**
+     * The full `https://` request URL, without credentials.
+     */
+    public var endpoint: String
+    /**
+     * The model identifier sent on the wire.
+     */
+    public var modelId: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Opaque, stable provider identifier.
+         */providerId: String, 
+        /**
+         * Configuration revision; raise it when the endpoint or protocol changes.
+         */revision: UInt32, 
+        /**
+         * The wire protocol.
+         */`protocol`: RemoteProtocol, 
+        /**
+         * The full `https://` request URL, without credentials.
+         */endpoint: String, 
+        /**
+         * The model identifier sent on the wire.
+         */modelId: String) {
+        self.providerId = providerId
+        self.revision = revision
+        self.`protocol` = `protocol`
+        self.endpoint = endpoint
+        self.modelId = modelId
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension RemoteProviderRegistration: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRemoteProviderRegistration: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RemoteProviderRegistration {
+        return
+            try RemoteProviderRegistration(
+                providerId: FfiConverterString.read(from: &buf), 
+                revision: FfiConverterUInt32.read(from: &buf), 
+                protocol: FfiConverterTypeRemoteProtocol.read(from: &buf), 
+                endpoint: FfiConverterString.read(from: &buf), 
+                modelId: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RemoteProviderRegistration, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.providerId, into: &buf)
+        FfiConverterUInt32.write(value.revision, into: &buf)
+        FfiConverterTypeRemoteProtocol.write(value.`protocol`, into: &buf)
+        FfiConverterString.write(value.endpoint, into: &buf)
+        FfiConverterString.write(value.modelId, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRemoteProviderRegistration_lift(_ buf: RustBuffer) throws -> RemoteProviderRegistration {
+    return try FfiConverterTypeRemoteProviderRegistration.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeRemoteProviderRegistration_lower(_ value: RemoteProviderRegistration) -> RustBuffer {
+    return FfiConverterTypeRemoteProviderRegistration.lower(value)
+}
+
+
+/**
+ * One HTTPS `POST` for the host to send. The body holds event titles: keep it out of logs.
+ */
+public struct RemoteRequest: Equatable, Hashable {
+    /**
+     * The registered endpoint.
+     */
+    public var url: String
+    /**
+     * Protocol headers. The host adds the credential header.
+     */
+    public var headers: [String: String]
+    /**
+     * The JSON body.
+     */
+    public var body: Data
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The registered endpoint.
+         */url: String, 
+        /**
+         * Protocol headers. The host adds the credential header.
+         */headers: [String: String], 
+        /**
+         * The JSON body.
+         */body: Data) {
+        self.url = url
+        self.headers = headers
+        self.body = body
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension RemoteRequest: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRemoteRequest: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RemoteRequest {
+        return
+            try RemoteRequest(
+                url: FfiConverterString.read(from: &buf), 
+                headers: FfiConverterDictionaryStringString.read(from: &buf), 
+                body: FfiConverterData.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RemoteRequest, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.url, into: &buf)
+        FfiConverterDictionaryStringString.write(value.headers, into: &buf)
+        FfiConverterData.write(value.body, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRemoteRequest_lift(_ buf: RustBuffer) throws -> RemoteRequest {
+    return try FfiConverterTypeRemoteRequest.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeRemoteRequest_lower(_ value: RemoteRequest) -> RustBuffer {
+    return FfiConverterTypeRemoteRequest.lower(value)
+}
+
+
+/**
  * One model of a provider instance and whether it can answer now.
  */
 public struct RuntimeModelRegistration: Equatable, Hashable {
@@ -13999,6 +14497,291 @@ public func FfiConverterTypeReminderType_lift(_ buf: RustBuffer) throws -> Remin
 
 
 
+/**
+ * The wire protocol of a remote provider.
+ */
+
+public enum RemoteProtocol: Equatable, Hashable {
+    
+    /**
+     * OpenAI Responses API with Structured Outputs.
+     */
+    case openAi
+    /**
+     * Anthropic Messages API with Structured Outputs.
+     */
+    case anthropic
+    /**
+     * TypeSafe System One.
+     */
+    case jev
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension RemoteProtocol: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRemoteProtocol: FfiConverterRustBuffer {
+    typealias SwiftType = RemoteProtocol
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RemoteProtocol {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .openAi
+        
+        case 2: return .anthropic
+        
+        case 3: return .jev
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: RemoteProtocol, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .openAi:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .anthropic:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .jev:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRemoteProtocol_lift(_ buf: RustBuffer) throws -> RemoteProtocol {
+    return try FfiConverterTypeRemoteProtocol.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeRemoteProtocol_lower(_ value: RemoteProtocol) -> RustBuffer {
+    return FfiConverterTypeRemoteProtocol.lower(value)
+}
+
+
+
+/**
+ * What the host got.
+ */
+
+public enum RemoteReply: Equatable, Hashable {
+    
+    /**
+     * An HTTP response, whatever its status.
+     */
+    case response(
+        /**
+         * The status.
+         */status: UInt16, 
+        /**
+         * The body.
+         */body: Data
+    )
+    /**
+     * The destination could not be reached, or the host's own limit refused to send.
+     */
+    case unavailable
+    /**
+     * The exchange failed part-way, or there is no credential.
+     */
+    case failed
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension RemoteReply: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRemoteReply: FfiConverterRustBuffer {
+    typealias SwiftType = RemoteReply
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RemoteReply {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .response(status: try FfiConverterUInt16.read(from: &buf), body: try FfiConverterData.read(from: &buf)
+        )
+        
+        case 2: return .unavailable
+        
+        case 3: return .failed
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: RemoteReply, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .response(status,body):
+            writeInt(&buf, Int32(1))
+            FfiConverterUInt16.write(status, into: &buf)
+            FfiConverterData.write(body, into: &buf)
+            
+        
+        case .unavailable:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .failed:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRemoteReply_lift(_ buf: RustBuffer) throws -> RemoteReply {
+    return try FfiConverterTypeRemoteReply.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeRemoteReply_lower(_ value: RemoteReply) -> RustBuffer {
+    return FfiConverterTypeRemoteReply.lower(value)
+}
+
+
+
+/**
+ * What a connection test found.
+ */
+
+public enum RemoteTestOutcome: Equatable, Hashable {
+    
+    /**
+     * The provider answered with one of the offered choices.
+     */
+    case succeeded
+    /**
+     * The destination could not be reached.
+     */
+    case unreachable
+    /**
+     * A non-success status, a provider error or a broken exchange.
+     */
+    case providerError
+    /**
+     * A refusal or a reply that was not one of the offered choices.
+     */
+    case badReply
+    /**
+     * No answer in time.
+     */
+    case timedOut
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension RemoteTestOutcome: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRemoteTestOutcome: FfiConverterRustBuffer {
+    typealias SwiftType = RemoteTestOutcome
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RemoteTestOutcome {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .succeeded
+        
+        case 2: return .unreachable
+        
+        case 3: return .providerError
+        
+        case 4: return .badReply
+        
+        case 5: return .timedOut
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: RemoteTestOutcome, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .succeeded:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .unreachable:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .providerError:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .badReply:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .timedOut:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRemoteTestOutcome_lift(_ buf: RustBuffer) throws -> RemoteTestOutcome {
+    return try FfiConverterTypeRemoteTestOutcome.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeRemoteTestOutcome_lower(_ value: RemoteTestOutcome) -> RustBuffer {
+    return FfiConverterTypeRemoteTestOutcome.lower(value)
+}
+
+
+
 
 public enum ResponseStatus: Equatable, Hashable {
     
@@ -17936,6 +18719,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_timetug_engine_ffi_checksum_method_engine_flush_runtime_provider_purge() != 4323) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_register_remote_provider() != 23002) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_timetug_engine_ffi_checksum_method_engine_register_runtime_provider() != 28861) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -17954,6 +18740,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_timetug_engine_ffi_checksum_method_engine_send() != 55199) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_set_remote_provider_consent() != 15316) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_timetug_engine_ffi_checksum_method_engine_set_time_zone() != 39098) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -17961,6 +18750,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_timetug_engine_ffi_checksum_method_engine_start() != 47114) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_test_remote_provider() != 56833) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_timetug_engine_ffi_checksum_method_engine_update_runtime_model_availability() != 23594) {
@@ -18021,6 +18813,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_timetug_engine_ffi_checksum_method_engineobserver_event() != 14664) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_timetug_engine_ffi_checksum_method_remotetransport_send() != 50447) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_timetug_engine_ffi_checksum_method_settingsstorage_load() != 63483) {
@@ -18107,6 +18902,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitHttpTransport()
     uniffiCallbackInitLocalDecisionProvider()
     uniffiCallbackInitOAuthRedirectSession()
+    uniffiCallbackInitRemoteTransport()
     uniffiCallbackInitSettingsStorage()
     uniffiCallbackInitSignInPrompting()
     uniffiCallbackInitSystemCalendarSource()

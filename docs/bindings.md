@@ -232,6 +232,13 @@ callback is the existing `LocalDecisionProvider`. Usage, semantics and limits ar
 design record [`runtime-provider-lifecycle.md`](runtime-provider-lifecycle.md). The methods are synchronous and may be called from
 any thread; each returns after the engine has re-evaluated eligibility and never waits for the provider.
 
+### Remote providers (TimeTug #169)
+
+`registerRemoteProvider(provider:transport:)`, `setRemoteProviderConsent(providerId:granted:)` and the async
+`testRemoteProvider(providerId:)`, with `RemoteProviderRegistration`, `RemoteProtocol`, the callback `RemoteTransport`
+(`RemoteRequest` in, `RemoteReply` out) and `RemoteTestOutcome`. Nothing is sent without consent; the transport
+attaches the API key.
+
 ## The local decision provider (Shared #150)
 
 An opt-in route for the engine's duplicate decision ("are these two events the same appointment?") to a model the host runs

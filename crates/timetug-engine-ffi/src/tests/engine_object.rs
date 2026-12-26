@@ -21,6 +21,10 @@ use crate::host::authorization::{AuthorizationInteraction, OAuthRedirectHandle};
 use crate::host::credentials::CredentialStore;
 use crate::host::http::HttpTransport;
 use crate::host::observer::EngineObserver;
+use crate::host::remote_provider::{
+    RemoteProtocol, RemoteProviderRegistration, RemoteReply, RemoteRequest, RemoteTestOutcome,
+    RemoteTransport,
+};
 use crate::host::settings_storage::SettingsStorage;
 use crate::host::sign_in::SignInPrompting;
 use crate::values::ToMirror;
@@ -977,6 +981,52 @@ mod runtime_providers {
         )
         .unwrap();
         (engine, dir)
+    }
+
+    #[test]
+    fn a_remote_provider_needs_consent_before_it_is_selected_or_contacted() {
+        struct Offline(AtomicUsize);
+        #[async_trait::async_trait]
+        impl RemoteTransport for Offline {
+            async fn send(&self, _: RemoteRequest) -> RemoteReply {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                RemoteReply::Unavailable
+            }
+        }
+        let (engine, _dir) = runtime_engine("remote-consent");
+        let transport = Arc::new(Offline(AtomicUsize::new(0)));
+        engine
+            .register_remote_provider(
+                RemoteProviderRegistration {
+                    provider_id: "cloud".into(),
+                    revision: 0,
+                    protocol: RemoteProtocol::Anthropic,
+                    endpoint: "https://api.example.invalid/v1/messages".into(),
+                    model_id: "m".into(),
+                },
+                transport.clone(),
+            )
+            .unwrap();
+        assert_eq!(
+            engine.select_runtime_model("cloud".into(), "m".into()),
+            Err(RuntimeProviderError::RemoteNotSupported)
+        );
+        assert_eq!(
+            block_on(engine.test_remote_provider("cloud".into())),
+            Err(RuntimeProviderError::RemoteNotSupported)
+        );
+        assert_eq!(transport.0.load(Ordering::SeqCst), 0);
+        engine
+            .set_remote_provider_consent("cloud".into(), true)
+            .unwrap();
+        engine
+            .select_runtime_model("cloud".into(), "m".into())
+            .unwrap();
+        assert_eq!(
+            block_on(engine.test_remote_provider("cloud".into())),
+            Ok(RemoteTestOutcome::Unreachable)
+        );
+        assert_eq!(transport.0.load(Ordering::SeqCst), 1);
     }
 
     #[test]
