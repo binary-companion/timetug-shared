@@ -7,6 +7,7 @@ use serde_json::Value;
 use timetug_core::{MergedMember, TimeTugCalendarEvent};
 use timetug_engine::command::{EngineCommand, SystemEvent};
 use timetug_engine::diagnostic::{EngineDiagnostic, Level};
+use timetug_engine::inference::remote_provider::{RemoteProtocol, RemoteRegistration};
 use timetug_engine::state::EngineState;
 
 use crate::envelope::{Envelope, ProtocolVersion};
@@ -24,8 +25,72 @@ pub enum CommandOutcome {
         /// How far to advance, in seconds; finite and not negative.
         seconds: f64,
     },
+    /// An `inference.provider.*` command, which the session applies to the engine's provider registry.
+    Provider(ProviderCommand),
     /// The command was not understood or not applicable. The diagnostic has no id; the session adds the command's.
     Rejected(EngineDiagnostic),
+}
+
+/// The `inference.provider.*` commands.
+#[derive(Debug)]
+pub enum ProviderCommand {
+    /// Add a remote provider and its one model.
+    Register(RemoteRegistration),
+    /// Remove a provider.
+    Remove {
+        /// The provider.
+        provider_id: String,
+    },
+    /// Record or withdraw the user's consent.
+    Consent {
+        /// The provider.
+        provider_id: String,
+        /// Whether the user consents to sending to it.
+        granted: bool,
+    },
+    /// Make a provider's model the duplicate finder; `None` selects nothing.
+    Select(Option<(String, String)>),
+    /// Send one synthetic question and report with `event.providerTest`.
+    Test {
+        /// The provider.
+        provider_id: String,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Register {
+    #[serde(rename = "providerID")]
+    provider_id: String,
+    protocol: String,
+    revision: u32,
+    endpoint: String,
+    #[serde(rename = "modelID")]
+    model_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Provider {
+    #[serde(rename = "providerID")]
+    provider_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Consent {
+    #[serde(rename = "providerID")]
+    provider_id: String,
+    granted: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Select {
+    #[serde(rename = "providerID")]
+    provider_id: Option<String>,
+    #[serde(rename = "modelID")]
+    model_id: Option<String>,
 }
 
 /// Decodes host command envelopes into engine commands. Never fails and never panics: anything it cannot use is
@@ -225,6 +290,43 @@ impl CommandDecoder {
                 })
             }
             "dedup.forget" => engine(EngineCommand::ForgetCorrections),
+            "inference.provider.register" => {
+                let p: Register = payload(envelope)?;
+                let protocol = match p.protocol.as_str() {
+                    "openai" => RemoteProtocol::OpenAi,
+                    "anthropic" => RemoteProtocol::Anthropic,
+                    "jev" => RemoteProtocol::Jev,
+                    _ => return Err(Rejection("unknown provider protocol")),
+                };
+                provider(ProviderCommand::Register(RemoteRegistration {
+                    provider_id: p.provider_id,
+                    revision: p.revision,
+                    protocol,
+                    endpoint: p.endpoint,
+                    model_id: p.model_id,
+                }))
+            }
+            "inference.provider.remove" => provider(ProviderCommand::Remove {
+                provider_id: payload::<Provider>(envelope)?.provider_id,
+            }),
+            "inference.provider.consent" => {
+                let p: Consent = payload(envelope)?;
+                provider(ProviderCommand::Consent {
+                    provider_id: p.provider_id,
+                    granted: p.granted,
+                })
+            }
+            "inference.provider.select" => {
+                let p: Select = payload(envelope)?;
+                match (p.provider_id, p.model_id) {
+                    (Some(id), Some(model)) => provider(ProviderCommand::Select(Some((id, model)))),
+                    (None, None) => provider(ProviderCommand::Select(None)),
+                    _ => Err(INVALID_PAYLOAD),
+                }
+            }
+            "inference.provider.test" => provider(ProviderCommand::Test {
+                provider_id: payload::<Provider>(envelope)?.provider_id,
+            }),
             "system.event" => system_event(payload(envelope)?),
             "test.advanceClock" => {
                 if !self.testing {
@@ -239,6 +341,10 @@ impl CommandDecoder {
             _ => Err(Rejection("unknown command type")),
         }
     }
+}
+
+fn provider(command: ProviderCommand) -> Result<CommandOutcome, Rejection> {
+    Ok(CommandOutcome::Provider(command))
 }
 
 fn reject(message: &str) -> CommandOutcome {

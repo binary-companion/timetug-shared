@@ -309,6 +309,29 @@ Only the services the configuration enables are used: with `textGeneration` fals
 `service.text.*`; with `externalTokens` false never `service.token.*`. A reply to an unknown or already answered id is
 ignored. Never put tokens or passwords in an `error.message`: the engine treats it as text it may log.
 
+#### Remote decision providers
+
+Opt in with `"remoteInference": true` in the configuration; `ready.capabilities.remoteInference` confirms it. The provider
+then replaces the host's text model as the duplicate finder, and runs only while the `inferenceEnabled` setting is on.
+
+| Command | Payload | Effect |
+|---|---|---|
+| `inference.provider.register` | `providerID`, `protocol` (`openai`, `anthropic`, `jev`), `revision`, `endpoint` (`https`), `modelID` | Adds a provider without consent. |
+| `inference.provider.consent` | `providerID`, `granted` | Records or withdraws consent; not persisted by the engine. Withdrawing cancels work in flight. |
+| `inference.provider.select` | `providerID`, `modelID` (both `null` selects nothing) | Chooses the duplicate finder; needs consent. |
+| `inference.provider.test` | `providerID` | Sends one synthetic question; answered by `event.providerTest` (`providerID`, `outcome`: `succeeded`, `unreachable`, `providerError`, `badReply`, `timedOut`, `notAllowed`). |
+| `inference.provider.remove` | `providerID` | Removes the provider and its cached verdicts. |
+
+A refused command is an `event.diagnostic` with the command's id.
+
+| Request | Payload | Reply |
+|---|---|---|
+| `service.inference.send` | `exchangeID`, `providerID`, `url`, `headers`, `body` (base64) | `{ "status", "body" }` |
+| `service.inference.cancel` | `exchangeID` | `{}`; abandon that exchange. |
+
+The host attaches the credential, follows no redirect to another host and never logs `body`, which holds two event titles.
+Reply with a `network` error when the destination cannot be reached. In .NET, implement `IRemoteInferenceHost` on the host.
+
 ### 4.6 Errors
 
 There are no numeric error codes. A failure reaches the host in one of four ways:
@@ -585,6 +608,7 @@ Namespace `TimeTug.Engine`.
 | `EngineEvent` | `Ready`, `TakeoverDue`, `TakeoverWithdrawn`, `WidgetSnapshotUpdated`, `JoinRequested`, `Diagnostic`. |
 | `EngineState` and its parts | `Revision`, `Agenda`, `Events`, `Calendars`, `Statuses`, `Notices`, `SourceNames`, `Candidates`, `Accounts`, `AccountStatus`, `Settings`, `InferenceStatus`, `Ledger`, `NextTakeover`, `TakeoverVisible`, `AvailableAccountKinds`. |
 | `IEngineHost` | The services you supply: `Credentials` (`ICredentialStore`), `Http` (`IHttpTransport`), `Authorization` (`IAuthorizationInteraction`), `TextGenerator` (`ITextGenerator?`, may be `null`), `Diagnostic(EngineDiagnostic)`. |
+| `IRemoteInferenceHost` | Optional: implement it on your host to let the engine use a remote AI provider the user chose (section 4.5). |
 | `IExternalTokenHost` | Optional: implement it on your host to supply Microsoft access tokens from Windows' account service; the engine then offers the `microsoft-brokered` account kind. |
 | `EngineServiceException` + `ServiceErrorKind` | Throw from a host service to fail a request with `Network`, `Cancelled`, `NotFound`, `Denied` or `Failed`. |
 | `SystemEventKind` | Constants for `EngineCommand.SystemEvent.Kind`: `Wake`, `ClockChanged`, `TimeZoneChanged`, `DayChanged`, `NetworkReturned`, `DisplayChanged`. |

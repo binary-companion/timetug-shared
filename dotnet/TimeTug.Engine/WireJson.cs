@@ -43,6 +43,13 @@ internal sealed record TokenSignInRequest(string SignInID, List<string> Scopes, 
 
 internal sealed record TokenCancelSignInRequest(string SignInID);
 
+internal sealed record InferenceSendRequest(string ExchangeID, string ProviderID, string Url,
+                                            Dictionary<string, string> Headers, string Body);
+
+internal sealed record InferenceSendReply(int Status, string Body);
+
+internal sealed record InferenceCancelRequest(string ExchangeID);
+
 internal sealed record EmptyResult;
 
 internal sealed record CredentialsGetReply(IReadOnlyDictionary<string, string>? Secrets);
@@ -81,6 +88,9 @@ internal sealed record WireConfig
     /// <summary>Left out of the JSON when false, so the config of a host that did not opt in is unchanged.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ExternalTokens { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RemoteInference { get; init; }
 
     public string? TimeZone { get; init; }
     public bool Testing { get; init; }
@@ -171,6 +181,15 @@ internal sealed class WireInstantConverter : JsonConverter<DateTimeOffset>
 [JsonSerializable(typeof(TokenGetReply))]
 [JsonSerializable(typeof(TokenSignInReply))]
 [JsonSerializable(typeof(ReplyError))]
+[JsonSerializable(typeof(InferenceSendRequest))]
+[JsonSerializable(typeof(InferenceSendReply))]
+[JsonSerializable(typeof(InferenceCancelRequest))]
+[JsonSerializable(typeof(EngineEvent.ProviderTested), TypeInfoPropertyName = "EventProviderTested")]
+[JsonSerializable(typeof(EngineCommand.RegisterProvider), TypeInfoPropertyName = "CommandRegisterProvider")]
+[JsonSerializable(typeof(EngineCommand.RemoveProvider), TypeInfoPropertyName = "CommandRemoveProvider")]
+[JsonSerializable(typeof(EngineCommand.SetProviderConsent), TypeInfoPropertyName = "CommandSetProviderConsent")]
+[JsonSerializable(typeof(EngineCommand.SelectProvider), TypeInfoPropertyName = "CommandSelectProvider")]
+[JsonSerializable(typeof(EngineCommand.TestProvider), TypeInfoPropertyName = "CommandTestProvider")]
 internal sealed partial class WireJson : JsonSerializerContext
 {
 }
@@ -198,6 +217,11 @@ internal static class WireCatalog
         ["dedup.merge"] = WireJson.Default.CommandMerge,
         ["dedup.unmerge"] = WireJson.Default.CommandUnmerge,
         ["dedup.separate"] = WireJson.Default.CommandSeparate,
+        ["inference.provider.register"] = WireJson.Default.CommandRegisterProvider,
+        ["inference.provider.remove"] = WireJson.Default.CommandRemoveProvider,
+        ["inference.provider.consent"] = WireJson.Default.CommandSetProviderConsent,
+        ["inference.provider.select"] = WireJson.Default.CommandSelectProvider,
+        ["inference.provider.test"] = WireJson.Default.CommandTestProvider,
         ["dedup.forget"] = null,
         ["system.event"] = WireJson.Default.CommandSystemEvent,
         ["test.advanceClock"] = WireJson.Default.CommandAdvanceTestClock,
@@ -212,6 +236,7 @@ internal static class WireCatalog
         ["event.widgetSnapshot"] = WireJson.Default.WidgetSnapshot,
         ["event.joinRequested"] = WireJson.Default.EventJoinRequested,
         ["event.diagnostic"] = WireJson.Default.EngineDiagnostic,
+        ["event.providerTest"] = WireJson.Default.EventProviderTested,
     };
 
     public static readonly IReadOnlyDictionary<string, JsonTypeInfo?> Services = new Dictionary<string, JsonTypeInfo?>
@@ -233,6 +258,8 @@ internal static class WireCatalog
         ["service.token.get"] = WireJson.Default.TokenGetRequest,
         ["service.token.signIn"] = WireJson.Default.TokenSignInRequest,
         ["service.token.cancelSignIn"] = WireJson.Default.TokenCancelSignInRequest,
+        ["service.inference.send"] = WireJson.Default.InferenceSendRequest,
+        ["service.inference.cancel"] = WireJson.Default.InferenceCancelRequest,
     };
 
     /// <summary>The payload record of any message type, or null for a type without payload.</summary>

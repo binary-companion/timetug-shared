@@ -1,0 +1,9 @@
+{
+  "id": "cmd-23",
+  "payload": {
+    "granted": true,
+    "providerID": "openai"
+  },
+  "type": "inference.provider.consent",
+  "v": 1
+}

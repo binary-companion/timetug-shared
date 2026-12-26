@@ -14,7 +14,7 @@ pub enum ServiceMessages {}
 
 impl ServiceMessages {
     /// Every `service.*` request type.
-    pub const TYPES: [&'static str; 17] = [
+    pub const TYPES: [&'static str; 19] = [
         "service.credentials.get",
         "service.credentials.set",
         "service.credentials.remove",
@@ -32,6 +32,8 @@ impl ServiceMessages {
         "service.token.get",
         "service.token.signIn",
         "service.token.cancelSignIn",
+        "service.inference.send",
+        "service.inference.cancel",
     ];
 }
 
@@ -487,4 +489,41 @@ pub struct TokenCancelSignInRequest {
     #[serde(rename = "signInID")]
     /// Id of the sign-in to cancel, as given in `service.token.signIn`.
     pub sign_in_id: String,
+}
+
+/// `service.inference.send`: one HTTPS `POST` for a remote decision provider. The host attaches the provider's
+/// credential, sends it only to `url`'s host (no redirect elsewhere) and never logs `body`, which holds event titles.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InferenceSendRequest {
+    /// Names this exchange in `service.inference.cancel`.
+    #[serde(rename = "exchangeID")]
+    pub exchange_id: String,
+    /// The registered provider.
+    #[serde(rename = "providerID")]
+    pub provider_id: String,
+    /// The registered endpoint.
+    pub url: String,
+    /// Protocol headers, never a credential.
+    pub headers: BTreeMap<String, String>,
+    /// The body, base64.
+    pub body: String,
+}
+
+/// The result of `service.inference.send`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InferenceSendReply {
+    /// The HTTP status.
+    pub status: u16,
+    /// The response body, base64.
+    pub body: String,
+}
+
+/// `service.inference.cancel`: the engine no longer wants the answer of `exchangeId`; abandon it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InferenceCancelRequest {
+    /// The exchange to abandon.
+    #[serde(rename = "exchangeID")]
+    pub exchange_id: String,
 }

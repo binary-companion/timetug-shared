@@ -136,6 +136,11 @@ fn payload_types() -> Vec<(&'static str, RoundTrip)> {
             round_trip::<TokenCancelSignInRequest>,
         ),
         ("edge-ready-", round_trip::<WireReady>),
+        ("service.inference.send", round_trip::<InferenceSendRequest>),
+        (
+            "service.inference.cancel",
+            round_trip::<InferenceCancelRequest>,
+        ),
     ]
 }
 
@@ -572,11 +577,12 @@ fn reply_round_trip(name: &str) -> Option<RoundTrip> {
         | "edge-reply-token-interaction-required.json"
         | "edge-reply-token-unavailable.json" => round_trip::<TokenGetReply>,
         "edge-reply-token-blocked.json" => round_trip::<TokenSignInReply>,
+        "edge-reply-inference-send.json" => round_trip::<InferenceSendReply>,
         _ => return None,
     })
 }
 
-/// Every golden fixture (74 at the baseline) is accounted for and round-trips to an equal JSON value: an envelope file
+/// Every golden fixture (74 before remote inference) is accounted for and round-trips to an equal JSON value: an envelope file
 /// through `Envelope` and, where the catalog gives a wire type, through that type; a reply file through `WireReply`
 /// and the DTO of its result.
 #[test]
@@ -632,14 +638,14 @@ fn all_golden_fixtures_round_trip_to_equal_json_values() {
     }
     assert_eq!(envelopes + replies, files.len());
     if !conformance::is_baseline() {
-        assert_eq!(files.len(), 74);
-        assert_eq!((envelopes, replies), (54, 20));
-        assert_eq!(typed, 40);
+        assert_eq!(files.len(), 83);
+        assert_eq!((envelopes, replies), (62, 21));
+        assert_eq!(typed, 43);
     }
 }
 
 #[test]
-fn the_catalog_lists_forty_four_distinct_types() {
+fn the_catalog_lists_fifty_two_distinct_types() {
     let all = MessageCatalog::all();
     assert_eq!(
         (
@@ -648,7 +654,7 @@ fn the_catalog_lists_forty_four_distinct_types() {
             MessageCatalog::services().len(),
             all.len()
         ),
-        (20, 7, 17, 44)
+        (25, 8, 19, 52)
     );
-    assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), 44);
+    assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), 52);
 }

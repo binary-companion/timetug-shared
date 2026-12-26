@@ -11,7 +11,7 @@ pub enum MessageCatalog {}
 
 impl MessageCatalog {
     /// Message types the host sends to the engine.
-    pub const HOST_TO_ENGINE: [&'static str; 20] = [
+    pub const HOST_TO_ENGINE: [&'static str; 25] = [
         "start",
         "refresh",
         "account.add",
@@ -32,11 +32,16 @@ impl MessageCatalog {
         "dedup.forget",
         "system.event",
         "test.advanceClock",
+        "inference.provider.register",
+        "inference.provider.remove",
+        "inference.provider.consent",
+        "inference.provider.select",
+        "inference.provider.test",
     ];
 
     /// Message types the engine sends to the host (not the `service.*` requests, which `MessageCatalog::services`
     /// lists).
-    pub const ENGINE_TO_HOST: [&'static str; 7] = [
+    pub const ENGINE_TO_HOST: [&'static str; 8] = [
         "ready",
         "state",
         "event.takeoverDue",
@@ -44,6 +49,7 @@ impl MessageCatalog {
         "event.widgetSnapshot",
         "event.joinRequested",
         "event.diagnostic",
+        "event.providerTest",
     ];
 
     /// `MessageCatalog.services`: the `service.*` request types.
@@ -72,6 +78,9 @@ pub struct WireReadyCapabilities {
     /// message of a host that did not opt in is the 1.7.0 text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_tokens: Option<bool>,
+    /// True when the engine accepts `inference.provider.*`. Omitted when false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_inference: Option<bool>,
 }
 
 impl WireReadyCapabilities {
@@ -81,6 +90,7 @@ impl WireReadyCapabilities {
             system_calendar,
             text_generation,
             external_tokens: None,
+            remote_inference: None,
         }
     }
 
@@ -94,6 +104,7 @@ impl WireReadyCapabilities {
             system_calendar,
             text_generation,
             external_tokens,
+            remote_inference: None,
         }
     }
 }

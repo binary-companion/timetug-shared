@@ -1,0 +1,14 @@
+{
+  "id": 31,
+  "payload": {
+    "body": "e30=",
+    "exchangeID": "00000000-0000-0000-0000-000000000001",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "providerID": "openai",
+    "url": "https://api.openai.com/v1/responses"
+  },
+  "type": "service.inference.send",
+  "v": 1
+}

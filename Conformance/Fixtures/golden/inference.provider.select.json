@@ -1,0 +1,9 @@
+{
+  "id": "cmd-24",
+  "payload": {
+    "modelID": "example-model",
+    "providerID": "openai"
+  },
+  "type": "inference.provider.select",
+  "v": 1
+}

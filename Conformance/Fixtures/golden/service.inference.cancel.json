@@ -1,0 +1,8 @@
+{
+  "id": 32,
+  "payload": {
+    "exchangeID": "00000000-0000-0000-0000-000000000001"
+  },
+  "type": "service.inference.cancel",
+  "v": 1
+}

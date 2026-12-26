@@ -15,9 +15,11 @@ use timetug_engine::diagnostic::{EngineDiagnostic, EngineDiagnosticSink, Level};
 use timetug_engine::engine::Engine;
 use timetug_engine::event::EngineEvent;
 use timetug_engine::host::{EngineHost, current_zone};
+use timetug_engine::inference::provider_registry::RuntimeProviderError;
+use timetug_engine::inference::remote_provider::RemoteTestOutcome;
 use timetug_engine::persistence::file_settings_storage::FileSettingsStorage;
 use timetug_engine::state::EngineState;
-use timetug_engine_protocol::command_mapping::{CommandDecoder, CommandOutcome};
+use timetug_engine_protocol::command_mapping::{CommandDecoder, CommandOutcome, ProviderCommand};
 use timetug_engine_protocol::config::WireConfig;
 use timetug_engine_protocol::envelope::{Envelope, EnvelopeError, MessageId};
 use timetug_engine_protocol::message_catalog::{WireReady, WireReadyCapabilities};
@@ -35,7 +37,7 @@ use crate::delivery::{Delivery, MessageSink, Outbox};
 use crate::manual_engine_clock::ManualEngineClock;
 use crate::remote_host_services::{
     RemoteAuthorizationInteraction, RemoteCredentialStore, RemoteExternalTokenSource,
-    RemoteHttpTransport, RemoteSignInPrompting, RemoteTextGenerator,
+    RemoteHttpTransport, RemoteInferenceTransport, RemoteSignInPrompting, RemoteTextGenerator,
 };
 use crate::request_table::RequestTable;
 
@@ -186,6 +188,7 @@ struct Shared {
     zone: Arc<ZoneOverride>,
     decoder: CommandDecoder,
     outbox: Arc<Outbox>,
+    requests: Arc<RequestTable>,
     state: Mutex<SessionState>,
 }
 
@@ -305,7 +308,11 @@ impl EngineSession {
         // `Engine::new` spawns its status task, so it needs the runtime; the engine thread runs it below.
         let engine = {
             let _enter = runtime.enter();
-            Engine::new(host)
+            if config.remote_inference {
+                Engine::new_with_runtime_providers(host)
+            } else {
+                Engine::new(host)
+            }
         };
 
         let (intake_tx, intake_rx) = unbounded_channel::<String>();
@@ -318,6 +325,7 @@ impl EngineSession {
             zone,
             decoder,
             outbox,
+            requests: requests.clone(),
             state: Mutex::new(SessionState {
                 latest_state: Arc::new(EngineState::empty()),
                 started: false,
@@ -429,6 +437,30 @@ async fn engine_main(
     shared.engine.send(EngineCommand::Stop).await;
 }
 
+fn test_outcome(result: Result<RemoteTestOutcome, RuntimeProviderError>) -> &'static str {
+    match result {
+        Ok(RemoteTestOutcome::Succeeded) => "succeeded",
+        Ok(RemoteTestOutcome::Unreachable) => "unreachable",
+        Ok(RemoteTestOutcome::ProviderError) => "providerError",
+        Ok(RemoteTestOutcome::BadReply) => "badReply",
+        Ok(RemoteTestOutcome::TimedOut) => "timedOut",
+        // Unknown provider, no consent, or consent ended while the test ran.
+        Err(_) => "notAllowed",
+    }
+}
+
+/// Fixed text: a diagnostic never repeats what the host sent.
+fn provider_message(error: RuntimeProviderError) -> &'static str {
+    match error {
+        RuntimeProviderError::Invalid => "the provider registration is not valid",
+        RuntimeProviderError::Duplicate => "the provider is registered already",
+        RuntimeProviderError::UnknownProvider => "unknown provider",
+        RuntimeProviderError::UnknownModel => "unknown model",
+        RuntimeProviderError::RemoteNotSupported => "the provider has no consent",
+        _ => "the provider command failed",
+    }
+}
+
 /// The `id` of a text that is not an envelope, when it is a JSON object with a usable one (Swift's `IDOnly`).
 fn id_only(text: &str) -> Option<MessageId> {
     let value: Value = serde_json::from_str(text).ok()?;
@@ -467,6 +499,7 @@ impl Shared {
                     clock.advance(seconds);
                 }
             }
+            CommandOutcome::Provider(command) => self.apply_provider(command, envelope.id.clone()),
             CommandOutcome::TimeZone(zone, command) => {
                 self.zone.set(zone);
                 self.dispatch(command);
@@ -500,11 +533,12 @@ impl Shared {
             }
             state.started = true;
         }
-        let capabilities = WireReadyCapabilities::with_external_tokens(
+        let mut capabilities = WireReadyCapabilities::with_external_tokens(
             false,
             self.config.text_generation,
             self.config.external_tokens.then_some(true),
         );
+        capabilities.remote_inference = self.config.remote_inference.then_some(true);
         let ready = WireReady::new(
             EngineBuild::VERSION,
             self.config.platform.clone(),
@@ -537,6 +571,52 @@ impl Shared {
                 event_outbox.post(encode(&wire_message_for_event(&event)));
             }
         }));
+    }
+
+    /// Applied in intake order: the registry calls are synchronous. A test runs beside the intake, so it can be
+    /// ended by a later command (withdrawn consent, removal).
+    fn apply_provider(self: &Arc<Self>, command: ProviderCommand, id: Option<MessageId>) {
+        if !self.config.remote_inference {
+            self.reject(id, "remote inference is not enabled");
+            return;
+        }
+        let engine = &self.engine;
+        let result = match command {
+            ProviderCommand::Register(registration) => {
+                let transport = Arc::new(RemoteInferenceTransport::new(
+                    self.requests.clone(),
+                    registration.provider_id.clone(),
+                ));
+                engine.register_remote_provider(registration, transport)
+            }
+            ProviderCommand::Remove { provider_id } => {
+                engine.remove_runtime_provider(&provider_id).map(drop)
+            }
+            ProviderCommand::Consent {
+                provider_id,
+                granted,
+            } => engine.set_remote_provider_consent(&provider_id, granted),
+            ProviderCommand::Select(Some((provider_id, model_id))) => {
+                engine.select_runtime_model(&provider_id, &model_id)
+            }
+            ProviderCommand::Select(None) => engine.clear_runtime_selection(),
+            ProviderCommand::Test { provider_id } => {
+                let engine = self.engine.clone();
+                let outbox = self.outbox.clone();
+                self.track(tokio::spawn(async move {
+                    let outcome = test_outcome(engine.test_remote_provider(&provider_id).await);
+                    let mut envelope = Envelope::new("event.providerTest").with_payload(
+                        serde_json::json!({ "providerID": provider_id, "outcome": outcome }),
+                    );
+                    envelope.id = id;
+                    outbox.post(encode(&envelope));
+                }));
+                return;
+            }
+        };
+        if let Err(error) = result {
+            self.reject(id, provider_message(error));
+        }
     }
 
     fn dispatch(&self, command: EngineCommand) {
