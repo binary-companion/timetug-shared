@@ -6195,7 +6195,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## inference-connectors 0.1.0
+## inference-connectors 0.2.0
 
 License: MIT
 

@@ -110,7 +110,7 @@ allow = [
     "idna",
     "idna_adapter",
     "indexmap",
-    "inference-connectors@0.1.0",
+    "inference-connectors@0.2.0",
     "itoa",
     "jiff",
     "jiff-core",
