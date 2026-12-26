@@ -578,6 +578,9 @@ dependencies = [
 name = "inference-connectors"
 version = "0.2.0"
 source = "git+https://github.com/binary-companion/inference-connectors?tag=0.2.0#62ad368bb578713e878315628449418b96d2ec20"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "itoa"

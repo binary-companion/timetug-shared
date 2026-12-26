@@ -6,8 +6,8 @@
 //! switch, which is not here) are four separate facts. Nothing in this module calls the host's callback, reads a clock
 //! or builds evidence, and nothing is selected by default, by order or as a fallback.
 //!
-//! The registry keeps the key of the one *eligible* selection (selected, registered, model available, on device, the
-//! model supports the decision) and an epoch. Whenever a change alters that key the epoch moves and the previous token
+//! The registry keeps the key of the one *eligible* selection (selected, registered, model available, on device or a
+//! remote provider with consent, the model supports the decision) and an epoch. Whenever a change alters that key the epoch moves and the previous token
 //! is cancelled, so work started under the old key is told to stop and, because the adjudicator compares epochs after
 //! every await, its late answer is discarded even if the key later returns to the same value. A change that leaves the
 //! key alone (another provider, a model that is not selected, an unchanged availability) never cancels anything.
@@ -30,6 +30,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use inference_connectors::{DecisionId, ProviderIdentity};
 
 use super::local_decision::{LocalDecisionProvider, valid_identifier};
+use super::remote_provider::{RemoteBackend, RemoteRegistration, RemoteTransport};
 use super::same_appointment::DECISION;
 use crate::accounts::cancellation::CancelToken;
 
@@ -57,7 +58,8 @@ pub struct RuntimeProvider {
     pub provider_id: String,
     /// Configuration revision. A replacement must be strictly greater; it is part of the cache identity (above zero).
     pub revision: u32,
-    /// Whether it runs on this device. A provider that does not is manageable but never selectable.
+    /// Whether it runs on this device. A host callback that does not is manageable but never selectable; a remote
+    /// provider (`register_remote`) is selectable while it has consent.
     pub on_device: bool,
     /// The models it offers, each with its own availability.
     pub models: Vec<RuntimeModel>,
@@ -95,7 +97,8 @@ pub enum RuntimeProviderError {
     UnknownModel,
     /// A replacement must carry a revision strictly greater than the registered one.
     StaleRevision,
-    /// A provider that does not run on this device cannot be selected; there is no remote path.
+    /// The provider does not run on this device and has no recorded consent, or is a host callback, which has no
+    /// remote path.
     RemoteNotSupported,
     /// The model does not support the typed same-appointment decision.
     Unsupported,
@@ -128,9 +131,16 @@ pub(crate) struct Current {
     /// Set for an instance registered after an earlier one of the same provider id was removed.
     pub(crate) instance: Option<String>,
     pub(crate) supported: Vec<String>,
-    pub(crate) callback: Arc<dyn LocalDecisionProvider>,
+    pub(crate) backend: Backend,
     pub(crate) epoch: u64,
     pub(crate) cancel: CancelToken,
+}
+
+/// Where a provider's decisions are made: by the host's on-device callback, or remotely through an adapter.
+#[derive(Clone)]
+pub(crate) enum Backend {
+    Host(Arc<dyn LocalDecisionProvider>),
+    Remote(Arc<RemoteBackend>),
 }
 
 struct Entry {
@@ -138,7 +148,19 @@ struct Entry {
     instance: Option<String>,
     on_device: bool,
     models: Vec<RuntimeModel>,
-    callback: Arc<dyn LocalDecisionProvider>,
+    backend: Backend,
+    /// The user's consent to send to this remote instance. It is not persisted here and never survives removal or
+    /// replacement, which can change the destination.
+    consented: bool,
+}
+
+impl Entry {
+    fn may_receive(&self) -> bool {
+        match self.backend {
+            Backend::Host(_) => self.on_device,
+            Backend::Remote(_) => self.consented,
+        }
+    }
 }
 
 type Key = (String, String, u32);
@@ -198,7 +220,7 @@ impl State {
             .models
             .iter()
             .find(|model| model.model_id == selection.model_id)?;
-        (entry.on_device && model.available && supports(model)).then(|| {
+        (entry.may_receive() && model.available && supports(model)).then(|| {
             (
                 selection.provider_id.clone(),
                 selection.model_id.clone(),
@@ -249,6 +271,75 @@ impl ProviderRegistry {
         provider: RuntimeProvider,
         callback: Arc<dyn LocalDecisionProvider>,
     ) -> Result<bool, RuntimeProviderError> {
+        self.insert(provider, Backend::Host(callback))
+    }
+
+    /// Adds a remote provider with its one model, without consent.
+    pub(crate) fn register_remote(
+        &self,
+        registration: RemoteRegistration,
+        transport: Arc<dyn RemoteTransport>,
+    ) -> Result<bool, RuntimeProviderError> {
+        let backend =
+            RemoteBackend::new(&registration, transport).ok_or(RuntimeProviderError::Invalid)?;
+        let provider = RuntimeProvider {
+            provider_id: registration.provider_id,
+            revision: registration.revision,
+            on_device: false,
+            models: vec![RuntimeModel {
+                model_id: registration.model_id,
+                available: true,
+                supported: Vec::new(),
+            }],
+        };
+        self.insert(provider, Backend::Remote(Arc::new(backend)))
+    }
+
+    /// Records or withdraws consent for one remote instance.
+    pub(crate) fn set_remote_consent(
+        &self,
+        provider_id: &str,
+        granted: bool,
+    ) -> Result<bool, RuntimeProviderError> {
+        let mut state = self.lock();
+        let entry = state
+            .providers
+            .get_mut(provider_id)
+            .ok_or(RuntimeProviderError::UnknownProvider)?;
+        if !matches!(entry.backend, Backend::Remote(_)) {
+            return Err(RuntimeProviderError::RemoteNotSupported);
+        }
+        entry.consented = granted;
+        Ok(state.settle())
+    }
+
+    /// A consented remote instance and its identity, whether or not it is selected (for a connection test).
+    pub(crate) fn consented_remote(
+        &self,
+        provider_id: &str,
+    ) -> Result<(Arc<RemoteBackend>, ProviderIdentity), RuntimeProviderError> {
+        let state = self.lock();
+        let entry = state
+            .providers
+            .get(provider_id)
+            .ok_or(RuntimeProviderError::UnknownProvider)?;
+        match (&entry.backend, entry.consented, entry.models.first()) {
+            (Backend::Remote(backend), true, Some(model)) => Ok((
+                backend.clone(),
+                ProviderIdentity {
+                    provider_id: provider_id.to_owned(),
+                    model_id: model.model_id.clone(),
+                },
+            )),
+            _ => Err(RuntimeProviderError::RemoteNotSupported),
+        }
+    }
+
+    fn insert(
+        &self,
+        provider: RuntimeProvider,
+        backend: Backend,
+    ) -> Result<bool, RuntimeProviderError> {
         validate(&provider)?;
         let mut state = self.lock();
         if state.providers.contains_key(&provider.provider_id) {
@@ -270,7 +361,8 @@ impl ProviderRegistry {
                 instance,
                 on_device: provider.on_device,
                 models: provider.models,
-                callback,
+                backend,
+                consented: false,
             },
         );
         Ok(state.settle())
@@ -311,7 +403,8 @@ impl ProviderRegistry {
                 instance,
                 on_device: provider.on_device,
                 models: provider.models,
-                callback,
+                backend: Backend::Host(callback),
+                consented: false,
             },
         );
         Ok(state.settle())
@@ -370,7 +463,7 @@ impl ProviderRegistry {
             .iter()
             .find(|model| model.model_id == model_id)
             .ok_or(RuntimeProviderError::UnknownModel)?;
-        if !entry.on_device {
+        if !entry.may_receive() {
             return Err(RuntimeProviderError::RemoteNotSupported);
         }
         if !supports(model) {
@@ -434,7 +527,7 @@ impl ProviderRegistry {
             revision,
             instance: entry.instance.clone(),
             supported: model.supported.clone(),
-            callback: entry.callback.clone(),
+            backend: entry.backend.clone(),
             epoch: state.epoch,
             cancel: state.cancel.clone(),
         })
