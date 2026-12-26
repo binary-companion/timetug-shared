@@ -27,6 +27,7 @@ jobs:
       ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
       WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
       BRANCH: ${{ github.event.workflow_run.head_branch }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
       - name: Check that every failure is a missing runner
         id: check
@@ -51,9 +52,11 @@ jobs:
         run: |
           set -euo pipefail
           sleep 600
-          # Rerunning an old run could cancel a newer one in the same concurrency group.
+          # Rerunning an old run could cancel a newer one in the same concurrency group. A cancelled run of the same
+          # commit is not newer work: two events at once (a pull request opened with a label) start two runs, and the
+          # one cancelled can have the higher id.
           newest="$(gh api -X GET "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs" -f branch="$BRANCH" -f per_page=30 \
-            --jq '[.workflow_runs[] | select(.conclusion != "skipped")][0].id')"
+            --jq '[.workflow_runs[] | select(.conclusion != "skipped") | select((.id | tostring) == env.RUN_ID or .conclusion != "cancelled" or .head_sha != env.HEAD_SHA)][0].id')"
           if [ "$newest" != "$RUN_ID" ]; then
             echo "::notice::A newer run exists; not retrying."
             exit 0
