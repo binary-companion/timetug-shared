@@ -1,4 +1,4 @@
-"""The "newest run" filter of .github/workflows/retry-runners.yml, run with jq as the workflow runs it."""
+"""The "newer run" filter of .github/workflows/retry-runners.yml, run with jq as the workflow runs it."""
 
 import json
 import os
@@ -11,44 +11,53 @@ import yaml
 WORKFLOW = pathlib.Path(__file__).resolve().parents[3] / ".github/workflows/retry-runners.yml"
 
 
-def newest_filter():
+def newer_filter():
     step = yaml.safe_load(WORKFLOW.read_text())["jobs"]["retry"]["steps"][-1]["run"]
     return step.split("--jq '", 1)[1].split("'", 1)[0]
 
 
-def run(run_id, sha, conclusion):
-    return {"id": run_id, "head_sha": sha, "conclusion": conclusion}
+def run(run_id, number, sha, conclusion):
+    status = "in_progress" if conclusion is None else "completed"
+    return {"id": run_id, "run_number": number, "head_sha": sha, "status": status, "conclusion": conclusion}
 
 
-def newest(*runs, this=100, sha="aaa"):
-    """The id the workflow compares with the run it wants to rerun; `runs` are newest first, as the API lists them."""
-    done = subprocess.run(
-        ["jq", "-r", newest_filter()],
-        input=json.dumps({"workflow_runs": list(runs)}),
-        capture_output=True,
-        text=True,
-        check=True,
-        env={**os.environ, "RUN_ID": str(this), "HEAD_SHA": sha},
-    )
-    return int(done.stdout)
+THIS = run(100, 10, "aaa", "failure")
 
 
-class NewestRunTests(unittest.TestCase):
-    def test_a_cancelled_duplicate_of_the_same_commit_is_ignored(self):
-        self.assertEqual(newest(run(101, "aaa", "cancelled"), run(100, "aaa", "failure")), 100)
+def newer(*others):
+    """How many runs stop the retry of THIS. The API lists THIS somewhere among them, in no order we rely on."""
+    counts = []
+    for listed in ([*others, THIS], [THIS, *others]):
+        done = subprocess.run(
+            ["jq", "-r", newer_filter()],
+            input=json.dumps({"workflow_runs": listed}),
+            capture_output=True,
+            text=True,
+            check=True,
+            env={**os.environ, "RUN_ID": "100", "RUN_NUMBER": "10", "HEAD_SHA": "aaa"},
+        )
+        counts.append(int(done.stdout))
+    assert counts[0] == counts[1], counts
+    return counts[0]
 
-    def test_a_run_of_a_later_commit_wins_whatever_its_state(self):
+
+class NewerRunTests(unittest.TestCase):
+    def test_a_finished_duplicate_of_the_same_commit_is_ignored(self):
+        for conclusion in ("cancelled", "success", "failure"):
+            self.assertEqual(newer(run(101, 11, "aaa", conclusion)), 0, conclusion)
+
+    def test_a_live_duplicate_of_the_same_commit_stops_the_retry(self):
+        self.assertEqual(newer(run(101, 11, "aaa", None)), 1)
+
+    def test_a_run_of_a_later_commit_stops_the_retry_whatever_its_state(self):
         for conclusion in (None, "success", "failure", "cancelled"):
-            self.assertEqual(newest(run(101, "bbb", conclusion), run(100, "aaa", "failure")), 101, conclusion)
+            self.assertEqual(newer(run(101, 11, "bbb", conclusion)), 1, conclusion)
 
-    def test_a_live_duplicate_of_the_same_commit_wins(self):
-        self.assertEqual(newest(run(101, "aaa", None), run(100, "aaa", "failure")), 101)
+    def test_a_run_of_an_earlier_commit_is_ignored(self):
+        self.assertEqual(newer(run(99, 9, "zzz", "success")), 0)
 
     def test_skipped_runs_never_count(self):
-        self.assertEqual(newest(run(101, "bbb", "skipped"), run(100, "aaa", "failure")), 100)
-
-    def test_the_run_itself_counts_when_it_ended_cancelled(self):
-        self.assertEqual(newest(run(100, "aaa", "cancelled")), 100)
+        self.assertEqual(newer(run(101, 11, "bbb", "skipped")), 0)
 
 
 if __name__ == "__main__":

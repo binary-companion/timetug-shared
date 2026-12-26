@@ -28,6 +28,7 @@ jobs:
       WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
       BRANCH: ${{ github.event.workflow_run.head_branch }}
       HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
     steps:
       - name: Check that every failure is a missing runner
         id: check
@@ -52,12 +53,12 @@ jobs:
         run: |
           set -euo pipefail
           sleep 600
-          # Rerunning an old run could cancel a newer one in the same concurrency group. A cancelled run of the same
-          # commit is not newer work: two events at once (a pull request opened with a label) start two runs, and the
-          # one cancelled can have the higher id.
-          newest="$(gh api -X GET "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs" -f branch="$BRANCH" -f per_page=30 \
-            --jq '[.workflow_runs[] | select(.conclusion != "skipped") | select((.id | tostring) == env.RUN_ID or .conclusion != "cancelled" or .head_sha != env.HEAD_SHA)][0].id')"
-          if [ "$newest" != "$RUN_ID" ]; then
+          # Rerunning an old run could cancel a newer one in the same concurrency group: a run of a later commit, or
+          # one still going for this commit. A finished duplicate of this commit is neither (two events at once, such as
+          # a pull request opened with a label, start two runs). The API's order is not relied on.
+          newer="$(gh api -X GET "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs" -f branch="$BRANCH" -f per_page=30 \
+            --jq '[.workflow_runs[] | select(.conclusion != "skipped") | select((.id | tostring) != env.RUN_ID) | select(if .head_sha == env.HEAD_SHA then .status != "completed" else .run_number > (env.RUN_NUMBER | tonumber) end)] | length')"
+          if [ "$newer" != 0 ]; then
             echo "::notice::A newer run exists; not retrying."
             exit 0
           fi
