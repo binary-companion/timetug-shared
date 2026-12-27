@@ -443,10 +443,14 @@ class ReleaseNugetJobsTests(unittest.TestCase):
         self.assertEqual(job['environment'], 'publish')
         self.assertEqual(job['permissions'], {'contents': 'write', 'id-token': 'write'})
         script = step(job, 'Upload the asset, tag the release commit, publish the release')['run']
-        order = [script.index(marker) for marker in ('gh release upload', 'git/commits', 'git/refs', 'release edit')]
-        self.assertEqual(order, sorted(order), 'asset, then commit, then tag, then publish')
-        self.assertIn('parents: [$parent]', script)
-        self.assertIn('"Package.swift"', script, 'the release commit changes Package.swift only')
+        order = [script.index(marker) for marker in ('gh release upload', 'tag-release-commit.sh', 'release edit')]
+        self.assertEqual(order, sorted(order), 'asset, then release commit and tag, then publish')
+        self.assertIn('cp swift-release/Package.swift Package.swift', script)
+        self.assertIn('scripts/release/tag-release-commit.sh "$VERSION" "$SHA" Package.swift Cargo.toml Cargo.lock', script,
+                      'the release commit carries the release manifest and the stamped version')
+        checkout = job['steps'][0]
+        self.assertTrue(checkout['uses'].startswith('actions/checkout@'), 'the scripts and manifests come from a checkout')
+        self.assertIs(checkout['with']['persist-credentials'], False)
         self.assertNotIn('${{', script)
         self.assertIn('release-swift', self.jobs['notify']['needs'])
         self.assertIn('release-swift', self.jobs['publish-nuget']['needs'])

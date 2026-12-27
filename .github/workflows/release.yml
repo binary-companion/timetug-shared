@@ -308,10 +308,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Uploads the asset to the draft release, makes the RELEASE COMMIT (parent: the released commit; its one change is
-  # Package.swift with the URL target), tags it, and publishes the draft. The asset exists before the tag does, so the URL in the
-  # tagged Package.swift is live when the tag appears. The commit and the tag are made through the API, so no git credential
-  # is stored.
+  # Uploads the asset to the draft release, makes the RELEASE COMMIT (parent: the released commit; it changes Package.swift
+  # to the URL target and Cargo.toml and Cargo.lock to the released version), tags it, and publishes the draft. The asset
+  # exists before the tag does, so the URL in the tagged Package.swift is live when the tag appears. The commit and the tag
+  # are made through the API (scripts/release/tag-release-commit.sh), so no git credential is stored.
   release-swift:
     needs: [publish, swift-package, nuget-pack]
     if: ${{ !cancelled() && needs.publish.outputs.created == 'true' && needs.swift-package.result == 'success' && needs.nuget-pack.result == 'success' }}
@@ -321,6 +321,11 @@ jobs:
       contents: write
       id-token: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: swift-package-${{ needs.publish.outputs.version }}
@@ -380,15 +385,8 @@ jobs:
           if [ "$tagged" = true ]; then
             echo "::notice::the tag $VERSION already exists (an earlier run made it); not making the release commit again."
           else
-            tree="$(gh api "repos/$REPO/git/commits/$SHA" --jq .tree.sha)"
-            new_tree="$(jq -n --arg base "$tree" --rawfile content swift-release/Package.swift \
-              '{base_tree: $base, tree: [{path: "Package.swift", mode: "100644", type: "blob", content: $content}]}' \
-              | gh api "repos/$REPO/git/trees" --input - --jq .sha)"
-            commit="$(jq -n --arg tree "$new_tree" --arg parent "$SHA" --arg message "Release $VERSION" \
-              '{message: $message, tree: $tree, parents: [$parent]}' \
-              | gh api "repos/$REPO/git/commits" --input - --jq .sha)"
-            gh api "repos/$REPO/git/refs" -f "ref=refs/tags/$VERSION" -f "sha=$commit" > /dev/null
-            echo "Release commit $commit (parent $SHA) tagged $VERSION"
+            cp swift-release/Package.swift Package.swift
+            scripts/release/tag-release-commit.sh "$VERSION" "$SHA" Package.swift Cargo.toml Cargo.lock
           fi
           gh release edit "$VERSION" --draft=false -R "$REPO"
 

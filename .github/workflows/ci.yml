@@ -352,6 +352,7 @@ jobs:
           scripts/release/tests/test-next-version.sh
           build/venv/bin/python -m unittest discover -s scripts/release/tests -p 'test_*.py'
           PYTHON="$PWD/build/venv/bin/python" scripts/release/tests/test-release-version-step.sh
+          PYTHON="$PWD/build/venv/bin/python" scripts/release/tests/test-tag-release-commit.sh
           # The steps of bump-dependencies.yml, run against the real bump-cargo-dependency.py and stub git and gh.
           PYTHON="$PWD/build/venv/bin/python" scripts/ci/tests/test-bump-workflow-step.sh
           # Includes test_bump_cargo_dependency.py (the Cargo.toml editor) and the contracts tests.

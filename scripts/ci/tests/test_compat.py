@@ -578,7 +578,7 @@ class ReleaseCommitBaseline(unittest.TestCase):
         c1 = repo.git('rev-parse', 'HEAD').strip()
         repo.git('checkout', '-q', '--detach', c1)
         repo.write('Package.swift', 'url\n')
-        repo.commit('release 2.1.0')
+        repo.commit('Release 2.1.0')
         repo.git('tag', '2.1.0')
         repo.git('checkout', '-q', 'main')
         repo.write('later.txt', 'x\n')
