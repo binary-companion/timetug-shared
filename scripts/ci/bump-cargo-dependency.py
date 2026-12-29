@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Moves the calendar-connectors git dependency of the Cargo workspace to a released tag.
-Usage: bump-cargo-dependency.py VERSION [--manifest Cargo.toml]    (Cargo.lock is the file next to it)
+Usage: bump-cargo-dependency.py VERSION [--manifest Cargo.toml] [--connector-manifest FILE]
+           (Cargo.lock is the file next to the manifest)
        bump-cargo-dependency.py --is-older OLD NEW      (exit 0 when OLD sorts below NEW, else 1)
 
 Rewrites the `rev = "..."` or `tag = "..."` of every `[workspace.dependencies]` line whose git URL is the
@@ -8,6 +9,11 @@ calendar-connectors repository to `tag = "VERSION"`, then runs `cargo update -p 
 Cargo.lock follows (the command is `cargo`, or $CARGO). Nothing but those values changes in the manifest. The lock
 is read again afterwards and must pin every connector crate at VERSION; if cargo fails or the lock does not say so,
 both files are restored.
+
+The connector crates pin their external dependencies exactly (`=X.Y.Z`), so a release that raised one cannot resolve
+against an older pin here. Every registry dependency named in both `[workspace.dependencies]` tables is therefore raised
+to the connector's exact version, from the Cargo.toml of the tag (a shallow clone with `git`, or $GIT;
+--connector-manifest reads a file instead). A pin is never lowered, and a differing pin that is not exact is refused.
 
 Refuses (exit 2, files untouched): a VERSION that is not X.Y.Z or X.Y.Z-alpha.N (each number at most 9 digits so a
 hostile tag cannot overflow anything downstream), a manifest without connector dependencies, a dependency that is
@@ -20,6 +26,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 NUMBER = r'(0|[1-9][0-9]{0,8})'
@@ -28,6 +35,10 @@ REPOSITORY = 'https://github.com/binary-companion/calendar-connectors'
 LINE = re.compile(r'^(?P<name>[A-Za-z0-9_-]+)(?P<space>\s*=\s*)\{(?P<body>[^{}\n]*)\}(?P<tail>\s*(?:#.*)?)$')
 GIT = re.compile(r'\bgit\s*=\s*"(?P<url>[^"]*)"')
 PIN = re.compile(r'\b(?P<key>rev|tag|branch)\s*=\s*"(?P<value>[^"]*)"')
+
+
+ENTRY = re.compile(r'^(?P<name>[A-Za-z0-9_-]+)\s*=\s*(?P<value>["{].*)$')
+EXACT = re.compile(rf'={NUMBER}\.{NUMBER}\.{NUMBER}')
 
 
 def fail(message):
@@ -59,6 +70,64 @@ def connector_lines(lines):
     return found
 
 
+def registry_pins(text, origin):
+    """{name: (line index, version requirement)} of the registry dependencies in [workspace.dependencies]."""
+    pins, section, seen = {}, None, False
+    for index, line in enumerate(text.splitlines()):
+        header = re.match(r'^\s*\[([^\]]+)\]\s*(?:#.*)?$', line)
+        if header:
+            section = header.group(1).strip()
+            seen = seen or section == 'workspace.dependencies'
+            if section.startswith('workspace.dependencies.'):
+                fail(f'{origin} declares [{section}] as a table; this needs a manual change')
+            continue
+        match = ENTRY.match(line) if section == 'workspace.dependencies' else None
+        if match is None:
+            continue
+        value = match.group('value')
+        if value.startswith('{'):
+            requirement = None if re.search(r'\b(git|path)\s*=', value) else re.search(r'\bversion\s*=\s*"([^"]*)"', value)
+        else:
+            requirement = re.match(r'"([^"]*)"', value)
+        if requirement:
+            pins[match.group('name')] = (index, requirement.group(1))
+    if not seen:
+        fail(f'cannot read the Cargo.toml {origin}: no [workspace.dependencies]')
+    return pins
+
+
+def connector_manifest(version, path):
+    """The text of the connector workspace manifest at tag `version`."""
+    try:
+        if path is not None:
+            return path.read_text(encoding='utf-8')
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run([os.environ.get('GIT', 'git'), 'clone', '--quiet', '--depth', '1', '--branch', version,
+                            REPOSITORY, directory], check=True)
+            return (Path(directory) / 'Cargo.toml').read_text(encoding='utf-8')
+    except (OSError, UnicodeDecodeError, subprocess.CalledProcessError) as problem:
+        fail(f'cannot read the Cargo.toml of calendar-connectors {version}: {problem}')
+
+
+def raised_pins(shared_text, connector_text, version):
+    """[(name, line index, old, new)] for the exact pins the connector release holds higher than this workspace."""
+    shared = registry_pins(shared_text, 'of this workspace')
+    connector = registry_pins(connector_text, f'of calendar-connectors {version}')
+    raised = []
+    for name, (index, mine) in shared.items():
+        if name not in connector or connector[name][1] == mine:
+            continue
+        theirs = connector[name][1]
+        old, new = EXACT.fullmatch(mine), EXACT.fullmatch(theirs)
+        if old is None or new is None:
+            fail(f'{name} is {mine!r} here and {theirs!r} in the connector, not both exact =X.Y.Z; '
+                 'this needs a manual change')
+        if tuple(map(int, new.groups())) < tuple(map(int, old.groups())):
+            fail(f'refusing to lower {name} from {mine[1:]} to {theirs[1:]}: the connector must catch up first')
+        raised.append((name, index, mine[1:], theirs[1:]))
+    return raised
+
+
 def load_lock_reader():
     path = Path(__file__).with_name('cargo-dependency-version.py')
     spec = importlib.util.spec_from_file_location('cargo_dependency_version', path)
@@ -73,13 +142,15 @@ def main(argv):
             if not VERSION.fullmatch(version):
                 fail(f'not X.Y.Z or X.Y.Z-alpha.N: {version!r}')
         return 0 if key(argv[1]) < key(argv[2]) else 1
-    usage = 'usage: bump-cargo-dependency.py VERSION [--manifest Cargo.toml]'
-    manifest, version = Path('Cargo.toml'), None
+    usage = 'usage: bump-cargo-dependency.py VERSION [--manifest Cargo.toml] [--connector-manifest FILE]'
+    manifest, version, connector = Path('Cargo.toml'), None, None
     args = list(argv)
     while args:
         arg = args.pop(0)
         if arg == '--manifest' and args:
             manifest = Path(args.pop(0))
+        elif arg == '--connector-manifest' and args:
+            connector = Path(args.pop(0))
         elif version is None and not arg.startswith('--'):
             version = arg
         else:
@@ -135,15 +206,20 @@ def main(argv):
         body = PIN.sub(f'tag = "{version}"', match.group('body'), count=1)
         newline = lines[index][len(lines[index].rstrip('\r\n')):]
         edited[index] = f'{match.group("name")}{match.group("space")}{{{body}}}{match.group("tail")}{newline}'
+    raised = raised_pins(original, connector_manifest(version, connector), version)
+    for _, index, old, new in raised:
+        edited[index] = edited[index].replace(f'"={old}"', f'"={new}"', 1)
     new_text = ''.join(edited)
     changed = [i for i, (a, b) in enumerate(zip(lines, edited)) if a != b]
-    if changed != [index for index, _ in found]:
-        fail('the edit would change more than the connector dependency lines; nothing was written')
+    if changed != sorted([index for index, _ in found] + [index for _, index, _, _ in raised]):
+        fail('the edit would change more than the connector and shared pin lines; nothing was written')
 
     cargo = os.environ.get('CARGO', 'cargo')
     command = [cargo, 'update', '--manifest-path', str(manifest)]
     for name in names:
         command += ['-p', name]
+    for name, _, old, _ in raised:
+        command += ['-p', f'{name}@{old}']  # the old version: a name alone is ambiguous when the lock has several
     manifest.write_bytes(new_text.encode('utf-8'))
     try:
         subprocess.run(command, check=True)
@@ -155,6 +231,8 @@ def main(argv):
         manifest.write_bytes(original.encode('utf-8'))
         lock.write_bytes(original_lock)
         fail(f'could not move calendar-connectors to {version}: {problem}; {manifest} and {lock} were restored')
+    for name, _, old, new in raised:
+        print(f'{name} {old} -> {new}')
     print(f'calendar-connectors pinned at {version}' + (f' (was {current})' if current else ' (was a revision)'))
     return 0
 
