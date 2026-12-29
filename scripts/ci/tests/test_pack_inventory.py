@@ -4,7 +4,8 @@
 Usage: test_pack_inventory.py PACKAGE.nupkg [--version X.Y.Z]
 
 The package must hold the managed wrapper, exactly one native file (TimeTugEngineC.dll, the Rust library with a
-static C runtime) per Windows architecture, the C header, THIRD-PARTY-NOTICES.md next to it and the golden fixtures; with --version its nuspec must carry exactly that version. Exits 1,
+static C runtime) per Windows architecture, the C header, THIRD-PARTY-NOTICES.md next to it, the golden fixtures,
+the licence, the NOTICE and the SBOM; with --version its nuspec must carry exactly that version. Exits 1,
 listing what is wrong, otherwise 0. release.yml (job nuget-pack) runs it on the produced package before the
 package is uploaded or pushed.
 
@@ -24,6 +25,8 @@ REQUIRED = [
     'contentFiles/any/any/include/timetug_engine.h',
     'contentFiles/any/any/include/THIRD-PARTY-NOTICES.md',
     'LICENSE',
+    'NOTICE',
+    'SBOM.cdx.json',
 ]
 FIXTURES = 'contentFiles/any/any/fixtures/'
 # Exactly these native files per architecture (phase 3 task 9): the engine library alone.

@@ -7,6 +7,8 @@ The platform-neutral logic of [TimeTug](https://github.com/binary-companion/time
 
 The [API reference](docs/api.md) covers the Rust crates, the engine and its JSON protocol, the C interface, and C# on Windows (with a complete example). See [the bindings guide](docs/bindings.md#the-swift-package-timetugkit) for the current Swift package. Build the Rust API docs with `cargo doc --no-deps --workspace --open`.
 
+Project policies and engineering records: [support](SUPPORT.md), [governance](GOVERNANCE.md), [security policy](SECURITY.md), [threat model](docs/threat-model.md), [security assessment](docs/security-assessment.md), [dependency management](docs/dependency-management.md), [vulnerability management](docs/vulnerability-management.md), [release verification](docs/release-verification.md), [secrets management](docs/secrets-management.md), [security advisories](docs/security-advisories.md), [VEX](docs/vex.md), [changelog](CHANGELOG.md) and [licensing](docs/licensing.md).
+
 ## Use
 
 - **Mac (Swift):** Add this repository as a SwiftPM dependency at a 2.x release tag and import `TimeTugKit` (macOS 14+, also iOS 17+). The [package manifest](Package.swift) exposes a Swift wrapper over UniFFI-generated bindings to the Rust engine. At release tags, it downloads the checksummed `TimeTugEngineFFI` XCFramework from the GitHub release. For a local checkout, build the XCFramework with [`scripts/dev/build-xcframework.sh`](scripts/dev/build-xcframework.sh).
@@ -30,4 +32,4 @@ The retired `1.x` branch never releases on a push. An emergency 1.x release requ
 
 ## License
 
-MIT with the Commons Clause (no selling the software). See [LICENSE](LICENSE). The Swift XCFramework and the Android bindings library link UniFFI (MPL-2.0); the third-party licences and notices are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), and [docs/licensing.md](docs/licensing.md) says what they require and where each requirement is met.
+Apache License 2.0. See [LICENSE](LICENSE). Redistributions must keep the attribution notice in [NOTICE](NOTICE). The Swift XCFramework and the Android bindings library link UniFFI (MPL-2.0); the third-party licences and notices are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), and [docs/licensing.md](docs/licensing.md) says what they require and where each requirement is met.

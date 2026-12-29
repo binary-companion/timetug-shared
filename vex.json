@@ -1,0 +1,25 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/binary-companion/timetug-shared/blob/main/vex.json",
+  "author": "Binary Companion LLC",
+  "timestamp": "2026-12-29T00:00:00Z",
+  "version": 1,
+  "tooling": "manual review",
+  "statements": [
+    {
+      "vulnerability": {
+        "@id": "https://osv.dev/vulnerability/RUSTSEC-2026-0374",
+        "name": "RUSTSEC-2026-0374",
+        "description": "basic-toml is unmaintained; the last release predates the repository archive."
+      },
+      "products": [
+        {
+          "@id": "pkg:github/binary-companion/timetug-shared"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "basic-toml 0.1.10 is a stale Cargo.lock entry and is not in the current dependency graph (cargo tree --locked --target all -i basic-toml finds no package). It is not compiled into any release artifact. The ignore is tracked in osv-scanner.toml and docs/vex.md."
+    }
+  ]
+}
