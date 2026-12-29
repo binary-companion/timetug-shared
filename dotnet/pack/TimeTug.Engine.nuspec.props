@@ -34,7 +34,7 @@
   <ItemGroup>
     <None Include="$(TimeTugRepositoryRoot)LICENSE" Pack="true" PackagePath="" Visible="false" />
     <None Include="$(TimeTugRepositoryRoot)NOTICE" Pack="true" PackagePath="" Visible="false" />
-    <None Include="$(TimeTugRepositoryRoot)build\sbom\TimeTug.Engine.cdx.json" Pack="true" PackagePath="" Visible="false" Condition="Exists('$(TimeTugRepositoryRoot)build\sbom\TimeTug.Engine.cdx.json')" />
+    <None Include="$(TimeTugRepositoryRoot)build\sbom\SBOM.cdx.json" Pack="true" PackagePath="" Visible="false" Condition="Exists('$(TimeTugRepositoryRoot)build\sbom\SBOM.cdx.json')" />
     <None Include="$(TimeTugRepositoryRoot)include\timetug_engine.h" Pack="true" PackagePath="contentFiles/any/any/include/"
           BuildAction="None" PackageCopyToOutput="false" Visible="false" />
     <None Include="$(TimeTugRepositoryRoot)THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="contentFiles/any/any/include/"
