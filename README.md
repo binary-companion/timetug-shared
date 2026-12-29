@@ -1,5 +1,8 @@
 # timetug-shared
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/binary-companion/timetug-shared/badge)](https://scorecard.dev/viewer/?uri=github.com/binary-companion/timetug-shared)
+[![OSPS Baseline](https://github.com/binary-companion/timetug-shared/actions/workflows/osps-baseline.yml/badge.svg?branch=main)](https://github.com/binary-companion/timetug-shared/actions/workflows/osps-baseline.yml)
+
 The platform-neutral logic of [TimeTug](https://github.com/binary-companion/timetug), as a Rust workspace on top of [calendar-connectors](https://github.com/binary-companion/calendar-connectors): the calendar store, duplicate resolution, takeover scheduling, agenda and widget snapshot (`timetug-core`, `timetug-bridge`), and the engine (`timetug-engine`, `timetug-engine-protocol`) behind a small C interface (`timetug-engine-c`, `include/timetug_engine.h`). It builds and is tested on macOS, Linux, Windows x64 and Windows ARM64.
 
 `main` is the current Rust 2.x release line. The Rust rewrite was developed on `v2` and became the stable line with `2.0.0`; see the [Rust port notes](docs/history/rust-port/README.md) for the migration history. The original Swift engine remains on the retired `1.x` branch. It is distinct from `TimeTugKit`, the Swift wrapper for the Rust engine.
