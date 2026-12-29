@@ -1,8 +1,9 @@
 # Releases timetug-shared. A push to main that isn't docs-only can publish the next X.Y.Z tag and a GitHub release.
-# The bump comes from the semver:* labels of the merged pull requests since the latest tag (patch
-# by default; the highest wins, so a replaced pending run cannot lose a major). Nothing is released
-# while the repository has no X.Y.Z tag (the first version is dispatched by hand), nor when the
-# pushed commit already carries one (a re-run).
+# The release carries the XCFramework, the NuGet package, CycloneDX SBOMs, a SHA-256 manifest and its Sigstore
+# keyless signature; docs/release-verification.md explains how to verify them. The bump comes from the semver:*
+# labels of the merged pull requests since the latest tag (patch by default; the highest wins, so a replaced
+# pending run cannot lose a major). Nothing is released while the repository has no X.Y.Z tag (the first version
+# is dispatched by hand), nor when the pushed commit already carries one (a re-run).
 #
 # Every release also builds the TimeTug.Engine NuGet package with the same version (nuget-version, nuget-native on
 # windows-latest and windows-11-arm, nuget-pack) and pushes it to nuget.org with trusted publishing (publish-nuget,
@@ -209,6 +210,33 @@ jobs:
           printf '%s\n\nBuilt and tested with calendar-connectors %s.\n' "$body" "$cc" > "$RUNNER_TEMP/notes.md"
           gh release edit "$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
 
+  # The SBOMs for the release. One CycloneDX workspace scan is attached under both asset names and copied into the NuGet
+  # package (nuget-pack). The pinned Syft image is run directly; the organisation limits third-party actions.
+  sbom:
+    needs: nuget-version
+    if: ${{ !cancelled() && needs.nuget-version.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Generate the SBOMs
+        run: |
+          set -euo pipefail
+          mkdir -p build/sbom
+          docker run --rm -v "$PWD:/src" -w /src \
+            anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03 \
+            dir:/src -o cyclonedx-json=/src/build/sbom/TimeTug.Engine.cdx.json
+          cp build/sbom/TimeTug.Engine.cdx.json build/sbom/TimeTugEngineFFI.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sbom
+          path: build/sbom/*.cdx.json
+          if-no-files-found: error
+          retention-days: 7
+
   # The Swift package: the XCFramework (macOS, iOS, iOS simulator) built with the version stamped in, zipped, its SwiftPM
   # checksum, and the release Package.swift (binary target rewritten to the asset URL). Built for every release and for a dry run
   # (the artifacts are the dry-run output); nothing is tagged or uploaded here.
@@ -238,7 +266,7 @@ jobs:
           asset="build/swift-release/TimeTugEngineFFI-$VERSION.xcframework.zip"
           (cd build && ditto -c -k --sequesterRsrc --keepParent TimeTugEngineFFI.xcframework "../$asset")
           # The notices travel with the library (docs/licensing.md): the zip must hold them, or the release stops.
-          for notice in THIRD-PARTY-NOTICES.md LICENSE; do
+          for notice in THIRD-PARTY-NOTICES.md LICENSE NOTICE; do
             unzip -l "$asset" | grep -q "TimeTugEngineFFI.xcframework/$notice\$" || { echo "::error::$asset does not contain $notice"; exit 1; }
           done
           checksum="$(swift package compute-checksum "$asset")"
@@ -261,17 +289,33 @@ jobs:
   # tagged Package.swift is live when the tag appears. The commit and the tag are made through the API, so no git credential
   # is stored.
   release-swift:
-    needs: [publish, swift-package]
-    if: ${{ !cancelled() && needs.publish.outputs.created == 'true' && needs.swift-package.result == 'success' }}
+    needs: [publish, swift-package, nuget-pack]
+    if: ${{ !cancelled() && needs.publish.outputs.created == 'true' && needs.swift-package.result == 'success' && needs.nuget-pack.result == 'success' }}
     runs-on: ubuntu-latest
     environment: publish
     permissions:
       contents: write
+      id-token: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: swift-package-${{ needs.publish.outputs.version }}
           path: swift-release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: TimeTug.Engine-${{ needs.publish.outputs.version }}
+          path: nuget-release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+          path: sbom-release
+      - name: Install cosign
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/cosign" https://github.com/sigstore/cosign/releases/download/v3.1.5/cosign-linux-amd64
+          echo "912502def4baf810eaf36b210a4f51e1da214f9f6d664e2a9a2154cfc67ee0d6  $RUNNER_TEMP/cosign" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/cosign"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Upload the asset, tag the release commit, publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -280,7 +324,25 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          gh release upload "$VERSION" "swift-release/TimeTugEngineFFI-$VERSION.xcframework.zip" --clobber -R "$REPO"
+          mkdir -p release-assets
+          cp "swift-release/TimeTugEngineFFI-$VERSION.xcframework.zip" release-assets/
+          cp "sbom-release/TimeTugEngineFFI.cdx.json" "release-assets/TimeTugEngineFFI-$VERSION.cdx.json"
+          cp "nuget-release/TimeTug.Engine.$VERSION.nupkg" release-assets/
+          cp "sbom-release/TimeTug.Engine.cdx.json" "release-assets/TimeTug.Engine-$VERSION.cdx.json"
+          (cd release-assets && sha256sum \
+            "TimeTugEngineFFI-$VERSION.xcframework.zip" \
+            "TimeTugEngineFFI-$VERSION.cdx.json" \
+            "TimeTug.Engine.$VERSION.nupkg" \
+            "TimeTug.Engine-$VERSION.cdx.json" > SHA256SUMS)
+          cosign sign-blob --yes --bundle release-assets/SHA256SUMS.sigstore.json release-assets/SHA256SUMS
+          gh release upload "$VERSION" \
+            "release-assets/TimeTugEngineFFI-$VERSION.xcframework.zip" \
+            "release-assets/TimeTugEngineFFI-$VERSION.cdx.json" \
+            "release-assets/TimeTug.Engine.$VERSION.nupkg" \
+            "release-assets/TimeTug.Engine-$VERSION.cdx.json" \
+            "release-assets/SHA256SUMS" \
+            "release-assets/SHA256SUMS.sigstore.json" \
+            --clobber -R "$REPO"
           if gh api "repos/$REPO/git/ref/tags/$VERSION" >/dev/null 2>&1; then
             echo "::notice::the tag $VERSION already exists (an earlier run made it); not making the release commit again."
           else
@@ -423,8 +485,8 @@ jobs:
   # One package with both native sets. Its C# tests run on a runner that builds nothing, so they also prove the
   # assembled x64 set is complete. The package is checked and measured, then uploaded whether or not it is pushed.
   nuget-pack:
-    needs: [nuget-version, nuget-native]
-    if: ${{ !cancelled() && needs.nuget-native.result == 'success' }}
+    needs: [nuget-version, nuget-native, sbom]
+    if: ${{ !cancelled() && needs.nuget-native.result == 'success' && needs.sbom.result == 'success' }}
     runs-on: windows-latest
     permissions:
       contents: read
@@ -443,6 +505,13 @@ jobs:
         with:
           name: native-win-arm64
           path: build/native/win-arm64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+          path: build/sbom
+      - name: Name the SBOM for the package
+        shell: pwsh
+        run: Copy-Item build/sbom/TimeTug.Engine.cdx.json build/sbom/SBOM.cdx.json
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 8.0.x

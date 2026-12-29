@@ -8,7 +8,9 @@ The platform-neutral logic of [TimeTug](https://github.com/binary-companion/time
 `main` is the current Rust 2.x release line. The Rust rewrite was developed on `v2` and became the stable line with `2.0.0`; see the [Rust port notes](docs/history/rust-port/README.md) for the migration history. The original Swift engine remains on the retired `1.x` branch. It is distinct from `TimeTugKit`, the Swift wrapper for the Rust engine.
 ## Documentation
 
-The [API reference](docs/api.md) covers the Rust crates, the engine and its JSON protocol, the C interface, and C# on Windows (with a complete example). See [the bindings guide](docs/bindings.md#the-swift-package-timetugkit) for the current Swift package. Build the Rust API docs with `cargo doc --no-deps --workspace --open`.
+The [architecture](docs/architecture.md) describes the components, actors, data flow and trust boundaries. The [API reference](docs/api.md) covers the Rust crates, the engine and its JSON protocol, the C interface, and C# on Windows (with a complete example). See [the bindings guide](docs/bindings.md#the-swift-package-timetugkit) for the current Swift package. Build the Rust API docs with `cargo doc --no-deps --workspace --open`.
+
+Project policies and engineering records: [architecture](docs/architecture.md), [support](SUPPORT.md), [governance](GOVERNANCE.md), [security policy](SECURITY.md), [threat model](docs/threat-model.md), [security assessment](docs/security-assessment.md), [dependency management](docs/dependency-management.md), [vulnerability management](docs/vulnerability-management.md), [release verification](docs/release-verification.md), [secrets management](docs/secrets-management.md), [security advisories](docs/security-advisories.md), [VEX](docs/vex.md), [changelog](CHANGELOG.md) and [licensing](docs/licensing.md).
 
 ## Use
 
@@ -33,4 +35,4 @@ The retired `1.x` branch never releases on a push. An emergency 1.x release requ
 
 ## License
 
-MIT with the Commons Clause (no selling the software). See [LICENSE](LICENSE). The Swift XCFramework and the Android bindings library link UniFFI (MPL-2.0); the third-party licences and notices are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), and [docs/licensing.md](docs/licensing.md) says what they require and where each requirement is met.
+Apache License 2.0. See [LICENSE](LICENSE). Redistributions must keep the attribution notice in [NOTICE](NOTICE). The Swift XCFramework and the Android bindings library link UniFFI (MPL-2.0); the third-party licences and notices are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), and [docs/licensing.md](docs/licensing.md) says what they require and where each requirement is met.

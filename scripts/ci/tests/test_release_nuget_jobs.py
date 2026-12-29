@@ -330,9 +330,9 @@ class ReleaseNugetJobsTests(unittest.TestCase):
                               "(github.event_name == 'workflow_dispatch' && !inputs.publish)) }}"),
             'swift-package': ('nuget-version', "${{ !cancelled() && needs.nuget-version.result == 'success' }}"),
             'nuget-native': ('nuget-version', "${{ !cancelled() && needs.nuget-version.result == 'success' }}"),
-            'nuget-pack': (['nuget-version', 'nuget-native'], "${{ !cancelled() && needs.nuget-native.result == 'success' }}"),
-            'release-swift': (['publish', 'swift-package'], "${{ !cancelled() && needs.publish.outputs.created == 'true' "
-                              "&& needs.swift-package.result == 'success' }}"),
+            'nuget-pack': (['nuget-version', 'nuget-native', 'sbom'], "${{ !cancelled() && needs.nuget-native.result == 'success' && needs.sbom.result == 'success' }}"),
+            'release-swift': (['publish', 'swift-package', 'nuget-pack'], "${{ !cancelled() && needs.publish.outputs.created == 'true' "
+                              "&& needs.swift-package.result == 'success' && needs.nuget-pack.result == 'success' }}"),
             'notify': (['publish', 'release-swift'], "needs.release-swift.result == 'success' "
                        "&& needs.publish.outputs.created == 'true' && needs.publish.outputs.prerelease != 'true'"),
             'publish-nuget': (['publish', 'nuget-version', 'nuget-pack', 'release-swift'],
@@ -378,7 +378,7 @@ class ReleaseNugetJobsTests(unittest.TestCase):
     def test_the_tag_is_made_on_a_release_commit_after_the_asset_and_before_publishing(self):
         job = self.jobs['release-swift']
         self.assertEqual(job['environment'], 'publish')
-        self.assertEqual(job['permissions'], {'contents': 'write'})
+        self.assertEqual(job['permissions'], {'contents': 'write', 'id-token': 'write'})
         script = step(job, 'Upload the asset, tag the release commit, publish the release')['run']
         order = [script.index(marker) for marker in ('gh release upload', 'git/commits', 'git/refs', 'release edit')]
         self.assertEqual(order, sorted(order), 'asset, then commit, then tag, then publish')

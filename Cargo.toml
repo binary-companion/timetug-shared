@@ -6,7 +6,7 @@ members = ["crates/*"]
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.99.1"
-license = "MIT"
+license = "Apache-2.0"
 repository = "https://github.com/binary-companion/timetug-shared"
 
 # Exact versions (conventions section 3), the same as calendar-connectors (newest release when phase 0 started,

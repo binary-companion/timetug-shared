@@ -12,6 +12,8 @@
       contentFiles/any/any/include/timetug_engine.h the C header
       contentFiles/any/any/include/THIRD-PARTY-NOTICES.md  the licences of the crates linked into the library
       contentFiles/any/any/fixtures/*.json          the golden fixtures of the contract
+      LICENSE, NOTICE                                this repository's licence and attribution notice
+      SBOM.cdx.json                                  the CycloneDX software bill of materials (release builds)
     The C runtime is linked statically (.cargo/config.toml), so nothing else is bundled or needed.
   -->
   <PropertyGroup>
@@ -31,6 +33,8 @@
 
   <ItemGroup>
     <None Include="$(TimeTugRepositoryRoot)LICENSE" Pack="true" PackagePath="" Visible="false" />
+    <None Include="$(TimeTugRepositoryRoot)NOTICE" Pack="true" PackagePath="" Visible="false" />
+    <None Include="$(TimeTugRepositoryRoot)build\sbom\SBOM.cdx.json" Pack="true" PackagePath="" Visible="false" Condition="Exists('$(TimeTugRepositoryRoot)build\sbom\SBOM.cdx.json')" />
     <None Include="$(TimeTugRepositoryRoot)include\timetug_engine.h" Pack="true" PackagePath="contentFiles/any/any/include/"
           BuildAction="None" PackageCopyToOutput="false" Visible="false" />
     <None Include="$(TimeTugRepositoryRoot)THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="contentFiles/any/any/include/"

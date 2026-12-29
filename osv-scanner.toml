@@ -1,0 +1,4 @@
+# Reviewed exceptions for OSV-Scanner. Every entry must have a matching statement in vex.json and docs/vex.md.
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0374"
+reason = "basic-toml 0.1.10 is a stale Cargo.lock entry and is not in the current dependency graph (cargo tree --locked --target all -i basic-toml finds no package). It is not built or shipped. Reviewed 2026-12-29."
