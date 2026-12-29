@@ -67,12 +67,22 @@ class Workspace:
         cargo.write_text(FAKE_CARGO)
         cargo.chmod(cargo.stat().st_mode | stat.S_IEXEC)
         self.cargo = cargo
+        self.connector = self.root / 'connector.toml'
+        self.connector.write_text('[workspace.dependencies]\n')
         self.original = (self.manifest.read_bytes(), self.lock.read_bytes())
 
     def run(self, *args, **env):
         environment = {**os.environ, 'CARGO': str(self.cargo), 'CARGO_LOG': str(self.log), **env}
-        return subprocess.run([sys.executable, str(SCRIPT), *args, '--manifest', str(self.manifest)],
+        return subprocess.run([sys.executable, str(SCRIPT), *args, '--manifest', str(self.manifest),
+                               '--connector-manifest', str(self.connector)],
                               capture_output=True, text=True, env=environment)
+
+    def pins(self, shared, connector):
+        """Adds `shared` lines to the manifest and lock entries, and writes the connector's lines."""
+        text = self.manifest.read_text().replace('[workspace.lints.rust]', shared + '\n[workspace.lints.rust]')
+        self.manifest.write_text(text)
+        self.connector.write_text('[workspace.dependencies]\n' + connector + '\n')
+        self.original = (self.manifest.read_bytes(), self.lock.read_bytes())
 
     def untouched(self):
         return (self.manifest.read_bytes(), self.lock.read_bytes()) == self.original
@@ -215,6 +225,73 @@ class BumpCargoDependencyTests(unittest.TestCase):
         data = w.manifest.read_bytes()
         self.assertEqual(data.count(b'\r\n'), data.count(b'\n'))
         self.assertIn(b'tag = "2.0.0" }\r\n', data)
+
+    def test_shared_exact_pins_follow_the_connector(self):
+        w = self.workspace('tag = "3.0.2"')
+        w.pins('tokio = { version = "=1.54.1", features = ["rt"] }\nquick-xml = "=0.42.0"',
+               'tokio = { version = "=1.55.0", features = ["sync"] }\nquick-xml = { version = "=0.43.0" }\n'
+               'serde = { version = "=1.0.229" }\nonly-there = "=9.9.9"')
+        result = w.run('3.0.5')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = w.manifest.read_text()
+        self.assertIn('tokio = { version = "=1.55.0", features = ["rt"] }', text)
+        self.assertIn('quick-xml = "=0.43.0"', text)
+        self.assertIn('serde = { version = "=1.0.229", default-features = false }', text)
+        self.assertNotIn('only-there', text)
+        self.assertEqual(w.cargo_calls(), [f'update --manifest-path {w.manifest} ' + ' '.join(f'-p {n}' for n in CRATES)
+                                           + ' -p tokio@1.54.1 -p quick-xml@0.42.0'])
+        self.assertIn('tokio 1.54.1 -> 1.55.0', result.stdout)
+
+    def test_a_pin_is_never_lowered_or_guessed(self):
+        for shared, connector, message in (
+                ('tokio = "=1.56.0"', 'tokio = "=1.55.0"', 'refusing to lower tokio'),
+                ('tokio = "1.54"', 'tokio = "=1.55.0"', 'exact'),
+                ('tokio = "=1.54.1"', 'tokio = "^1.55"', 'exact'),
+                ('[workspace.dependencies.tokio]\nversion = "=1.54.1"', 'tokio = "=1.55.0"', 'manual change')):
+            with self.subTest(shared=shared, connector=connector):
+                w = self.workspace('tag = "3.0.2"')
+                if shared.startswith('['):
+                    w.pins('', connector)
+                    w.manifest.write_text(w.manifest.read_text() + '\n' + shared + '\n')
+                    w.original = (w.manifest.read_bytes(), w.lock.read_bytes())
+                else:
+                    w.pins(shared, connector)
+                result = w.run('3.0.5')
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn(message, result.stderr)
+                self.assertTrue(w.untouched())
+                self.assertEqual(w.cargo_calls(), [])
+
+    def test_an_unreadable_connector_manifest_changes_nothing(self):
+        for content in (None, 'not = [toml'):
+            with self.subTest(content=content):
+                w = self.workspace('tag = "3.0.2"')
+                if content is None:
+                    w.connector.unlink()
+                else:
+                    w.connector.write_text(content)
+                result = w.run('3.0.5')
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('cannot read the Cargo.toml', result.stderr)
+                self.assertTrue(w.untouched())
+
+    def test_the_connector_manifest_is_cloned_at_the_tag(self):
+        w = self.workspace('tag = "3.0.2"')
+        git = w.root / 'fake-git'
+        git.write_text('#!/bin/sh\necho "$*" > "$CARGO_LOG.git"\nexit 128\n')
+        git.chmod(git.stat().st_mode | stat.S_IEXEC)
+        result = subprocess.run([sys.executable, str(SCRIPT), '3.0.5', '--manifest', str(w.manifest)],
+                                capture_output=True, text=True,
+                                env={**os.environ, 'GIT': str(git), 'CARGO': str(w.cargo), 'CARGO_LOG': str(w.log)})
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(f'clone --quiet --depth 1 --branch 3.0.5 {URL} ', Path(f'{w.log}.git').read_text())
+        self.assertTrue(w.untouched())
+
+    def test_a_cargo_failure_restores_raised_pins(self):
+        w = self.workspace('tag = "3.0.2"')
+        w.pins('tokio = "=1.54.1"', 'tokio = "=1.55.0"')
+        self.assertEqual(w.run('3.0.5', CARGO_FAIL='1').returncode, 2)
+        self.assertTrue(w.untouched())
 
     def test_usage(self):
         result = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)

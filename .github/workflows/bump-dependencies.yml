@@ -3,7 +3,9 @@
 # the workflow never merges anything: the owner merges. It applies no semver label, so merging it
 # releases a patch version. A newer bump closes the open bump pull requests for older versions.
 # The connector git dependency of Cargo.toml (and Cargo.lock) is edited by scripts/ci/bump-cargo-dependency.py,
-# which validates the version (X.Y.Z or X.Y.Z-alpha.N) and refuses a downgrade; CI builds and tests with it.
+# which validates the version (X.Y.Z or X.Y.Z-alpha.N) and refuses a downgrade; it also raises the exact external pins
+# both workspaces share to the release's. THIRD-PARTY-NOTICES.md is regenerated, and CI builds and tests with it all.
+# A failed run opens an issue (or comments on the open one) with GITHUB_TOKEN, not the bot app's token.
 # The pull request goes to the branch the workflow runs on (repository_dispatch always runs the default branch's copy
 # of this file, so a release bumps main; a workflow_dispatch on another branch bumps that branch).
 name: Bump dependencies
@@ -31,6 +33,7 @@ jobs:
     environment: bump
     permissions:
       contents: read
+      issues: write
     env:
       VERSION: ${{ github.event.client_payload.version || inputs.version }}
       BASE: ${{ github.ref_name }}
@@ -63,6 +66,12 @@ jobs:
           fi
           # The tag must exist: cargo fetches it, and a missing tag fails the script, which restores both files.
           python3 scripts/ci/bump-cargo-dependency.py "$VERSION"
+      - name: Regenerate the notices
+        run: |
+          set -euo pipefail
+          if git diff --quiet; then exit 0; fi
+          cargo fetch --locked
+          python3 scripts/dev/generate-third-party-notices.py
       - name: Open the pull request
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -85,7 +94,7 @@ jobs:
             fi
             # Build the body first so that a failure here cannot leave a pushed branch without a pull request.
             {
-              echo "Moves the pinned connector library to $VERSION in Cargo.toml and Cargo.lock. CI on this pull request proves the library still builds and passes its tests on every platform with it (cargo test --workspace --locked)."
+              echo "Moves the pinned connector library to $VERSION in Cargo.toml and Cargo.lock, with any shared exact pins the release raised and the third-party notices. CI on this pull request proves the library still builds and passes its tests on every platform with it (cargo test --workspace --locked)."
               echo
               echo "## Release notes"
               gh release view "$VERSION" --repo binary-companion/calendar-connectors --json body --jq .body \
@@ -122,3 +131,23 @@ jobs:
               || { echo "::warning::could not close #$old_number"; failed=1; }
           done <<< "$open_prs"
           exit "$failed"
+      - name: Report the failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # The version may be what failed the run: it is checked again before it reaches a title.
+          pattern='^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-alpha\.(0|[1-9][0-9]{0,8}))?$'
+          version="$VERSION"
+          if ! [[ "$version" =~ $pattern ]]; then version="(invalid version)"; fi
+          title="Bump to calendar-connectors $version failed"
+          number="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 200 --json number,title \
+            | jq -r --arg title "$title" 'map(select(.title == $title)) | .[0].number // empty')"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "It failed again: $RUN_URL"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" \
+              --body "The bump workflow failed, so no usable pull request was opened or updated: $RUN_URL"
+          fi

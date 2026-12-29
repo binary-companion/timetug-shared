@@ -18,9 +18,9 @@ mkdir -p "$T/bin"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # --- the shape of the workflow, then the two steps extracted ---
-"$PYTHON" - "$WORKFLOW" "$T/open.sh" "$T/move.sh" <<'PY'
+"$PYTHON" - "$WORKFLOW" "$T/open.sh" "$T/move.sh" "$T/notices.sh" "$T/report.sh" <<'PY'
 import re, sys, yaml
-workflow, open_target, move_target = sys.argv[1:]
+workflow, open_target, move_target, notices_target, report_target = sys.argv[1:]
 raw = open(workflow).read()
 document = yaml.safe_load(raw)
 def check(condition, message):
@@ -43,14 +43,15 @@ check(job.get('if') == "github.event_name == 'workflow_dispatch' || github.event
       "the job must run only for a manual dispatch or for client_payload.library == 'calendar-connectors'")
 check(job.get('environment') == 'bump', 'the job must use the bump environment (it holds the bot key)')
 check(job.get('runs-on') == 'ubuntu-latest', 'the job must run on ubuntu-latest')
-check(job.get('permissions') == {'contents': 'read'}, 'the job permissions must be exactly contents: read')
+check(job.get('permissions') == {'contents': 'read', 'issues': 'write'},
+      'the job permissions must be exactly contents: read and issues: write')
 check(job.get('env') == {'VERSION': '${{ github.event.client_payload.version || inputs.version }}',
                          'BASE': '${{ github.ref_name }}'},
       'the job env must be exactly VERSION from the payload or the input, and BASE (the branch the workflow runs on)')
 check('continue-on-error' not in job, 'the job must not set continue-on-error')
 steps = job['steps']
-check(len(steps) == 5, 'the job must have exactly five steps: token, checkout, toolchain, move, open')
-token, checkout, toolchain, move, open_pr = steps
+check(len(steps) == 7, 'the job must have exactly seven steps: token, checkout, toolchain, move, notices, open, report')
+token, checkout, toolchain, move, notices, open_pr, report = steps
 check(token.get('id') == 'app' and token.get('uses') == 'actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e',
       'the first step must be the token step (id app) pinned to the reviewed create-github-app-token SHA')
 check(token.get('with') == {'app-id': '${{ vars.BUMP_APP_ID }}',
@@ -67,12 +68,18 @@ check(checkout.get('with') == {'ref': '${{ github.ref_name }}', 'token': '${{ st
       'the checkout must be the branch the workflow runs on with the app token (so the push is made by the bot)')
 check(toolchain.get('run') == 'rustup show active-toolchain || rustup toolchain install',
       'the third step must install the pinned Rust toolchain (cargo update needs it)')
-check(move.get('name') == 'Move the pin' and open_pr.get('name') == 'Open the pull request',
-      'the last two steps must be "Move the pin" and "Open the pull request", in that order')
+check([step.get('name') for step in steps[3:]] ==
+      ['Move the pin', 'Regenerate the notices', 'Open the pull request', 'Report the failure'],
+      'the last four steps must be move, notices, open, report, in that order')
+check('env' not in notices and 'if' not in notices, 'the notices step must get no token and run whenever the pin moved')
+check(report.get('if') == 'failure()', 'the report step must run only on failure')
+check(report.get('env') == {'GH_TOKEN': '${{ github.token }}',
+                            'RUN_URL': '${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}'},
+      'the report step must use GITHUB_TOKEN (never the app token) and the run URL')
 check('env' not in move, 'the step "Move the pin" must not get the app token (it only edits files and runs cargo)')
 check(open_pr.get('env') == {'GH_TOKEN': '${{ steps.app.outputs.token }}'},
       "the step 'Open the pull request' env must be exactly GH_TOKEN (the app token)")
-for step in (move, open_pr):
+for step in (move, notices, open_pr, report):
     check('${{' not in step['run'], f"the step {step['name']!r} must not contain ${{{{ }}}} (values reach it through env)")
     check('continue-on-error' not in step, f"the step {step['name']!r} must not set continue-on-error")
     check(not re.search(r'gh\s+pr\s+merge|--auto\b|--admin\b|--label|--add-label|/merge\b|gh\s+workflow\s+run', step['run']),
@@ -85,6 +92,8 @@ for line in raw.splitlines():
 check('refs/pull' not in raw and 'pull_request' not in raw, 'the workflow must not mention pull_request triggers')
 open(open_target, 'w').write(open_pr['run'])
 open(move_target, 'w').write(move['run'])
+open(notices_target, 'w').write(notices['run'])
+open(report_target, 'w').write(report['run'])
 PY
 
 # --- stubs ---
@@ -92,6 +101,7 @@ cat > "$T/bin/git" <<'SCRIPT'
 #!/usr/bin/env bash
 echo "git $*" >> "$CALLS"
 case "$1" in
+  clone) for last; do :; done; cp "$CONNECTOR_MANIFEST" "$last/Cargo.toml";;
   diff) [ "${DIFF_CLEAN:-0}" = 1 ] && exit 0 || exit 1;;
   ls-remote) [ "${BRANCH_EXISTS:-0}" = 1 ] && exit 0 || exit 2;;
 esac
@@ -115,6 +125,8 @@ case "$1 $2" in
     # explicit --state open is what the workflow must ask for, so a lookup without it is an error here.
     [ "$state" = open ] || { echo "stub gh: pr list without --state open" >&2; exit 98; }
     jq -c --arg head "$head" 'map(select($head == "" or .headRefName == $head))' "$PRS" | jq -r "$expr";;
+  "issue list") cat "$ISSUES";;
+  "issue create"|"issue comment") ;;
   "pr create")
     args=("$@")
     for ((i = 0; i < ${#args[@]}; i++)); do
@@ -178,9 +190,10 @@ fresh_tree() {
 move() {
   : > "$T/calls"
   STATUS=0
-  (cd "$T/move" && CALLS="$T/calls" VERSION="$1" PATH="$T/bin:$PATH" bash "$T/move.sh") > "$T/move.out" 2>&1 || STATUS=$?
+  (cd "$T/move" && CALLS="$T/calls" CONNECTOR_MANIFEST="$T/connector.toml" VERSION="$1" PATH="$T/bin:$PATH" bash "$T/move.sh") > "$T/move.out" 2>&1 || STATUS=$?
   no_forbidden_calls
 }
+printf '[workspace.dependencies]\n' > "$T/connector.toml"
 locked_tags() { grep -o 'calendar-connectors?tag=[^#"]*' "$T/move/Cargo.lock" | sort -u | tr '\n' ' ' | sed 's/ $//'; }
 untouched() { cmp -s "$T/move/Cargo.toml" "$T/move.toml.original" && cmp -s "$T/move/Cargo.lock" "$T/move.lock.original"; }
 
@@ -231,6 +244,46 @@ move 2.0.0-alpha.9
 [ "$STATUS" = 0 ] && [ "$(locked_tags)" = 'calendar-connectors?tag=2.0.0-alpha.9' ] || fail "a later prerelease failed: $(cat "$T/move.out")"
 move 2.0.0
 [ "$STATUS" = 0 ] && [ "$(locked_tags)" = 'calendar-connectors?tag=2.0.0' ] || fail "the release after its prereleases failed: $(cat "$T/move.out")"
+
+# A release that raised a shared exact pin: the manifest follows and cargo is told which locked version to move.
+fresh_tree
+pinned="$(grep '^tokio = ' "$T/move/Cargo.toml" | grep -o 'version = "=[^"]*"' | cut -d'"' -f2)"
+printf '[workspace.dependencies]\ntokio = { version = "=99.0.0" }\n' > "$T/connector.toml"
+move "$NEXT"
+[ "$STATUS" = 0 ] || fail "raising a shared pin failed: $(cat "$T/move.out")"
+grep -q '^tokio = { version = "=99.0.0"' "$T/move/Cargo.toml" || fail 'the shared tokio pin was not raised'
+grep -q -- "-p tokio@${pinned#=}" "$T/calls" || fail 'cargo was not asked to update the raised tokio'
+grep -q "clone --quiet --depth 1 --branch $NEXT " "$T/calls" || fail 'the connector manifest was not cloned at the tag'
+printf '[workspace.dependencies]\n' > "$T/connector.toml"
+
+# --- the "Regenerate the notices" step: nothing to do on a clean tree, otherwise fetch then generate ---
+cat > "$T/bin/python3" <<'SCRIPT'
+#!/usr/bin/env bash
+echo "python3 $*" >> "$CALLS"
+SCRIPT
+chmod +x "$T/bin/python3"
+notices() { : > "$T/calls"; (cd "$T/move" && CALLS="$T/calls" PATH="$T/bin:$PATH" bash "$T/notices.sh"); }
+DIFF_CLEAN=1 notices
+grep -Eq '^(cargo|python3)' "$T/calls" && fail 'a clean tree regenerated the notices'
+notices
+[ "$(grep -v '^git ' "$T/calls" | tr '\n' ' ')" = 'cargo fetch --locked python3 scripts/dev/generate-third-party-notices.py ' ] ||
+  fail "the notices step ran: $(cat "$T/calls")"
+rm "$T/bin/python3"
+
+# --- the "Report the failure" step: one issue per version, then comments ---
+report() {
+  : > "$T/calls"
+  CALLS="$T/calls" ISSUES="$T/issues.json" VERSION="$1" RUN_URL=https://example.invalid/run GITHUB_REPOSITORY=o/r \
+    PATH="$T/bin:$PATH" bash "$T/report.sh" > "$T/out" 2>&1 || fail "the report step failed: $(cat "$T/out")"
+  no_forbidden_calls
+}
+echo '[]' > "$T/issues.json"; report 3.0.5
+grep -q -- 'gh issue create --repo o/r --title Bump to calendar-connectors 3.0.5 failed' "$T/calls" || fail 'no issue was opened'
+echo '[{"number":7,"title":"Bump to calendar-connectors 3.0.5 failed"}]' > "$T/issues.json"; report 3.0.5
+grep -q -- 'gh issue comment 7 ' "$T/calls" || fail 'the open issue got no comment'
+grep -q 'gh issue create' "$T/calls" && fail 'a second issue was opened'
+echo '[]' > "$T/issues.json"; report '$(touch /tmp/x) @someone'
+grep -q -- '--title Bump to calendar-connectors (invalid version) failed' "$T/calls" || fail 'a hostile version reached the title'
 
 # --- the "Open the pull request" step against stub git and gh ---
 pr() { printf '{"number":%s,"headRefName":"%s","isCrossRepository":%s}' "$1" "$2" "${3:-false}"; }
