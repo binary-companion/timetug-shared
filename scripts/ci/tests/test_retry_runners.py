@@ -24,7 +24,7 @@ def run(run_id, number, sha, conclusion):
 THIS = run(100, 10, "aaa", "failure")
 
 
-def newer(*others):
+def newer(*others, per_commit=""):
     """How many runs stop the retry of THIS. The API lists THIS somewhere among them, in no order we rely on."""
     counts = []
     for listed in ([*others, THIS], [THIS, *others]):
@@ -34,7 +34,7 @@ def newer(*others):
             capture_output=True,
             text=True,
             check=True,
-            env={**os.environ, "RUN_ID": "100", "RUN_NUMBER": "10", "HEAD_SHA": "aaa"},
+            env={**os.environ, "RUN_ID": "100", "RUN_NUMBER": "10", "HEAD_SHA": "aaa", "PER_COMMIT": per_commit},
         )
         counts.append(int(done.stdout))
     assert counts[0] == counts[1], counts
@@ -55,6 +55,19 @@ class NewerRunTests(unittest.TestCase):
 
     def test_a_run_of_an_earlier_commit_is_ignored(self):
         self.assertEqual(newer(run(99, 9, "zzz", "success")), 0)
+
+    def test_ci_of_a_push_is_retried_although_a_later_commit_ran(self):
+        # Each push has its own concurrency group, and the release of this commit waits for these jobs.
+        for conclusion in (None, "success", "failure", "cancelled"):
+            self.assertEqual(newer(run(101, 11, "bbb", conclusion), per_commit="true"), 0, conclusion)
+        self.assertEqual(newer(run(101, 11, "aaa", None), per_commit="true"), 1)
+
+    def test_only_ci_runs_of_a_push_have_their_own_group(self):
+        env = yaml.safe_load(WORKFLOW.read_text())["jobs"]["retry"]["env"]
+        self.assertEqual(
+            env["PER_COMMIT"],
+            "${{ github.event.workflow_run.name == 'CI' && github.event.workflow_run.event == 'push' }}",
+        )
 
     def test_skipped_runs_never_count(self):
         self.assertEqual(newer(run(101, 11, "bbb", "skipped")), 0)

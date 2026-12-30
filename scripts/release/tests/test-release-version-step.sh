@@ -363,4 +363,21 @@ git -C "$R" merge -q --no-ff -m "merge v2" v2 || fail "cutover: the second merge
 run_step ""
 check "cutover merge without a label" 0 "version=1.8.5" "$(git -C "$R" rev-list --count 1.8.4..HEAD)"
 
+
+# 11. A failed run rerun after a later commit was released: its old history does not show that release, so without a
+# check it computes the same version again and builds old code under it. Nothing is released.
+new_repo; tag 1.0.0; commit one; old="$(git -C "$R" rev-parse HEAD)"; commit two; tag 1.0.1
+git -C "$R" checkout -q "$old"; run_step ""
+check "rerun older than a release" 0 "version=" 0
+grep -q '^::notice::1.0.1 ' "$STUB/stdout" || fail "rerun older than a release: the notice does not name 1.0.1"
+# ...also when the later release is tagged on its release commit,
+new_repo; tag 1.0.0; commit one; old="$(git -C "$R" rev-parse HEAD)"; commit two
+git -C "$R" checkout -q --detach; echo url > "$R/Package.swift"; git -C "$R" add Package.swift
+git -C "$R" commit -qm 'Release 1.0.1'; tag 1.0.1; git -C "$R" checkout -q "$old"; run_step ""
+check "rerun older than a release commit" 0 "version=" 0
+# ...and when the old run was a dispatch with a version.
+new_repo; tag 1.0.0; commit one; old="$(git -C "$R" rev-parse HEAD)"; commit two; tag 1.0.2
+git -C "$R" checkout -q "$old"; run_step "1.0.1"
+check "rerun of an override older than a release" 0 "version=" 0
+
 echo PASS

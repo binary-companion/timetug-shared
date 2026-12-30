@@ -90,6 +90,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: publish
     permissions:
+      actions: read
       contents: write
       pull-requests: read
     outputs:
@@ -138,6 +139,14 @@ jobs:
             echo "Releasing the prerelease $version from $SHA (latest stable: ${latest:-none})"
             exit 0
           fi
+          # An old run rerun after a later commit was released: that release is not in this commit's history, so the
+          # version computed here could be the one it already has, with older code. Its release contains this commit.
+          later="$(scripts/release/release-tags.py containing --sha "$SHA")"
+          if [ -n "$later" ]; then
+            echo "::notice::$later was released from a later commit that contains this one; nothing to release."
+            echo "version=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ -z "$OVERRIDE" ]; then
             tagged="$(scripts/release/release-tags.py at --sha "$SHA")"
             if [ -n "$tagged" ]; then
@@ -168,6 +177,15 @@ jobs:
                echo "version=" >> "$GITHUB_OUTPUT" ;;
             *) exit "$status" ;;
           esac
+      # CI runs beside this workflow, not before it. Nothing is drafted, built or tagged until every platform job passed for
+      # this commit. A v2 prerelease is not gated: CI has no push run on main for it.
+      - name: Wait for the platform CI jobs
+        if: steps.version.outputs.version != '' && steps.version.outputs.prerelease != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: scripts/release/wait-for-platform-ci.py
       # The release is created as a DRAFT: the XCFramework asset must exist before the tag does (the tagged Package.swift
       # points at it), and the tag is made by `release-swift` on a release commit. A manual re-run of an existing version finds
       # its release already published: that is not a failure, and it must not edit the notes or tell the dependents a second
@@ -183,6 +201,12 @@ jobs:
         run: |
           if state="$(gh release view "$VERSION" --json isDraft --jq .isDraft 2>/dev/null)"; then
             if [ "$state" = true ]; then
+              # A draft made for a later commit is that commit's release: an older run must not fill it.
+              target="$(gh release view "$VERSION" --json targetCommitish --jq .targetCommitish)"
+              if [ "$target" != "$SHA" ] && git merge-base --is-ancestor "$SHA" "$target" 2>/dev/null; then
+                echo "::error::the draft release $VERSION belongs to the later commit $target; rerun that commit's release"
+                exit 1
+              fi
               echo "::notice::A draft release $VERSION exists from an earlier run; finishing it."
               echo "created=true" >> "$GITHUB_OUTPUT"
             else
@@ -324,6 +348,16 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          # A late rerun must not replace the assets of a version another commit has released meanwhile.
+          tagged=false
+          if gh api "repos/$REPO/git/ref/tags/$VERSION" >/dev/null 2>&1; then
+            tagged=true
+            released="$(gh api "repos/$REPO/commits/$VERSION" --jq '"\(.sha) \(.parents[0].sha)"')"
+            case " $released " in
+              *" $SHA "*) ;;
+              *) echo "::error::the tag $VERSION belongs to another commit; not replacing its assets"; exit 1 ;;
+            esac
+          fi
           mkdir -p release-assets
           cp "swift-release/TimeTugEngineFFI-$VERSION.xcframework.zip" release-assets/
           cp "sbom-release/TimeTugEngineFFI.cdx.json" "release-assets/TimeTugEngineFFI-$VERSION.cdx.json"
@@ -343,7 +377,7 @@ jobs:
             "release-assets/SHA256SUMS" \
             "release-assets/SHA256SUMS.sigstore.json" \
             --clobber -R "$REPO"
-          if gh api "repos/$REPO/git/ref/tags/$VERSION" >/dev/null 2>&1; then
+          if [ "$tagged" = true ]; then
             echo "::notice::the tag $VERSION already exists (an earlier run made it); not making the release commit again."
           else
             tree="$(gh api "repos/$REPO/git/commits/$SHA" --jq .tree.sha)"
@@ -396,7 +430,8 @@ jobs:
   # The package version: the released tag, or for a dry run the version input or 0.0.0-dryrun.<run number>.
   nuget-version:
     needs: publish
-    if: ${{ !cancelled() && (needs.publish.outputs.version != '' || (github.event_name == 'workflow_dispatch' && !inputs.publish)) }}
+    # A publish job that failed or was cancelled still has its version output, so the builds also need its success.
+    if: ${{ !cancelled() && ((needs.publish.result == 'success' && needs.publish.outputs.version != '') || (github.event_name == 'workflow_dispatch' && !inputs.publish)) }}
     runs-on: ubuntu-latest
     permissions: {}
     outputs:

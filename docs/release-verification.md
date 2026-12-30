@@ -81,6 +81,6 @@ maintainer Scott O'Bryan (Binary Companion LLC). The release notes record the
 ## Release workflow identity
 
 The release job is defined in `.github/workflows/release.yml` (`release-swift`).
-It runs only on the default branch after the required CI checks pass, uploads
+It runs only on the default branch, waits for the platform CI jobs of the released commit to pass, uploads
 the assets and signed manifest to the draft release, creates the release commit
 and tag, and then publishes the release. Tags are immutable.
