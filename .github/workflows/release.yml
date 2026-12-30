@@ -90,6 +90,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: publish
     permissions:
+      actions: read
       contents: write
       pull-requests: read
     outputs:
@@ -168,6 +169,15 @@ jobs:
                echo "version=" >> "$GITHUB_OUTPUT" ;;
             *) exit "$status" ;;
           esac
+      # CI runs beside this workflow, not before it. Nothing is drafted, built or tagged until every platform job passed for
+      # this commit. A v2 prerelease is not gated: CI has no push run on main for it.
+      - name: Wait for the platform CI jobs
+        if: steps.version.outputs.version != '' && steps.version.outputs.prerelease != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: scripts/release/wait-for-platform-ci.py
       # The release is created as a DRAFT: the XCFramework asset must exist before the tag does (the tagged Package.swift
       # points at it), and the tag is made by `release-swift` on a release commit. A manual re-run of an existing version finds
       # its release already published: that is not a failure, and it must not edit the notes or tell the dependents a second
@@ -396,7 +406,7 @@ jobs:
   # The package version: the released tag, or for a dry run the version input or 0.0.0-dryrun.<run number>.
   nuget-version:
     needs: publish
-    if: ${{ !cancelled() && (needs.publish.outputs.version != '' || (github.event_name == 'workflow_dispatch' && !inputs.publish)) }}
+    if: ${{ !cancelled() && needs.publish.result != 'failure' && (needs.publish.outputs.version != '' || (github.event_name == 'workflow_dispatch' && !inputs.publish)) }}
     runs-on: ubuntu-latest
     permissions: {}
     outputs:

@@ -326,7 +326,8 @@ class ReleaseNugetJobsTests(unittest.TestCase):
         # Dry runs have no publish outputs; the dispatch-only alternative starts both builds.
         # A docs push has no publish outputs either, but cannot take that alternative.
         gates = {
-            'nuget-version': ('publish', "${{ !cancelled() && (needs.publish.outputs.version != '' || "
+            'nuget-version': ('publish', "${{ !cancelled() && needs.publish.result != 'failure' && "
+                              "(needs.publish.outputs.version != '' || "
                               "(github.event_name == 'workflow_dispatch' && !inputs.publish)) }}"),
             'swift-package': ('nuget-version', "${{ !cancelled() && needs.nuget-version.result == 'success' }}"),
             'nuget-native': ('nuget-version', "${{ !cancelled() && needs.nuget-version.result == 'success' }}"),
@@ -343,6 +344,23 @@ class ReleaseNugetJobsTests(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertEqual(self.jobs[name]['needs'], needs)
                 self.assertEqual(' '.join(self.jobs[name]['if'].split()), condition)
+
+    def test_nothing_is_drafted_or_built_until_platform_ci_passed(self):
+        job = self.jobs['publish']
+        names = [s.get('name') for s in job['steps']]
+        self.assertLess(names.index('Compute the version'), names.index('Wait for the platform CI jobs'))
+        self.assertLess(names.index('Wait for the platform CI jobs'), names.index('Create the draft release'))
+        waiting = step(job, 'Wait for the platform CI jobs')
+        self.assertEqual(waiting['run'], 'scripts/release/wait-for-platform-ci.py')
+        # A v2 prerelease has no push run of CI on main to wait for.
+        self.assertEqual(waiting['if'], "steps.version.outputs.version != '' && steps.version.outputs.prerelease != 'true'")
+        self.assertNotIn('continue-on-error', waiting)
+        self.assertEqual(job['permissions']['actions'], 'read')
+
+    def test_a_later_push_to_main_does_not_cancel_the_ci_run_a_release_waits_for(self):
+        ci = yaml.safe_load((ROOT / '.github' / 'workflows' / 'ci.yml').read_text(encoding='utf-8'))
+        self.assertEqual(ci['concurrency']['group'], "ci-${{ github.event_name == 'push' && github.sha || github.ref }}")
+        self.assertIs(ci['concurrency']['cancel-in-progress'], True, 'a newer run of a pull request still replaces the old one')
 
     def test_an_existing_release_is_not_created_again_or_announced_twice(self):
         job = self.jobs['publish']
