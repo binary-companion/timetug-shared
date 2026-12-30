@@ -8992,7 +8992,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## quick-xml 0.42.0
+## quick-xml 0.43.0
 
 License: MIT
 
@@ -13279,7 +13279,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ```
 
-## tokio 1.54.1
+## tokio 1.55.0
 
 License: MIT
 
