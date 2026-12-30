@@ -343,7 +343,7 @@ called 'gh pr create --base v2 --head bump/calendar-connectors-1.0.3' || fail 'p
 called 'Superseded by #99' || fail 'close did not name the new pull request #99'
 # What the pull request carries: branch, commit, bot identity, title, release notes; no label, no reviewer.
 called 'git switch -c bump/calendar-connectors-1.0.3' || fail 'the branch was not created from the working tree'
-called 'git commit -am Bump calendar-connectors to 1.0.3' || fail 'the commit message is not "Bump calendar-connectors to 1.0.3"'
+called 'git commit --signoff -am Bump calendar-connectors to 1.0.3' || fail 'the commit is not signed off as "Bump calendar-connectors to 1.0.3"'
 called 'git config user.name timetug-bot\[bot\]' || fail 'the commit author name is not the bot'
 called 'git config user.email 342080999+timetug-bot\[bot\]@users.noreply.github.com' || fail 'the commit author email is not the bot'
 [ "$(cat "$T/created.title")" = 'Bump calendar-connectors to 1.0.3' ] || fail "the title is '$(cat "$T/created.title")'"

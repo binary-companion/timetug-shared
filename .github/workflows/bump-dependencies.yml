@@ -106,7 +106,7 @@ jobs:
               git config user.name "timetug-bot[bot]"
               git config user.email "342080999+timetug-bot[bot]@users.noreply.github.com"
               git switch -c "$branch"
-              git commit -am "Bump calendar-connectors to $VERSION"
+              git commit --signoff -am "Bump calendar-connectors to $VERSION"  # the DCO check is required
               git push origin "$branch"
             fi
             url="$(gh pr create --base "$BASE" --head "$branch" \
