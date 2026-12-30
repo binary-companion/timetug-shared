@@ -326,8 +326,8 @@ class ReleaseNugetJobsTests(unittest.TestCase):
         # Dry runs have no publish outputs; the dispatch-only alternative starts both builds.
         # A docs push has no publish outputs either, but cannot take that alternative.
         gates = {
-            'nuget-version': ('publish', "${{ !cancelled() && needs.publish.result != 'failure' && "
-                              "(needs.publish.outputs.version != '' || "
+            'nuget-version': ('publish', "${{ !cancelled() && ("
+                              "(needs.publish.result == 'success' && needs.publish.outputs.version != '') || "
                               "(github.event_name == 'workflow_dispatch' && !inputs.publish)) }}"),
             'swift-package': ('nuget-version', "${{ !cancelled() && needs.nuget-version.result == 'success' }}"),
             'nuget-native': ('nuget-version', "${{ !cancelled() && needs.nuget-version.result == 'success' }}"),
@@ -392,6 +392,51 @@ class ReleaseNugetJobsTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(outputs, {'created': 'true'})
             self.assertNotIn('release create', calls.read_text())
+
+    def test_a_draft_of_a_later_commit_is_not_taken_over_by_an_older_run(self):
+        script = step(self.jobs['publish'], 'Create the draft release')['run']
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = {**os.environ, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull}
+
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=root, text=True, env=env).strip()
+
+            git('init', '--quiet')
+            commits = []
+            for message in ('older', 'newer'):
+                git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '--quiet', '--allow-empty', '-m', message)
+                commits.append(git('rev-parse', 'HEAD'))
+            older, newer = commits
+            fake = root / 'gh'
+            fake.write_text('#!/bin/bash\ncase "$*" in\n  *isDraft*) echo true ;;\n  *targetCommitish*) echo "$TARGET" ;;\nesac\n')
+            fake.chmod(0o755)
+            for sha, target, allowed in ((older, newer, False), (newer, older, True), (newer, newer, True)):
+                with self.subTest(sha=sha, target=target):
+                    result, outputs = run_step(script, {'PATH': f'{directory}:{os.environ["PATH"]}', 'VERSION': '1.2.3',
+                                                        'SHA': sha, 'TARGET': target, 'IS_PRERELEASE': ''}, cwd=root)
+                    self.assertEqual(result.returncode == 0, allowed, result.stdout + result.stderr)
+                    self.assertEqual(outputs, {'created': 'true'} if allowed else {})
+
+    def test_assets_are_not_replaced_when_the_tag_belongs_to_another_commit(self):
+        script = step(self.jobs['release-swift'], 'Upload the asset, tag the release commit, publish the release')['run']
+        for tagged, parent, allowed in (('release', 'this', True), ('this', 'before', True), ('release', 'other', False)):
+            with self.subTest(tagged=tagged, parent=parent), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                for path in ('swift-release/TimeTugEngineFFI-1.2.3.xcframework.zip', 'sbom-release/TimeTugEngineFFI.cdx.json',
+                             'sbom-release/TimeTug.Engine.cdx.json', 'nuget-release/TimeTug.Engine.1.2.3.nupkg'):
+                    (root / path).parent.mkdir(exist_ok=True)
+                    (root / path).write_text('x')
+                calls = root / 'calls'
+                stubs = {'gh': f'#!/bin/bash\necho "$@" >> {calls}\ncase "$*" in *"/commits/1.2.3 "*) echo "{tagged} {parent}" ;; esac\n',
+                         'cosign': '#!/bin/bash\n', 'sha256sum': '#!/bin/bash\n'}
+                for name, text in stubs.items():
+                    (root / name).write_text(text)
+                    (root / name).chmod(0o755)
+                result, _ = run_step(script, {'PATH': f'{directory}:{os.environ["PATH"]}', 'VERSION': '1.2.3', 'SHA': 'this',
+                                              'REPO': 'o/r'}, cwd=root)
+                self.assertEqual(result.returncode == 0, allowed, result.stdout + result.stderr)
+                self.assertEqual('release upload' in calls.read_text(), allowed)
 
     def test_the_tag_is_made_on_a_release_commit_after_the_asset_and_before_publishing(self):
         job = self.jobs['release-swift']
