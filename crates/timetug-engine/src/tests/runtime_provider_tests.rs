@@ -1008,6 +1008,23 @@ async fn stop_makes_a_pending_purge_durable_when_the_disk_has_recovered() {
     assert!(restart_calls_the_fresh_provider(&h).await);
 }
 
+/// A second Stop keeps the outcome frozen by the first, so a durable purge is not reported pending again.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_repeated_stop_keeps_the_first_durable_outcome() {
+    let (h, _) = with_persisted_verdict().await;
+    h.engine.send(EngineCommand::Stop).await;
+    assert_eq!(
+        h.engine.flush_runtime_provider_purge().unwrap(),
+        RuntimeProviderChange::Durable
+    );
+    h.engine.send(EngineCommand::Stop).await;
+    assert_eq!(
+        h.engine.flush_runtime_provider_purge().unwrap(),
+        RuntimeProviderChange::Durable,
+        "a repeated Stop keeps the first outcome"
+    );
+}
+
 /// After Stop a removal or replacement is refused with no change at all.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn removal_and_replacement_after_stop_are_refused_without_effect() {
