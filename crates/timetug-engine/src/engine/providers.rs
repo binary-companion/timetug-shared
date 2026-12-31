@@ -87,7 +87,7 @@ impl Engine {
             return Err(RuntimeProviderError::Stopped);
         }
         let changed = registry.replace(provider, callback)?;
-        Ok(self.finish_purge(&mut inner, registry, &id, changed))
+        Ok(self.finish_purge(&mut inner, &id, changed))
     }
 
     /// Removes a provider instance; a selection of it is cleared. The returned `RuntimeProviderChange` says whether the
@@ -103,7 +103,7 @@ impl Engine {
             return Err(RuntimeProviderError::Stopped);
         }
         let changed = registry.remove(provider_id)?;
-        Ok(self.finish_purge(&mut inner, registry, provider_id, changed))
+        Ok(self.finish_purge(&mut inner, provider_id, changed))
     }
 
     /// Retries the write of the purged state and reports what the disk holds now: `Durable` only when the persisted
@@ -113,12 +113,14 @@ impl Engine {
     pub fn flush_runtime_provider_purge(
         &self,
     ) -> Result<RuntimeProviderChange, RuntimeProviderError> {
-        let registry = self.registry()?;
+        let _registry = self.registry()?;
         let mut inner = self.lock();
-        let caught_up = if inner.started {
+        let caught_up = if inner.stopped {
+            inner.stopped_dedup_caught_up.unwrap_or(false)
+        } else if inner.started {
             self.persist_dedup(&mut inner)
         } else {
-            registry.forgotten().is_empty()
+            inner.dedup_purge_providers.is_empty() && !inner.dedup_clear_pending
         };
         Ok(Self::change(caught_up))
     }
@@ -168,44 +170,31 @@ impl Engine {
     }
 
     /// The rest of a removal or replacement, under the engine lock the caller took before changing the registry (so
-    /// `Stop` cannot slip in between): purge, then re-resolve. Returns what the disk holds.
+    /// `Stop` cannot slip in between): retain the exact provider id, purge live verdicts, then re-resolve. Returns
+    /// what the disk holds.
     fn finish_purge(
         &self,
         inner: &mut EngineInner,
-        registry: &ProviderRegistry,
         provider_id: &str,
         changed: bool,
     ) -> RuntimeProviderChange {
-        let durable = self.forget_provider_verdicts(inner, registry, provider_id);
+        inner.dedup_purge_providers.insert(provider_id.to_string());
+        let durable = if !inner.started {
+            // Nothing is loaded yet; `Start` or recovery applies this exact id to older disk data.
+            false
+        } else {
+            if let Some(snapshot) = self
+                .store
+                .forget_typed_provider_verdicts(provider_id, self.host.clock.now())
+            {
+                self.apply(inner, snapshot);
+            }
+            self.persist_dedup(inner)
+        };
         if changed {
             self.selection_changed(inner);
         }
         Self::change(durable)
-    }
-
-    /// Drops the cached verdicts of a provider instance that was removed or replaced, so no later registration of the
-    /// same provider id can read them, now or after a restart. Runs after the registry changed and before the engine
-    /// re-resolves; the caller holds the engine lock, this takes the store's. A pass that answered under the old
-    /// instance is refused by the store's epoch check or recorded before this runs and dropped here. Returns true
-    /// only when the persisted dedup state equals the purged state: a failed write stays pending (the next
-    /// `persist_dedup`, or `flush_runtime_provider_purge`, retries). Before `Start` nothing is loaded and nothing is
-    /// durable: `Start` applies the registry's `forgotten` ids after loading instead.
-    fn forget_provider_verdicts(
-        &self,
-        inner: &mut EngineInner,
-        registry: &ProviderRegistry,
-        provider_id: &str,
-    ) -> bool {
-        if !inner.started {
-            return registry.forgotten().is_empty();
-        }
-        if let Some(snapshot) = self
-            .store
-            .forget_typed_provider_verdicts(provider_id, self.host.clock.now())
-        {
-            self.apply(inner, snapshot);
-        }
-        self.persist_dedup(inner)
     }
 
     /// Called under the engine lock after the registry changed. Re-keys the store's pending pairs to the new eligible

@@ -17,9 +17,9 @@ use super::dedup_support::ev;
 use super::support::{date, day};
 use crate::dedup::adjudication::{
     AdjudicationRequest, AdjudicationVerdict, AdjudicatorAvailability, DuplicateAdjudicator,
-    EngineInfo, VerdictAnswer, VerdictCache,
+    EngineInfo, JudgmentInput, VerdictAnswer, VerdictCache,
 };
-use crate::dedup::lesson_book::LessonDecision;
+use crate::dedup::lesson_book::{LessonBook, LessonDecision};
 use crate::model::event::TimeTugCalendarEvent;
 use crate::model::merge_types::{MergeProvenance, MergedMember};
 use crate::store::calendar_store::{CalendarSnapshot, CalendarStore, DedupState, InferenceStatus};
@@ -822,4 +822,204 @@ async fn a_same_engine_flap_before_the_final_write_discards_the_verdicts() {
     store.refresh(now(), 60.0, None, None).await;
     assert!(store.resolve_pending(now()).await.is_none());
     assert!(store.state().verdicts.entries().is_empty(), "not recorded");
+}
+
+fn member_of(event: &TimeTugCalendarEvent) -> MergedMember {
+    event.participants().remove(0)
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn recovery_merges_live_precedence_retires_tracking_and_rejects_replay() {
+    let now = now();
+    let old = add_seconds(now, -100.0);
+    let standup_a = ev("1").title("Standup").cal("work").build();
+    let standup_b = ev("2").title("Standup").cal("work").build();
+    let source = FakeSource::fake();
+    source.set_events(Ok(vec![
+        standup_a.clone(),
+        standup_b.clone(),
+        doctor(),
+        official(),
+    ]));
+    let engine = FakeAdjudicator::new();
+    let store = CalendarStore::new(
+        sources![source],
+        super::support::zone("UTC"),
+        Some(engine.clone()),
+        super::support::fixed_clock(),
+    );
+    assert!(store.recover_dedup_state(None, now).unwrap().is_none());
+    // A repeated begin keeps the tracked changes (there are none yet).
+    assert!(store.recover_dedup_state(None, now).unwrap().is_none());
+    store.set_inference_enabled(true, now);
+    let refreshed = store.refresh(now, 60.0, None, None).await;
+    let standup = refreshed
+        .events
+        .iter()
+        .find(|event| event.title() == "Standup")
+        .unwrap();
+    store.unmerge(standup, now);
+    assert!(store.resolve_pending(now).await.is_some());
+    let live_verdict_id = store
+        .state()
+        .verdicts
+        .entries()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+
+    let mut earlier = DedupState::default();
+    let unrelated_a = member_of(&ev("u1").title("Dentist").cal("personal").build());
+    let unrelated_b = member_of(&ev("u2").title("Dentist visit").cal("work").build());
+    earlier
+        .lessons
+        .record(&unrelated_a, &unrelated_b, LessonDecision::Same, old);
+    earlier.lessons.record(
+        &member_of(&standup_a),
+        &member_of(&standup_b),
+        LessonDecision::Same,
+        old,
+    );
+    let policy = JudgmentInput::POLICY_VERSION;
+    let kept_id = format!("j{policy}-early-keep");
+    earlier.verdicts.store(
+        &AdjudicationVerdict::new(kept_id.clone(), VerdictAnswer::Different),
+        &fake_engine(),
+        now,
+        old,
+    );
+    // Superseded by the live verdict accepted during the outage: live `same` must win.
+    earlier.verdicts.store(
+        &AdjudicationVerdict::new(live_verdict_id.clone(), VerdictAnswer::Different),
+        &fake_engine(),
+        now,
+        old,
+    );
+    earlier.verdicts.store(
+        &AdjudicationVerdict::new("old-policy", VerdictAnswer::Same),
+        &fake_engine(),
+        now,
+        old,
+    );
+
+    let snapshot = store
+        .recover_dedup_state(Some(earlier.clone()), now)
+        .unwrap()
+        .expect("recovery changed state");
+    let state = store.state();
+    assert_eq!(state.lessons.lessons().len(), 2);
+    assert_eq!(state.lessons.lessons()[0].decision, LessonDecision::Same);
+    assert!(
+        state.lessons.lessons()[0].title_a.contains("dentist")
+            || state.lessons.lessons()[0].title_b.contains("dentist")
+    );
+    assert_eq!(
+        state.lessons.lessons()[1].decision,
+        LessonDecision::Different
+    );
+    assert_eq!(
+        state
+            .verdicts
+            .entry_for(&live_verdict_id)
+            .map(|entry| entry.answer),
+        Some(VerdictAnswer::Same)
+    );
+    assert_eq!(
+        state.verdicts.entry_for(&kept_id).map(|entry| entry.answer),
+        Some(VerdictAnswer::Different)
+    );
+    assert!(state.verdicts.entry_for("old-policy").is_none());
+
+    let returned = store
+        .recover_dedup_state(Some(earlier.clone()), now)
+        .unwrap_err();
+    assert_eq!(
+        returned, earlier,
+        "replay outside active tracking is refused"
+    );
+    let next = store.refresh(now, 60.0, None, None).await;
+    assert_eq!(
+        next.revision,
+        snapshot.revision + 1,
+        "replay did not publish"
+    );
+
+    let live = store.state();
+    assert!(store.recover_dedup_state(None, now).unwrap().is_none());
+    assert!(
+        store
+            .recover_dedup_state(Some(live.clone()), now)
+            .unwrap()
+            .is_none(),
+        "identical restore is quiet"
+    );
+    let after = store.refresh(now, 60.0, None, None).await;
+    assert_eq!(after.revision, next.revision + 1);
+    assert_eq!(store.state(), live);
+}
+
+#[test]
+fn recovery_prunes_expired_earlier_records_and_clear_excludes_earlier_lessons() {
+    let now = now();
+    let store = make_store(None);
+    assert!(store.recover_dedup_state(None, now).unwrap().is_none());
+    let mut expired = DedupState::default();
+    let old = add_seconds(now, -LessonBook::EXPIRY - 60.0);
+    expired.lessons.record(
+        &member_of(&ev("e1").title("Old").cal("personal").build()),
+        &member_of(&ev("e2").title("Old visit").cal("work").build()),
+        LessonDecision::Same,
+        old,
+    );
+    expired.verdicts.store(
+        &AdjudicationVerdict::new(
+            format!("j{}-expired", JudgmentInput::POLICY_VERSION),
+            VerdictAnswer::Same,
+        ),
+        &fake_engine(),
+        old,
+        add_seconds(now, -VerdictCache::RETENTION - 60.0),
+    );
+    assert!(
+        store
+            .recover_dedup_state(Some(expired), now)
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.state().lessons.lessons().is_empty());
+    assert!(store.state().verdicts.entries().is_empty());
+
+    let cleared = make_store(None);
+    assert!(cleared.recover_dedup_state(None, now).unwrap().is_none());
+    cleared.forget_lessons(now);
+    cleared.merge(&doctor(), &official(), now);
+    let live = cleared.state();
+    let live_key = live.lessons.lessons()[0].pair_key();
+    let mut earlier = DedupState::default();
+    earlier.lessons.record(
+        &member_of(&ev("e1").title("Old").cal("personal").build()),
+        &member_of(&ev("e2").title("Old visit").cal("work").build()),
+        LessonDecision::Same,
+        add_seconds(now, -100.0),
+    );
+    earlier.verdicts.store(
+        &AdjudicationVerdict::new(
+            format!("j{}-old", JudgmentInput::POLICY_VERSION),
+            VerdictAnswer::Same,
+        ),
+        &fake_engine(),
+        now,
+        add_seconds(now, -100.0),
+    );
+    assert!(
+        cleared
+            .recover_dedup_state(Some(earlier), now)
+            .unwrap()
+            .is_none()
+    );
+    let after = cleared.state();
+    assert_eq!(after.lessons.lessons().len(), 1);
+    assert_eq!(after.lessons.lessons()[0].pair_key(), live_key);
+    assert!(after.verdicts.entries().is_empty());
 }

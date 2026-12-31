@@ -76,6 +76,20 @@ pub(crate) enum DecisionTimer {
 }
 
 impl DecisionTimer {
+    /// Sleeps on the monotonic timer until `deadline`, returning `false` if `token` is cancelled first. The sleep is
+    /// polled first, so a deadline that already passed wins over a later cancel.
+    pub(crate) async fn sleep_until_cancellable(
+        &self,
+        deadline: Instant,
+        token: &crate::accounts::cancellation::CancelToken,
+    ) -> bool {
+        tokio::select! {
+            biased;
+            () = self.sleep_until(deadline) => true,
+            () = token.cancelled() => false,
+        }
+    }
+
     /// A timer that follows `clock` (a manual engine clock), anchored to it now. For tests only.
     #[cfg(test)]
     pub(crate) fn manual(clock: Arc<dyn EngineClock>) -> DecisionTimer {

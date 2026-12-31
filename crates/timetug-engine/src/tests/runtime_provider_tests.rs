@@ -1204,3 +1204,482 @@ async fn a_corrupt_state_file_is_reported_not_fatal_and_is_rewritten() {
     assert!(!text.contains("\"same\""));
     assert!(restart_calls_the_fresh_provider(&h2).await);
 }
+
+#[cfg(unix)]
+mod issue_185 {
+    use super::*;
+    use serde_json::Value;
+    use std::fs;
+    use std::io::ErrorKind;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+
+    struct RestoreAccess(PathBuf, fs::Permissions);
+
+    impl RestoreAccess {
+        fn mode(path: &Path, mode: u32) -> Self {
+            let guard = Self(path.to_owned(), fs::metadata(path).unwrap().permissions());
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+            guard
+        }
+
+        fn deny(path: &Path) -> Self {
+            Self::mode(path, 0o000)
+        }
+    }
+
+    fn typed_id(provider: &str, model: &str) -> String {
+        format!(
+            "typed:27:timetug.same_appointment.v1:r1:fe6c6f978dfd960cd:{}:{}:{}:{}",
+            provider.len(),
+            provider,
+            model.len(),
+            model,
+        )
+    }
+
+    /// A stopped engine over the seeded `p1`/`q` verdicts, with the committed lesson file injected and its bytes saved.
+    /// Returns the seeding harness so its temporary directory outlives the returned copy.
+    async fn seed_with_q_and_lessons() -> (EngineHarness, EngineHarness, Value, String, String) {
+        let (seed, _) = with_persisted_verdict().await;
+        let unrelated = Fake::new("different");
+        register(&seed, "q", &[("m1", true)], &unrelated);
+        seed.engine.select_runtime_model("q", "m1").unwrap();
+        seed.wait_until("q answers", || unrelated.requests() == 1)
+            .await;
+        seed.settle().await;
+        let running = unstarted_after(&seed).await;
+        let path = running.dedup_file();
+        let mut initial: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let entries = initial["verdicts"]["entries"].as_object().unwrap();
+        let target = entries
+            .iter()
+            .find(|(_, v)| v["answer"] == "same")
+            .unwrap()
+            .0
+            .clone();
+        let other = entries
+            .iter()
+            .find(|(_, v)| v["answer"] == "different")
+            .unwrap()
+            .0
+            .clone();
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../../../fixtures/engine/dedup-state.json"))
+                .unwrap();
+        initial["lessons"] = fixture["lessons"].clone();
+        initial["lessons"]["lessons"][0]["lastUsed"] =
+            initial["verdicts"]["entries"][&target]["decidedAt"].clone();
+        let original = serde_json::to_vec(&initial).unwrap();
+        fs::write(&path, &original).unwrap();
+        (seed, running, initial, target, other)
+    }
+
+    impl Drop for RestoreAccess {
+        fn drop(&mut self) {
+            fs::set_permissions(&self.0, self.1.clone()).expect("restore synthetic fixture access");
+        }
+    }
+
+    #[derive(Debug)]
+    enum Startup {
+        Healthy,
+        DeniedParent,
+        DeniedFile,
+    }
+
+    async fn exercise(startup: Startup) {
+        let (seed, _) = with_persisted_verdict().await;
+        let unrelated = Fake::new("different");
+        register(&seed, "q", &[("m1", true)], &unrelated);
+        seed.engine.select_runtime_model("q", "m1").unwrap();
+        seed.wait_until("q answers", || unrelated.requests() == 1)
+            .await;
+        seed.settle().await;
+        let running = unstarted_after(&seed).await;
+        let path = running.dedup_file();
+
+        // Keep the independent lesson current without teaching a rule for the provider pair.
+        let mut initial: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let entries = initial["verdicts"]["entries"].as_object().unwrap();
+        assert_eq!(entries.len(), 2);
+        let target = entries
+            .iter()
+            .find(|(_, v)| v["answer"] == "same")
+            .unwrap()
+            .0
+            .clone();
+        let other = entries
+            .iter()
+            .find(|(_, v)| v["answer"] == "different")
+            .unwrap()
+            .0
+            .clone();
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../../../fixtures/engine/dedup-state.json"))
+                .unwrap();
+        initial["lessons"] = fixture["lessons"].clone();
+        initial["lessons"]["lessons"][0]["lastUsed"] =
+            initial["verdicts"]["entries"][&target]["decidedAt"].clone();
+        let original = serde_json::to_vec(&initial).unwrap();
+        fs::write(&path, &original).unwrap();
+
+        let guard = match startup {
+            Startup::Healthy => None,
+            Startup::DeniedParent => Some(RestoreAccess::deny(path.parent().unwrap())),
+            Startup::DeniedFile => Some(RestoreAccess::deny(&path)),
+        };
+        if guard.is_some() {
+            assert_eq!(
+                fs::read(&path).unwrap_err().kind(),
+                ErrorKind::PermissionDenied
+            );
+        }
+        running.engine.send(EngineCommand::Start).await;
+        // Denying traversal also hides accounts.json until restart.
+        match startup {
+            Startup::DeniedParent => {
+                running.wait_for_state(|s| s.revision > 0).await;
+            }
+            _ => {
+                running.wait_for_state(|s| s.statuses.len() == 2).await;
+            }
+        }
+        running.settle().await;
+        drop(guard);
+
+        let after_start = fs::read(&path).unwrap();
+        register(&running, "p1", &[("m1", true)], &Fake::new("same"));
+        let removal = running.engine.remove_runtime_provider("p1").unwrap();
+        let after_remove = fs::read(&path).unwrap();
+        let flush = running.engine.flush_runtime_provider_purge().unwrap();
+        let after_flush = fs::read(&path).unwrap();
+        let observed = |bytes: &[u8]| {
+            let data: Value = serde_json::from_slice(bytes).unwrap();
+            let answers = &data["verdicts"]["entries"];
+            (
+                answers.get(&target).is_some(),
+                answers[&other] == initial["verdicts"]["entries"][&other],
+                data["lessons"] == initial["lessons"],
+            )
+        };
+
+        let next = restart(&running).await;
+        let fresh = Fake::new("different");
+        register(&next, "p1", &[("m1", true)], &fresh);
+        next.engine.select_runtime_model("p1", "m1").unwrap();
+        next.settle().await;
+        let event_count = next.engine.current_state().events.len();
+        let q = Fake::new("same");
+        register(&next, "q", &[("m1", true)], &q);
+        next.engine.select_runtime_model("q", "m1").unwrap();
+        next.settle().await;
+        next.engine.send(EngineCommand::Stop).await;
+
+        assert_eq!(
+            observed(&after_start),
+            (true, true, true),
+            "preserve all saved data at startup"
+        );
+        assert_eq!(removal, RuntimeProviderChange::Durable);
+        assert_eq!(
+            observed(&after_remove),
+            (false, true, true),
+            "purge p1 only"
+        );
+        assert_eq!(flush, RuntimeProviderChange::Durable);
+        assert_eq!(observed(&after_flush), (false, true, true));
+        assert_eq!((fresh.requests(), event_count, q.requests()), (1, 2, 0));
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn healthy_startup() {
+        exercise(Startup::Healthy).await;
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn parent_traversal_denied() {
+        exercise(Startup::DeniedParent).await;
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn only_file_read_denied() {
+        exercise(Startup::DeniedFile).await;
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn prolonged_outage_retries_automatically_and_survives_a_failed_first_write() {
+        use std::time::Duration;
+        let (_seed, running, initial, target, other) = seed_with_q_and_lessons().await;
+        let path = running.dedup_file();
+        let original = fs::read(&path).unwrap();
+        let denied = RestoreAccess::deny(path.parent().unwrap());
+        assert_eq!(
+            fs::read(&path).unwrap_err().kind(),
+            ErrorKind::PermissionDenied
+        );
+        running.engine.send(EngineCommand::Start).await;
+        running.wait_for_state(|s| s.revision > 0).await;
+        running.settle().await;
+        register(&running, "p1", &[("m1", true)], &Fake::new("same"));
+        assert_eq!(
+            running.engine.remove_runtime_provider("p1").unwrap(),
+            RuntimeProviderChange::PurgePending
+        );
+        assert_eq!(
+            running.engine.flush_runtime_provider_purge().unwrap(),
+            RuntimeProviderChange::PurgePending
+        );
+        // Let the one retry task advance through several intervals while access is still denied.
+        for _ in 0..8 {
+            tokio::time::advance(Duration::from_secs(30)).await;
+            running.settle().await;
+        }
+        drop(denied);
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            original,
+            "denied startup and retries preserved the original bytes"
+        );
+
+        // Reads recover, but the first successful restore's write fails because the directory is read-only.
+        let read_only = RestoreAccess::mode(path.parent().unwrap(), 0o555);
+        for _ in 0..6 {
+            tokio::time::advance(Duration::from_secs(60)).await;
+            running.settle().await;
+        }
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            original,
+            "the failed first write preserved the verified bytes"
+        );
+        assert_eq!(
+            running.engine.flush_runtime_provider_purge().unwrap(),
+            RuntimeProviderChange::PurgePending
+        );
+        drop(read_only);
+        // With no user command after restoring access, the retry saves the latest complete live state.
+        for _ in 0..4 {
+            tokio::time::advance(Duration::from_secs(60)).await;
+            running.settle().await;
+        }
+        let after_bytes = fs::read(&path).unwrap();
+        let after: Value = serde_json::from_slice(&after_bytes).unwrap();
+        assert!(after["verdicts"]["entries"].get(&target).is_none());
+        assert_eq!(
+            after["verdicts"]["entries"][&other],
+            initial["verdicts"]["entries"][&other]
+        );
+        assert_eq!(after["lessons"], initial["lessons"]);
+        assert_eq!(
+            running.engine.flush_runtime_provider_purge().unwrap(),
+            RuntimeProviderChange::Durable
+        );
+
+        let next = restart(&running).await;
+        let fresh = Fake::new("different");
+        register(&next, "p1", &[("m1", true)], &fresh);
+        next.engine.select_runtime_model("p1", "m1").unwrap();
+        next.wait_until("fresh p1 asked", || fresh.requests() == 1)
+            .await;
+        next.settle().await;
+        let q = Fake::new("same");
+        register(&next, "q", &[("m1", true)], &q);
+        next.engine.select_runtime_model("q", "m1").unwrap();
+        next.settle().await;
+        assert_eq!((fresh.requests(), q.requests()), (1, 0));
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn clear_during_denial_excludes_old_data_but_keeps_later_learning() {
+        let (_seed, running, initial, _target, _other) = seed_with_q_and_lessons().await;
+        let path = running.dedup_file();
+        let original = fs::read(&path).unwrap();
+        let denied = RestoreAccess::deny(&path);
+        running.engine.send(EngineCommand::Start).await;
+        running.wait_for_state(|s| s.statuses.len() == 2).await;
+        running.settle().await;
+        running.engine.send(EngineCommand::ForgetCorrections).await;
+        running.settle().await;
+        let events = running.engine.current_state().events;
+        assert_eq!(events.len(), 2);
+        running
+            .engine
+            .send(EngineCommand::Merge(events[0].clone(), events[1].clone()))
+            .await;
+        running.settle().await;
+        drop(denied);
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            original,
+            "a clear does not write while the baseline is unknown"
+        );
+        assert_eq!(
+            running.engine.flush_runtime_provider_purge().unwrap(),
+            RuntimeProviderChange::Durable
+        );
+        let after: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(after["lessons"]["lessons"].as_array().unwrap().len(), 1);
+        assert_ne!(after["lessons"], initial["lessons"]);
+        assert!(after["verdicts"]["entries"].as_object().unwrap().is_empty());
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn upgrade_fixture_preserves_lessons_and_unrelated_verdicts_through_purge() {
+        let (seed, _) = with_persisted_verdict().await;
+        let unrelated = Fake::new("different");
+        register(&seed, "q", &[("m1", true)], &unrelated);
+        seed.engine.select_runtime_model("q", "m1").unwrap();
+        seed.wait_until("q answers", || unrelated.requests() == 1)
+            .await;
+        seed.settle().await;
+        let running = unstarted_after(&seed).await;
+        let path = running.dedup_file();
+        let mut initial: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let (real_p1, real_q, decided) = {
+            let entries = initial["verdicts"]["entries"].as_object().unwrap();
+            let p1 = entries
+                .iter()
+                .find(|(_, v)| v["answer"] == "same")
+                .unwrap()
+                .0
+                .clone();
+            let q = entries
+                .iter()
+                .find(|(_, v)| v["answer"] == "different")
+                .unwrap()
+                .0
+                .clone();
+            let decided = entries[&p1]["decidedAt"].clone();
+            (p1, q, decided)
+        };
+        {
+            let entries = initial["verdicts"]["entries"].as_object_mut().unwrap();
+            let mut add = |key: &str, engine_id: String| {
+                entries.insert(
+                    key.to_string(),
+                    serde_json::json!({
+                        "answer": "same",
+                        "decidedAt": decided.clone(),
+                        "end": decided.clone(),
+                        "engine": {"id": engine_id, "displayName": "fixture", "isOnDevice": true}
+                    }),
+                );
+            };
+            add("j2-upgrade-p1-m2", typed_id("p1", "m2"));
+            add("j2-upgrade-p1-r2", typed_id("p1\u{1f}2", "m1"));
+            add(
+                "j2-upgrade-p1-instance",
+                typed_id("p1\u{1f}1\u{1e}tag", "m1"),
+            );
+            add("j2-upgrade-p10", typed_id("p10", "m1"));
+            add("j2-upgrade-q-other-model", typed_id("q", "m2"));
+            add("j2-upgrade-legacy", "legacy-ai".to_string());
+        }
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../../../fixtures/engine/dedup-state.json"))
+                .unwrap();
+        let mut lesson_merge = fixture["lessons"]["lessons"][0].clone();
+        lesson_merge["lastUsed"] = decided.clone();
+        let mut lesson_separate = lesson_merge.clone();
+        lesson_separate["titleA"] = Value::String("sample c".into());
+        lesson_separate["titleB"] = Value::String("sample c".into());
+        lesson_separate["calendarKeyA"] = Value::String("s/x".into());
+        lesson_separate["calendarKeyB"] = Value::String("s/x".into());
+        lesson_separate["contentKeyA"] = Value::String("occ-1".into());
+        lesson_separate["contentKeyB"] = Value::String("occ-2".into());
+        lesson_separate["decision"] = Value::String("different".into());
+        initial["lessons"]["lessons"] = serde_json::json!([lesson_merge, lesson_separate]);
+        let expected: timetug_core::DedupState = serde_json::from_value(initial.clone()).unwrap();
+        let original = serde_json::to_vec(&initial).unwrap();
+        let p1_old = [
+            real_p1.clone(),
+            "j2-upgrade-p1-m2".to_string(),
+            "j2-upgrade-p1-r2".to_string(),
+            "j2-upgrade-p1-instance".to_string(),
+        ];
+        let survivors = [
+            real_q.clone(),
+            "j2-upgrade-p10".to_string(),
+            "j2-upgrade-q-other-model".to_string(),
+            "j2-upgrade-legacy".to_string(),
+        ];
+        let assert_purged = |state: &timetug_core::DedupState| {
+            assert_eq!(
+                state.lessons, expected.lessons,
+                "both lessons preserved in order"
+            );
+            for id in &p1_old {
+                assert!(state.verdicts.entry_for(id).is_none(), "old p1 {id} purged");
+            }
+            for id in &survivors {
+                assert_eq!(
+                    state.verdicts.entry_for(id),
+                    expected.verdicts.entry_for(id),
+                    "unrelated verdict {id} preserved"
+                );
+            }
+        };
+
+        // Healthy upgrade read and selective purge.
+        fs::write(&path, &original).unwrap();
+        running.engine.send(EngineCommand::Start).await;
+        running.wait_for_state(|s| s.statuses.len() == 2).await;
+        running.settle().await;
+        let healthy: timetug_core::DedupState =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            healthy, expected,
+            "healthy upgrade read preserves every record"
+        );
+        register(&running, "p1", &[("m1", true)], &Fake::new("same"));
+        assert_eq!(
+            running.engine.remove_runtime_provider("p1").unwrap(),
+            RuntimeProviderChange::Durable
+        );
+        let after: timetug_core::DedupState =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_purged(&after);
+
+        // Restart: fresh p1 asks again, unrelated q uses its saved verdict.
+        let next = restart(&running).await;
+        let fresh = Fake::new("different");
+        register(&next, "p1", &[("m1", true)], &fresh);
+        next.engine.select_runtime_model("p1", "m1").unwrap();
+        next.wait_until("fresh p1 asked", || fresh.requests() == 1)
+            .await;
+        next.settle().await;
+        let q = Fake::new("same");
+        register(&next, "q", &[("m1", true)], &q);
+        next.engine.select_runtime_model("q", "m1").unwrap();
+        next.settle().await;
+        assert_eq!((fresh.requests(), q.requests()), (1, 0));
+
+        // Denied startup on another fresh copy of the same upgrade fixture recovers selectively.
+        let denied = unstarted_after(&next).await;
+        let denied_path = denied.dedup_file();
+        fs::write(&denied_path, &original).unwrap();
+        let guard = RestoreAccess::deny(denied_path.parent().unwrap());
+        assert_eq!(
+            fs::read(&denied_path).unwrap_err().kind(),
+            ErrorKind::PermissionDenied
+        );
+        denied.engine.send(EngineCommand::Start).await;
+        denied.wait_for_state(|s| s.revision > 0).await;
+        denied.settle().await;
+        drop(guard);
+        assert_eq!(
+            fs::read(&denied_path).unwrap(),
+            original,
+            "denied startup preserved the upgrade fixture bytes"
+        );
+        register(&denied, "p1", &[("m1", true)], &Fake::new("same"));
+        assert_eq!(
+            denied.engine.remove_runtime_provider("p1").unwrap(),
+            RuntimeProviderChange::Durable
+        );
+        let recovered: timetug_core::DedupState =
+            serde_json::from_slice(&fs::read(&denied_path).unwrap()).unwrap();
+        assert_purged(&recovered);
+    }
+}
