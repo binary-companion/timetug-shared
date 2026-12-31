@@ -1222,7 +1222,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## calendar-caldav 0.0.0
+## calendar-caldav 3.2.8
 
 License: MIT
 
@@ -1254,7 +1254,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## calendar-core 0.0.0
+## calendar-core 3.2.8
 
 License: MIT
 
@@ -1286,7 +1286,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## calendar-google 0.0.0
+## calendar-google 3.2.8
 
 License: MIT
 
@@ -1318,7 +1318,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## calendar-ical 0.0.0
+## calendar-ical 3.2.8
 
 License: MIT
 
@@ -1350,7 +1350,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## calendar-ical-subscription 0.0.0
+## calendar-ical-subscription 3.2.8
 
 License: MIT
 
@@ -1382,7 +1382,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## calendar-microsoft 0.0.0
+## calendar-microsoft 3.2.8
 
 License: MIT
 
@@ -1414,7 +1414,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## calendar-oauth 0.0.0
+## calendar-oauth 3.2.8
 
 License: MIT
 
@@ -12792,7 +12792,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## thiserror 2.0.21
+## thiserror 2.0.24
 
 License: MIT OR Apache-2.0
 
@@ -13007,7 +13007,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## thiserror-impl 2.0.21
+## thiserror-impl 2.0.24
 
 License: MIT OR Apache-2.0
 
@@ -17821,7 +17821,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## uuid 1.29.3
+## uuid 1.30.0
 
 License: Apache-2.0 OR MIT
 
