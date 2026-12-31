@@ -12792,7 +12792,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## thiserror 2.0.21
+## thiserror 2.0.24
 
 License: MIT OR Apache-2.0
 
@@ -13007,7 +13007,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## thiserror-impl 2.0.21
+## thiserror-impl 2.0.24
 
 License: MIT OR Apache-2.0
 
@@ -17821,7 +17821,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## uuid 1.29.3
+## uuid 1.30.0
 
 License: Apache-2.0 OR MIT
 
