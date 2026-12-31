@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use calendar_core::Timestamp;
@@ -578,6 +578,26 @@ impl VerdictCache {
     pub fn discard_incompatible(&mut self) {
         let prefix = format!("j{}-", JudgmentInput::POLICY_VERSION);
         self.entries.retain(|key, _| key.starts_with(&prefix));
+    }
+
+    /// Merges recovered earlier verdicts into the live cache: live entries win, IDs accepted while the cache was
+    /// unreadable are never revived from `earlier`, incompatible entries are dropped, and the combined cache is
+    /// pruned at `now` before any resolution uses it.
+    pub(crate) fn merge_recovered(
+        &mut self,
+        mut earlier: VerdictCache,
+        changed_ids: &BTreeSet<String>,
+        now: Timestamp,
+    ) {
+        earlier.discard_incompatible();
+        earlier
+            .entries
+            .retain(|key, _| !changed_ids.contains(key) && !self.entries.contains_key(key));
+        for (key, entry) in earlier.entries {
+            self.entries.entry(key).or_insert(entry);
+        }
+        self.discard_incompatible();
+        self.prune(now);
     }
 
     /// Drops entries older than `RETENTION` first, then, above `MAX_ENTRIES`, the oldest entries of whichever class

@@ -1,5 +1,6 @@
 //! Port of `Persistence/JSONFile.swift`.
 
+use std::io::ErrorKind;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
@@ -17,6 +18,18 @@ pub enum LoadOutcome<Value> {
     Unreadable,
     /// The file's value.
     Loaded(Value),
+}
+
+/// The detailed result of one read attempt, shared privately with the dedup store and engine.
+pub(crate) enum DetailedLoad<Value> {
+    /// The file decoded successfully.
+    Loaded(Value),
+    /// The file genuinely does not exist.
+    Missing,
+    /// The file was read completely but is not valid JSON (the existing repair path).
+    Corrupt { kind: &'static str },
+    /// The file could not be read completely or has a JSON shape this process does not support.
+    Unavailable { kind: &'static str },
 }
 
 /// One serde value persisted as a JSON file. Corruption and write failures are reported through the diagnostic sink
@@ -61,36 +74,72 @@ impl<Value: Serialize + DeserializeOwned> JsonFile<Value> {
     /// Like [`load`](Self::load), but tells a missing file from one that exists and could not be read or decoded
     /// (the latter is reported to the diagnostic sink, as before).
     pub fn load_outcome(&self) -> LoadOutcome<Value> {
-        if !self.url.exists() {
-            return LoadOutcome::Missing;
-        }
-        let read = std::fs::read(&self.url)
-            .map_err(|_| "IoError")
-            .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|_| "DecodingError"));
-        match read {
-            Ok(value) => LoadOutcome::Loaded(value),
-            Err(kind) => {
-                (self.diagnostics)(EngineDiagnostic::new(
-                    Level::Warning,
-                    self.label.as_str(),
-                    format!("{} could not be read ({kind})", self.label),
-                ));
+        match self.read_detailed() {
+            DetailedLoad::Loaded(value) => LoadOutcome::Loaded(value),
+            DetailedLoad::Missing => LoadOutcome::Missing,
+            DetailedLoad::Corrupt { kind } | DetailedLoad::Unavailable { kind } => {
+                self.report_read_error(kind);
                 LoadOutcome::Unreadable
             }
         }
     }
 
+    /// One `fs::read` per attempt: only `NotFound` is missing, malformed JSON is corrupt, and read failures or
+    /// unsupported document shapes are unavailable. Reports nothing; the caller decides when to report.
+    pub(crate) fn read_detailed(&self) -> DetailedLoad<Value> {
+        let bytes = match std::fs::read(&self.url) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == ErrorKind::NotFound => return DetailedLoad::Missing,
+            Err(_) => {
+                return DetailedLoad::Unavailable { kind: "IoError" };
+            }
+        };
+        let document: serde_json::Value = match serde_json::from_slice(&bytes) {
+            Ok(document) => document,
+            Err(_) => {
+                return DetailedLoad::Corrupt {
+                    kind: "DecodingError",
+                };
+            }
+        };
+        match serde_json::from_value(document) {
+            Ok(value) => DetailedLoad::Loaded(value),
+            Err(_) => DetailedLoad::Unavailable {
+                kind: "DecodingError",
+            },
+        }
+    }
+
+    /// Emits the existing redacted read warning.
+    pub(crate) fn report_read_error(&self, kind: &'static str) {
+        (self.diagnostics)(EngineDiagnostic::new(
+            Level::Warning,
+            self.label.as_str(),
+            format!("{} could not be read ({kind})", self.label),
+        ));
+    }
+
     /// Creates the directory and writes atomically. `false` (and an `error` diagnostic) on failure.
     pub fn save(&self, value: &Value) -> bool {
-        let written = self.write(value);
+        let written = self.write_quiet(value);
         if let Err(kind) = written {
-            (self.diagnostics)(EngineDiagnostic::new(
-                Level::Error,
-                self.label.as_str(),
-                format!("{} could not be written ({kind})", self.label),
-            ));
+            self.report_write_error(kind);
         }
         written.is_ok()
+    }
+
+    /// Emits the existing write error diagnostic.
+    pub(crate) fn report_write_error(&self, kind: &'static str) {
+        (self.diagnostics)(EngineDiagnostic::new(
+            Level::Error,
+            self.label.as_str(),
+            format!("{} could not be written ({kind})", self.label),
+        ));
+    }
+
+    /// Atomic write without reporting; the caller emits the error only on a state transition.
+    pub(crate) fn write_quiet(&self, value: &Value) -> Result<(), &'static str> {
+        self.write(value)
     }
 
     fn write(&self, value: &Value) -> Result<(), &'static str> {

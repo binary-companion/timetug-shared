@@ -182,12 +182,9 @@ struct State {
     /// The key of the eligible selection as of the last change.
     key: Option<Key>,
     /// Provider ids registered at least once in this lifetime (bounded; past the bound every new registration of an
-    /// unseen id is treated as a re-registration, which only costs cache reuse).
+    /// unseen id is treated as a re-registration, which only costs cache reuse). Exact provider-purge ids are owned by
+    /// the engine instead.
     seen: BTreeSet<String>,
-    /// Provider ids whose first-instance (published identity) registration was removed or replaced in this lifetime.
-    /// The engine purges their persisted verdicts when it loads them (a removal before `Start` cannot purge what is
-    /// not loaded yet). A subset of `seen`, so bounded by `MAX_SEEN_PROVIDERS`.
-    forgotten: BTreeSet<String>,
     /// Per-process random tag and a counter: unique across instances of this and of every other lifetime.
     salt: u64,
     instances: u64,
@@ -263,7 +260,6 @@ impl ProviderRegistry {
                 cancel: CancelToken::new(),
                 key: None,
                 seen: BTreeSet::new(),
-                forgotten: BTreeSet::new(),
                 salt: RandomState::new().build_hasher().finish(),
                 instances: 0,
             }),
@@ -398,9 +394,6 @@ impl ProviderRegistry {
         if provider.revision <= existing.revision {
             return Err(RuntimeProviderError::StaleRevision);
         }
-        if instance.is_none() {
-            state.forgotten.insert(provider.provider_id.clone());
-        }
         let selection_survives = state.selection.as_ref().is_none_or(|selection| {
             selection.provider_id != provider.provider_id
                 || (provider.on_device
@@ -429,11 +422,8 @@ impl ProviderRegistry {
 
     pub(crate) fn remove(&self, provider_id: &str) -> Result<bool, RuntimeProviderError> {
         let mut state = self.lock();
-        let Some(removed) = state.providers.remove(provider_id) else {
+        if state.providers.remove(provider_id).is_none() {
             return Err(RuntimeProviderError::UnknownProvider);
-        };
-        if removed.instance.is_none() {
-            state.forgotten.insert(provider_id.to_string());
         }
         if state
             .selection
@@ -514,12 +504,6 @@ impl ProviderRegistry {
                 .collect(),
             selection: state.selection.clone(),
         }
-    }
-
-    /// Provider ids whose first-instance registration was removed or replaced in this lifetime, for the engine's
-    /// purge of persisted verdicts.
-    pub(crate) fn forgotten(&self) -> Vec<String> {
-        self.lock().forgotten.iter().cloned().collect()
     }
 
     /// The epoch now, for a caller that already holds the store's lock (the registry mutex is a leaf).

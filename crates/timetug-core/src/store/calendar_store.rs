@@ -190,9 +190,64 @@ struct State {
     last_window: Option<DateInterval>,
     last_widget_window: Option<DateInterval>,
     is_resolving: bool,
+    /// While the cache file's state is unknown, the exact lesson pair keys changed since tracking began.
+    recovering_lessons: Option<BTreeSet<String>>,
+    /// While recovering, the exact request IDs of verdicts accepted since tracking began (bounded by admission).
+    recovering_verdicts: Option<BTreeSet<String>>,
+    /// Whether the user cleared corrections during recovery; excludes the entire earlier file on merge.
+    recovering_cleared: bool,
 }
 
 impl State {
+    fn record_lesson(
+        &mut self,
+        a: &MergedMember,
+        b: &MergedMember,
+        decision: LessonDecision,
+        now: Timestamp,
+    ) {
+        let key = self.lessons.record_key(a, b, decision, now);
+        if let Some(tracked) = self.recovering_lessons.as_mut() {
+            tracked.insert(key);
+        }
+    }
+
+    /// Chooses up to one pass of pending requests, admitting new distinct verdict IDs only while recovery has room.
+    fn batch_for_resolution(&self, now: Timestamp) -> Vec<AdjudicationRequest> {
+        let remaining = self
+            .recovering_verdicts
+            .as_ref()
+            .map_or(usize::MAX, |tracked| {
+                VerdictCache::MAX_ENTRIES.saturating_sub(tracked.len())
+            });
+        let mut reserved_new: BTreeSet<String> = BTreeSet::new();
+        let mut batch = Vec::new();
+        for request in &self.pending {
+            if now
+                < self
+                    .failures
+                    .get(&request.id)
+                    .map_or(Timestamp::MIN, |failure| failure.1)
+            {
+                continue;
+            }
+            if let Some(tracked) = self.recovering_verdicts.as_ref() {
+                let known = tracked.contains(&request.id) || reserved_new.contains(&request.id);
+                if !known {
+                    if reserved_new.len() >= remaining {
+                        continue;
+                    }
+                    reserved_new.insert(request.id.clone());
+                }
+            }
+            batch.push(request.clone());
+            if batch.len() == CalendarStore::MAX_PENDING_PER_PASS {
+                break;
+            }
+        }
+        batch
+    }
+
     fn fetch_window(&self, now: Timestamp, lead_time: f64) -> DateInterval {
         let day_start = civil::start_of_day(now, &self.zone);
         let next_day_start = add_days(1, day_start, &self.zone);
@@ -398,6 +453,9 @@ impl CalendarStore {
                 last_window: None,
                 last_widget_window: None,
                 is_resolving: false,
+                recovering_lessons: None,
+                recovering_verdicts: None,
+                recovering_cleared: false,
             }),
             pass_clock,
         }
@@ -631,18 +689,7 @@ impl CalendarStore {
                 return None;
             }
             state.is_resolving = true;
-            let batch: Vec<AdjudicationRequest> = state
-                .pending
-                .iter()
-                .filter(|request| {
-                    now >= state
-                        .failures
-                        .get(&request.id)
-                        .map_or(Timestamp::MIN, |failure| failure.1)
-                })
-                .take(CalendarStore::MAX_PENDING_PER_PASS)
-                .cloned()
-                .collect();
+            let batch = state.batch_for_resolution(now);
             if batch.is_empty() {
                 state.is_resolving = false;
                 return None;
@@ -731,12 +778,16 @@ impl CalendarStore {
                 request.first.end.max(request.second.end),
                 now,
             );
+            if let Some(tracked) = state.recovering_verdicts.as_mut() {
+                tracked.insert(verdict.request_id.clone());
+            }
             changed = true;
         }
         if !changed {
             return None;
         }
         state.verdicts.prune(now);
+
         Some(state.make_snapshot(now))
     }
 
@@ -748,7 +799,7 @@ impl CalendarStore {
         let parts = event.participants();
         for (index, a) in parts.iter().enumerate() {
             for b in &parts[index + 1..] {
-                state.lessons.record(a, b, LessonDecision::Different, now);
+                state.record_lesson(a, b, LessonDecision::Different, now);
             }
         }
         state.make_snapshot(now)
@@ -774,9 +825,7 @@ impl CalendarStore {
             .collect();
         for member in members {
             for other in &rest {
-                state
-                    .lessons
-                    .record(member, other, LessonDecision::Different, now);
+                state.record_lesson(member, other, LessonDecision::Different, now);
             }
         }
         state.make_snapshot(now)
@@ -793,7 +842,7 @@ impl CalendarStore {
         state.invalidate_inference();
         for x in a.participants() {
             for y in b.participants() {
-                state.lessons.record(&x, &y, LessonDecision::Same, now);
+                state.record_lesson(&x, &y, LessonDecision::Same, now);
             }
         }
         state.make_snapshot(now)
@@ -805,6 +854,11 @@ impl CalendarStore {
         state.invalidate_inference();
         state.lessons = LessonBook::default();
         state.verdicts = VerdictCache::default();
+        if state.recovering_lessons.is_some() {
+            state.recovering_lessons = Some(BTreeSet::new());
+            state.recovering_verdicts = Some(BTreeSet::new());
+            state.recovering_cleared = true;
+        }
         state.make_snapshot(now)
     }
 
@@ -839,5 +893,123 @@ impl CalendarStore {
         state.lessons = dedup_state.lessons;
         state.verdicts = dedup_state.verdicts;
         state.verdicts.discard_incompatible();
+        state.recovering_lessons = None;
+        state.recovering_verdicts = None;
+        state.recovering_cleared = false;
+    }
+
+    /// Coordinates recovery when the persisted dedup file could not be read at startup.
+    ///
+    /// Call with `None` to begin (or continue) tracking changes while the disk state is unknown. Lessons changed by
+    /// the user and verdicts accepted during this period are remembered by exact identity, and automatic inference
+    /// admission is limited to the verdict cache's capacity. This returns `Ok(None)` and changes nothing.
+    ///
+    /// Call once with `Some(earlier)` when a complete earlier disk value is available: the earlier state is merged
+    /// into the live one under this store's lock, live entries win, changed/cleared records are not revived, and
+    /// the combined collections are pruned at `now` before resolution. Tracking then ends. Returns the new snapshot
+    /// when the merge changed state, or `Ok(None)` when the live state was identical (quiet). Calling `Some` outside
+    /// active tracking returns `Err(earlier)` and leaves live state and publication revision unchanged.
+    pub fn recover_dedup_state(
+        &self,
+        earlier: Option<DedupState>,
+        now: Timestamp,
+    ) -> Result<Option<CalendarSnapshot>, DedupState> {
+        let mut state = self.lock();
+        let Some(earlier) = earlier else {
+            if state.recovering_lessons.is_none() {
+                state.recovering_lessons = Some(BTreeSet::new());
+                state.recovering_verdicts = Some(BTreeSet::new());
+                state.recovering_cleared = false;
+            }
+            return Ok(None);
+        };
+        if state.recovering_lessons.is_none() {
+            return Err(earlier);
+        }
+        let changed_lessons = state.recovering_lessons.take().unwrap_or_default();
+        let changed_verdicts = state.recovering_verdicts.take().unwrap_or_default();
+        let cleared = std::mem::take(&mut state.recovering_cleared);
+        let before = DedupState::new(state.lessons.clone(), state.verdicts.clone());
+        let earlier = if cleared {
+            DedupState::default()
+        } else {
+            earlier
+        };
+        state
+            .lessons
+            .merge_recovered(earlier.lessons, &changed_lessons, now);
+        state
+            .verdicts
+            .merge_recovered(earlier.verdicts, &changed_verdicts, now);
+        let after = DedupState::new(state.lessons.clone(), state.verdicts.clone());
+        if after == before {
+            return Ok(None);
+        }
+        // Discard an in-flight pass that judged the pre-merge cache, but keep pending retry backoff intact.
+        state.inference_generation = state.inference_generation.wrapping_add(1);
+        Ok(Some(state.make_snapshot(now)))
+    }
+}
+
+#[cfg(test)]
+mod recovery_budget_tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use crate::dedup::adjudication::AdjudicationEvent;
+
+    fn request(id: &str) -> AdjudicationRequest {
+        let event = AdjudicationEvent {
+            title: id.to_string(),
+            start: Timestamp::MIN,
+            end: Timestamp::MIN,
+            location: None,
+            notes: None,
+            attendee_names: Vec::new(),
+            calendar_title: None,
+        };
+        AdjudicationRequest::new(id, event.clone(), event, Vec::new())
+    }
+
+    #[test]
+    fn admission_skips_new_ids_over_budget_but_tracked_and_duplicates_cost_nothing() {
+        let store = CalendarStore::new(
+            Vec::new(),
+            Zone::named("UTC").unwrap(),
+            None,
+            Arc::new(|| Timestamp::MIN),
+        );
+        let mut state = store.lock();
+        let now = Timestamp::MIN;
+
+        // 999 tracked IDs leave room for exactly one distinct new request per pass.
+        state.recovering_verdicts = Some((0..999).map(|i| format!("tracked-{i}")).collect());
+        state.pending = (0..25).map(|i| request(&format!("j2-{i}"))).collect();
+        let batch = state.batch_for_resolution(now);
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch[0].id, "j2-0");
+
+        // A previously tracked ID and a duplicate within the batch consume no slot; one new ID does.
+        let mut tracked: BTreeSet<String> = (0..998).map(|i| format!("tracked-{i}")).collect();
+        tracked.insert("j2-0".to_string());
+        state.recovering_verdicts = Some(tracked);
+        state.pending = vec![
+            request("j2-0"),
+            request("j2-1"),
+            request("j2-1"),
+            request("j2-2"),
+        ];
+        let batch = state.batch_for_resolution(now);
+        let ids: Vec<&str> = batch.iter().map(|request| request.id.as_str()).collect();
+        assert_eq!(ids, ["j2-0", "j2-1", "j2-1"]);
+
+        // At the full budget no new request fits, so no pass is dispatched.
+        state.recovering_verdicts = Some(
+            (0..VerdictCache::MAX_ENTRIES)
+                .map(|i| format!("t-{i}"))
+                .collect(),
+        );
+        state.pending = (0..20).map(|i| request(&format!("new-{i}"))).collect();
+        assert!(state.batch_for_resolution(now).is_empty());
     }
 }

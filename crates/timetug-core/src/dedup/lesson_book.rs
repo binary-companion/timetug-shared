@@ -123,6 +123,17 @@ impl LessonBook {
         decision: LessonDecision,
         now: Timestamp,
     ) {
+        let _ = self.record_key(a, b, decision, now);
+    }
+
+    /// Like [`record`](Self::record), returning the pair key recorded (for recovery tracking).
+    pub(crate) fn record_key(
+        &mut self,
+        a: &MergedMember,
+        b: &MergedMember,
+        decision: LessonDecision,
+        now: Timestamp,
+    ) -> String {
         // Two different events on one calendar are remembered too, but only as those occurrences: a title-level
         // lesson would apply to every later pair with these titles on that calendar.
         let scoped = Self::is_scoped(
@@ -146,6 +157,28 @@ impl LessonBook {
         let key = lesson.pair_key();
         self.lessons.retain(|existing| existing.pair_key() != key);
         self.lessons.push(lesson);
+        self.prune(now);
+        key
+    }
+
+    /// Combines recovered earlier lessons with the live ones: earlier order is kept, live entries win and are
+    /// appended, and keys changed while the cache was unreadable are never revived from `earlier`. Prunes the
+    /// combined book at `now` before any resolution uses it.
+    pub(crate) fn merge_recovered(
+        &mut self,
+        mut earlier: LessonBook,
+        changed_keys: &BTreeSet<String>,
+        now: Timestamp,
+    ) {
+        let live_keys: BTreeSet<String> = self.lessons.iter().map(Lesson::pair_key).collect();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        earlier.lessons.retain(|lesson| {
+            let key = lesson.pair_key();
+            !changed_keys.contains(&key) && !live_keys.contains(&key) && seen.insert(key)
+        });
+        let mut merged = earlier.lessons;
+        merged.append(&mut self.lessons);
+        self.lessons = merged;
         self.prune(now);
     }
 

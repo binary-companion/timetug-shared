@@ -81,7 +81,7 @@ use crate::inference::same_appointment::runtime_worker::RuntimeAdjudicator;
 use crate::inference::same_appointment::worker::Registration;
 use crate::inference::same_appointment::{BuildRequest, Mode};
 use crate::inference::text_generator_adjudicator::TextGeneratorAdjudicator;
-use crate::persistence::dedup_state_store::DedupStateStore;
+use crate::persistence::dedup_state_store::{DedupRead, DedupStateStore};
 use crate::persistence::ledger_store::LedgerStore;
 use crate::scheduling::launch_acknowledgement::LaunchAcknowledgement;
 use crate::settings::EngineSettings;
@@ -137,6 +137,28 @@ pub(crate) struct EngineInner {
     account_status: Status,
     inference_status: InferenceStatus,
     last_saved_dedup_state: Option<DedupState>,
+    /// The persisted dedup baseline is unknown (a read failed at startup or during recovery).
+    dedup_baseline_unknown: bool,
+    /// Successful removals/replacements whose old disk verdicts must not survive the first load or recovery.
+    dedup_purge_providers: BTreeSet<String>,
+    /// A user clear must exclude the entire earlier file on load or recovery.
+    dedup_clear_pending: bool,
+    /// The last write failed; verify disk content for comparison before overwriting on the next attempt.
+    dedup_needs_verification: bool,
+    /// Last read-problem diagnostic kind reported in this outage (used to avoid flooding logs).
+    dedup_read_warning: Option<&'static str>,
+    /// Last write-problem diagnostic kind reported (used to avoid flooding logs).
+    dedup_write_warning: Option<&'static str>,
+    /// The one cancellable dedup persistence retry task.
+    dedup_retry_task: Option<TaskSlot>,
+    /// Incremented when a retry task retires, invalidating a late wake from an older task.
+    dedup_retry_generation: u64,
+    /// True inside `Start`'s initial lock hold: recovery updates Core without an early publication or resolution.
+    dedup_starting: bool,
+    /// True during `Stop`'s serialized final persistence attempt; suppresses apply/publication/inference.
+    stopping: bool,
+    /// The frozen durability outcome reported by `flush_runtime_provider_purge` after `Stop`.
+    stopped_dedup_caught_up: Option<bool>,
     available_account_kinds: Vec<AccountKindInfo>,
 
     // Takeover scheduling
@@ -629,6 +651,17 @@ impl Engine {
             account_status: Status::empty(),
             inference_status: InferenceStatus::Disabled,
             last_saved_dedup_state: None,
+            dedup_baseline_unknown: false,
+            dedup_purge_providers: BTreeSet::new(),
+            dedup_clear_pending: false,
+            dedup_needs_verification: false,
+            dedup_read_warning: None,
+            dedup_write_warning: None,
+            dedup_retry_task: None,
+            dedup_retry_generation: 0,
+            dedup_starting: false,
+            stopping: false,
+            stopped_dedup_caught_up: None,
             available_account_kinds,
             next_takeover: None,
             takeover_visible: false,
@@ -748,20 +781,58 @@ impl Engine {
                 &format!("ledger loaded with {keys} keys"),
             );
             self.persist_ledger(&mut inner);
-            // A file that exists but could not be read leaves the baseline unknown, so the first persist really
-            // writes and `Durable` never rests on a state the disk may not hold.
-            let (dedup, known) = self.dedup_store.load_checked();
-            inner.last_saved_dedup_state = known.then(|| dedup.clone());
-            // await point (Engine.swift:196): `store.load` is synchronous in Rust.
-            self.store.load(dedup);
-            // Providers removed or replaced before `Start` could not purge what was not loaded yet.
-            if let Some(registry) = &self.runtime_providers {
-                let now = self.host.clock.now();
-                for id in registry.forgotten() {
-                    let _ = self.store.forget_typed_provider_verdicts(&id, now);
+            // One detailed read classifies genuine absence, repairable corrupt JSON, and an unknown baseline. Every
+            // writer after this goes through `persist_dedup`'s recovery guard.
+            inner.dedup_starting = true;
+            match self.dedup_store.read_detailed() {
+                DedupRead::Loaded(dedup) => {
+                    inner.dedup_read_warning = None;
+                    inner.dedup_baseline_unknown = false;
+                    inner.last_saved_dedup_state = Some(dedup.clone());
+                    let loaded = if inner.dedup_clear_pending {
+                        DedupState::default()
+                    } else {
+                        dedup
+                    };
+                    // await point (Engine.swift:196): `store.load` is synchronous in Rust.
+                    self.store.load(loaded);
+                    // Successful removals/replacements before `Start` could not purge what was not loaded yet.
+                    let now = self.host.clock.now();
+                    let providers: Vec<String> =
+                        inner.dedup_purge_providers.iter().cloned().collect();
+                    for id in providers {
+                        let _ = self.store.forget_typed_provider_verdicts(&id, now);
+                    }
+                    self.persist_dedup(&mut inner);
                 }
-                self.persist_dedup(&mut inner);
+                DedupRead::Missing => {
+                    inner.dedup_read_warning = None;
+                    inner.dedup_baseline_unknown = false;
+                    inner.last_saved_dedup_state = Some(DedupState::default());
+                    self.store.load(DedupState::default());
+                    self.persist_dedup(&mut inner);
+                }
+                DedupRead::Corrupt { kind } => {
+                    // Preserve the tested corrupt-file policy: one warning, then let the first persist repair it.
+                    self.dedup_store.report_read_error(kind);
+                    inner.dedup_read_warning = Some(kind);
+                    inner.dedup_baseline_unknown = false;
+                    inner.last_saved_dedup_state = None;
+                    self.store.load(DedupState::default());
+                    self.persist_dedup(&mut inner);
+                }
+                DedupRead::Unavailable { kind } => {
+                    self.dedup_store.report_read_error(kind);
+                    inner.dedup_read_warning = Some(kind);
+                    inner.dedup_baseline_unknown = true;
+                    inner.last_saved_dedup_state = None;
+                    self.store.load(DedupState::default());
+                    let now = self.host.clock.now();
+                    let _ = self.store.recover_dedup_state(None, now);
+                    self.persist_dedup(&mut inner);
+                }
             }
+            inner.dedup_starting = false;
         }
         if let Some(adjudicator) = &self.adjudicator {
             // await point (Engine.swift:197): no lock is held.
@@ -881,6 +952,7 @@ impl Drop for Engine {
             inner.resolve_task.take(),
             inner.tick_task.take(),
             inner.auth_task.take(),
+            inner.dedup_retry_task.take(),
         ]
         .into_iter()
         .flatten()

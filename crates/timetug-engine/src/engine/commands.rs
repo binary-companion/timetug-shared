@@ -160,11 +160,26 @@ impl Engine {
     pub(super) async fn stop(&self) {
         {
             let mut inner = self.lock();
-            // A last try for a purge whose write failed (`RuntimeProviderChange::PurgePending`), before persisting
-            // stops for good. Its result is not hidden: `flush_runtime_provider_purge` compares the saved state.
-            if inner.started && self.runtime_providers.is_some() {
-                self.persist_dedup(&mut inner);
-            }
+            // Invalidate scheduled retries first, then serialize one final persistence attempt with provider changes.
+            // Its confirmed outcome is frozen for `flush_runtime_provider_purge`; a stopped engine never touches disk.
+            let caught_up = if inner.stopped {
+                // A repeated Stop keeps the outcome frozen by the first call.
+                inner.stopped_dedup_caught_up.unwrap_or(false)
+            } else {
+                inner.stopping = true;
+                if let Some(task) = inner.dedup_retry_task.take() {
+                    inner.dedup_retry_generation = inner.dedup_retry_generation.wrapping_add(1);
+                    task.cancel();
+                }
+                let caught_up = if inner.started {
+                    self.persist_dedup(&mut inner)
+                } else {
+                    inner.dedup_purge_providers.is_empty() && !inner.dedup_clear_pending
+                };
+                inner.stopping = false;
+                caught_up
+            };
+            inner.stopped_dedup_caught_up = Some(caught_up);
             inner.stopped = true;
             self.activity.mark_stopped();
             for task in [

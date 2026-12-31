@@ -4,8 +4,20 @@ use std::path::Path;
 
 use timetug_core::DedupState;
 
-use super::json_file::{JsonFile, LoadOutcome, file_in};
+use super::json_file::{DetailedLoad, JsonFile, LoadOutcome, file_in};
 use crate::diagnostic::EngineDiagnosticSink;
+
+/// Detailed read result used by the engine to distinguish a repairable corrupt file from an unknown baseline.
+pub(crate) enum DedupRead {
+    /// The complete decoded state.
+    Loaded(DedupState),
+    /// The file genuinely does not exist.
+    Missing,
+    /// The file was read completely but is malformed JSON.
+    Corrupt { kind: &'static str },
+    /// The read failed or the document shape is unsupported.
+    Unavailable { kind: &'static str },
+}
 
 /// Persists lessons and model verdicts as JSON so corrections survive a relaunch.
 pub struct DedupStateStore {
@@ -45,5 +57,30 @@ impl DedupStateStore {
     /// `false` when the file could not be written.
     pub fn save(&self, state: &DedupState) -> bool {
         self.file.save(state)
+    }
+
+    /// One-read classification for the engine's recovery guard; reports nothing.
+    pub(crate) fn read_detailed(&self) -> DedupRead {
+        match self.file.read_detailed() {
+            DetailedLoad::Loaded(state) => DedupRead::Loaded(state),
+            DetailedLoad::Missing => DedupRead::Missing,
+            DetailedLoad::Corrupt { kind } => DedupRead::Corrupt { kind },
+            DetailedLoad::Unavailable { kind } => DedupRead::Unavailable { kind },
+        }
+    }
+
+    /// Emits the redacted read warning.
+    pub(crate) fn report_read_error(&self, kind: &'static str) {
+        self.file.report_read_error(kind);
+    }
+
+    /// Atomic save without reporting; the engine reports only transitions.
+    pub(crate) fn save_quiet(&self, state: &DedupState) -> Result<(), &'static str> {
+        self.file.write_quiet(state)
+    }
+
+    /// Emits the redacted write error.
+    pub(crate) fn report_write_error(&self, kind: &'static str) {
+        self.file.report_write_error(kind);
     }
 }
