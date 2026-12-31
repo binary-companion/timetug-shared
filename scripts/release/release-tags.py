@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Which release tags belong to a branch (AGENTS.md, "Releases and release commits").
 
-A release of timetug-shared with the Swift package is tagged on a *release commit*: a commit whose only parent is the
-`main` (or `v2`) commit being released and whose only change is `Package.swift` (the binary target rewritten to the
-released XCFramework URL). That commit is on no branch, so `git tag --merged <ref>` and `git tag --points-at <sha>`
-cannot see it. This script owns the rule; the release workflow and compat.py call it and never use those commands.
+A release is tagged on a *release commit*: a commit whose only parent is the branch commit being released, whose
+subject is `Release <tag>` and which changes only release files (Cargo.toml and Cargo.lock with the version stamped in,
+and Package.swift where the repository has one). That commit is on no branch, so `git tag --merged <ref>` and
+`git tag --points-at <sha>` cannot see it. This script owns the rule; the release workflow and compat.py call it and
+never use those commands.
 
 A strict X.Y.Z tag belongs to <ref> when
-  - its commit is an ancestor of <ref> (source commit = the tag commit; every tag made before the Swift package), or
-  - its commit is a release commit (one parent, `git diff --name-only parent commit` is exactly `Package.swift`) and
-    that parent is an ancestor of <ref> (source commit = the parent).
+  - its commit is an ancestor of <ref> (source commit = the tag commit; every tag made before release commits), or
+  - its commit is a release commit and its parent is an ancestor of <ref> (source commit = the parent).
 Prerelease tags (X.Y.Z-alpha.N) are ignored.
 
 Usage (from inside the repository):
@@ -25,6 +25,7 @@ import subprocess
 import sys
 
 STRICT = re.compile(r'^(\d+)\.(\d+)\.(\d+)$')
+RELEASE_FILES = {'Cargo.toml', 'Cargo.lock', 'Package.swift'}
 
 
 def git(*args, check=True):
@@ -36,13 +37,14 @@ def tag_commit(tag):
     return result.stdout.strip() or None
 
 
-def release_parent(commit):
-    """The parent when `commit` is a release commit by structure, else None."""
+def release_parent(commit, tag):
+    """The parent when `commit` is the release commit of `tag`, else None. The subject matters: a tagged dependency
+    bump changes the same files and is not a release commit."""
     parents = git('rev-list', '--parents', '-n', '1', commit).stdout.split()[1:]
-    if len(parents) != 1:
+    if len(parents) != 1 or git('log', '-1', '--format=%s', commit).stdout.strip() != f'Release {tag}':
         return None
     changed = git('diff', '--name-only', parents[0], commit).stdout.split()
-    return parents[0] if changed == ['Package.swift'] else None
+    return parents[0] if changed and set(changed) <= RELEASE_FILES else None
 
 
 def is_ancestor(commit, ref):
@@ -65,7 +67,7 @@ def belonging(ref):
         if is_ancestor(commit, ref):
             rows.append((tag, commit, commit))
             continue
-        parent = release_parent(commit)
+        parent = release_parent(commit, tag)
         if parent is not None and is_ancestor(parent, ref):
             rows.append((tag, commit, parent))
     return rows
@@ -80,14 +82,14 @@ def source_of(tag):
     commit = tag_commit(tag)
     if commit is None:
         return None
-    return release_parent(commit) or commit
+    return release_parent(commit, tag) or commit
 
 
 def at(sha):
     full = git('rev-parse', '--verify', f'{sha}^{{commit}}').stdout.strip()
     for tag in strict_tags():
         commit = tag_commit(tag)
-        if commit == full or (commit and release_parent(commit) == full):
+        if commit == full or (commit and release_parent(commit, tag) == full):
             return tag
     return ''
 

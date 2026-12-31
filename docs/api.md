@@ -29,7 +29,8 @@ Nothing in this document is implemented that is not listed as available above.
   fixes until the Mac app moves to the Rust engine.
 - **2.x** (branch `v2`, becoming `main` at the `2.0.0` cutover): the Rust workspace. Prereleases are tags
   `2.0.0-alpha.N`, cut by hand; the only one so far is `2.0.0-alpha.1`. A prerelease makes no stability promise.
-- **A version is a git tag.** The crate `version` fields read `0.0.0` and every crate has `publish = false`.
+- **A version is a git tag.** Tagged source declares it in the crate `version` fields (releases up to `3.4.0` read `0.0.0`,
+  as the branches still do), and every crate has `publish = false`.
 - **The wire protocol stays `v: 1`** across the 1.x to 2.x change: the implementation changed, the JSON contract did
   not. Section 4.5.
 - **Compatibility rule (from `2.0.0` on).** Within a major version a release must drop into an existing front end
