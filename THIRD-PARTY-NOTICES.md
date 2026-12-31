@@ -1222,7 +1222,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## calendar-caldav 3.2.8
+## calendar-caldav 3.2.9
 
 License: MIT
 
@@ -1254,7 +1254,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## calendar-core 3.2.8
+## calendar-core 3.2.9
 
 License: MIT
 
@@ -1286,7 +1286,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## calendar-google 3.2.8
+## calendar-google 3.2.9
 
 License: MIT
 
@@ -1318,7 +1318,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## calendar-ical 3.2.8
+## calendar-ical 3.2.9
 
 License: MIT
 
@@ -1350,7 +1350,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## calendar-ical-subscription 3.2.8
+## calendar-ical-subscription 3.2.9
 
 License: MIT
 
@@ -1382,7 +1382,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## calendar-microsoft 3.2.8
+## calendar-microsoft 3.2.9
 
 License: MIT
 
@@ -1414,7 +1414,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## calendar-oauth 3.2.8
+## calendar-oauth 3.2.9
 
 License: MIT
 
