@@ -331,6 +331,25 @@ fn exact_match_at_shared_venue_lets_strong_identities_and_shared_attendee_overri
     let shared_a = base().attendees(vec![attendee("k@x.com")]).build();
     let shared_b = other().attendees(vec![attendee("k@x.com")]).build();
     assert_eq!(decide(&shared_a, &shared_b), MERGE_EXACT);
+    let shared_extra_a = base()
+        .attendees(vec![attendee("k@x.com"), attendee("a@x.com")])
+        .build();
+    let shared_extra_b = other()
+        .attendees(vec![attendee("k@x.com"), attendee("b@x.com")])
+        .build();
+    assert_eq!(decide(&shared_extra_a, &shared_extra_b), MERGE_EXACT);
+
+    let scoped_uid_a = base().uid("shared-197").scope(UidScope::Global).build();
+    let scoped_uid_b = other()
+        .uid("shared-197")
+        .scope(UidScope::Provider)
+        .service("eventkit")
+        .provider("microsoft")
+        .build();
+    assert_eq!(
+        decide(&scoped_uid_a, &scoped_uid_b),
+        PairDecision::Separate(SeparateReason::ConflictingAttendees)
+    );
 
     let blank_a = ev("3").title("").location(venue).build();
     let blank_b = ev("4").title("").cal("o").location(venue).build();
@@ -373,6 +392,35 @@ fn exact_match_at_shared_venue_lets_strong_identities_and_shared_attendee_overri
         .attendees(vec![attendee("k@x.com")])
         .build();
     assert_eq!(decide(&blank_shared_a, &blank_shared_b), MERGE_EXACT);
+    let blank_disjoint_a = ev("11")
+        .title("")
+        .location(venue)
+        .attendees(vec![attendee("a@x.com")])
+        .build();
+    let blank_disjoint_b = ev("12")
+        .title("")
+        .cal("o")
+        .location(venue)
+        .attendees(vec![attendee("b@x.com")])
+        .build();
+    assert_eq!(
+        decide(&blank_disjoint_a, &blank_disjoint_b),
+        PairDecision::Separate(SeparateReason::ConflictingAttendees)
+    );
+    let mut organizer_a = ev("13")
+        .title("")
+        .location(venue)
+        .attendees(vec![attendee("a@x.com")])
+        .build();
+    organizer_a.event.organizer = Some(organizer("k@x.com"));
+    let mut organizer_b = ev("14")
+        .title("")
+        .cal("o")
+        .location(venue)
+        .attendees(vec![attendee("b@x.com")])
+        .build();
+    organizer_b.event.organizer = Some(organizer("k@x.com"));
+    assert_eq!(decide(&organizer_a, &organizer_b), MERGE_EXACT);
 }
 
 #[test]
