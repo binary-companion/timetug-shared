@@ -85,6 +85,136 @@ fn resolve_asking(events: &[TimeTugCalendarEvent]) -> DuplicateResolution {
     )
 }
 
+// The two groups below distinguish the intended outcome from today's routing.
+// A pending request has no verdict yet, so both events must remain visible.
+fn check_route(a: TimeTugCalendarEvent, b: TimeTugCalendarEvent, expected: PairDecision) {
+    let (events, pending) = match expected {
+        PairDecision::Merge(_) => (1, 0),
+        PairDecision::Separate(_) => (2, 0),
+        PairDecision::Ambiguous => (2, 1),
+    };
+    for pair in [[a.clone(), b.clone()], [b, a]] {
+        let titles = (pair[0].title(), pair[1].title());
+        assert_eq!(
+            DuplicateRules::decide(&pair[0], &pair[1]),
+            expected,
+            "{titles:?}"
+        );
+        let result = resolve_asking(&pair);
+        assert_eq!(
+            (result.events.len(), result.pending.len()),
+            (events, pending),
+            "{titles:?}"
+        );
+    }
+}
+
+#[test]
+fn duplicate_routing_copies() {
+    use PairDecision::{Ambiguous, Merge, Separate};
+    let first = || ev("a").cal("personal").minutes(60);
+    let second = || ev("b").cal("family").minutes(60);
+
+    for (a, b, route) in [
+        (
+            first().title("Piano"),
+            second().title("Piano"),
+            Merge(MergeReason::ExactMatch),
+        ),
+        (
+            first().title("Swim lesson").location("Azure Pool"),
+            second().title("Swimming").location("Azure Pool"),
+            Merge(MergeReason::SameLocation),
+        ),
+        (
+            first().title("Jo & Sam dance"),
+            second().title("Jo Sam & Ren"),
+            Ambiguous,
+        ),
+        (
+            first().title("Piano").start("2026-09-18T09:00:00Z"),
+            second()
+                .title("Music lesson")
+                .start("2026-09-18T08:45:00Z")
+                .minutes(90),
+            Ambiguous,
+        ),
+        (
+            first().title("Maple Studio"),
+            second().title("Dance class").location("Maple Studio"),
+            Ambiguous,
+        ),
+        // Missed copies: a venue name and its street address, with and without a note.
+        (
+            first().title("Checkup").location("Azure Clinic"),
+            second()
+                .title("Annual visit")
+                .location("17 Oak Lane")
+                .notes("At Azure Clinic"),
+            Separate(SeparateReason::ConflictingLocation),
+        ),
+        (
+            first().title("Eye exam").location("Elm Optics"),
+            second().title("Vision visit").location("42 Pine Way"),
+            Separate(SeparateReason::ConflictingLocation),
+        ),
+    ] {
+        check_route(a.build(), b.build(), route);
+    }
+}
+
+#[test]
+fn duplicate_routing_distinct_appointments() {
+    use PairDecision::{Ambiguous, Merge, Separate};
+    let first = || ev("a").cal("personal").minutes(60);
+    let second = || ev("b").cal("family").minutes(60);
+
+    for (a, b, route) in [
+        (
+            first().title("Jo dance pickup"),
+            second().title("Jo dance rehearsal"),
+            Ambiguous,
+        ),
+        (
+            first().title("Sam at Maple Studio"),
+            second().title("Jo rehearsal").location("Maple Studio"),
+            Ambiguous,
+        ),
+        (
+            first().title("Piano").location("Room 101"),
+            second().title("Guitar").location("Room 202"),
+            Separate(SeparateReason::ConflictingLocation),
+        ),
+        (
+            first().title("Consult").location("Azure Clinic"),
+            second()
+                .title("Exam")
+                .location("Elm Optics")
+                .notes("After Azure Clinic"),
+            Separate(SeparateReason::ConflictingLocation),
+        ),
+        // Known false merges: the same site hosts multiple classes or people,
+        // and identical titles and times can refer to different venues.
+        (
+            first().title("Ballet").location("Maple Studio"),
+            second().title("Tap").location("Maple Studio"),
+            Merge(MergeReason::SameLocation),
+        ),
+        (
+            first().title("Jo checkup").location("Azure Clinic"),
+            second().title("Sam checkup").location("Azure Clinic"),
+            Merge(MergeReason::SameLocation),
+        ),
+        (
+            first().title("Practice").location("North Park"),
+            second().title("Practice").location("South Field"),
+            Merge(MergeReason::ExactMatch),
+        ),
+    ] {
+        check_route(a.build(), b.build(), route);
+    }
+}
+
 fn cache_answering(answer: VerdictAnswer, resolution: &DuplicateResolution) -> VerdictCache {
     let mut cache = VerdictCache::default();
     for request in &resolution.pending {
