@@ -339,7 +339,7 @@ dependencies = [
 
 [[package]]
 name = "dedup-benchmark"
-version = "0.0.0"
+version = "3.4.11"
 dependencies = [
  "calendar-core",
  "serde_json",
@@ -1006,7 +1006,7 @@ dependencies = [
 
 [[package]]
 name = "timetug-bridge"
-version = "0.0.0"
+version = "3.4.11"
 dependencies = [
  "async-trait",
  "calendar-core",
@@ -1019,7 +1019,7 @@ dependencies = [
 
 [[package]]
 name = "timetug-core"
-version = "0.0.0"
+version = "3.4.11"
 dependencies = [
  "async-trait",
  "calendar-core",
@@ -1031,7 +1031,7 @@ dependencies = [
 
 [[package]]
 name = "timetug-engine"
-version = "0.0.0"
+version = "3.4.11"
 dependencies = [
  "async-trait",
  "calendar-caldav",
@@ -1054,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "timetug-engine-c"
-version = "0.0.0"
+version = "3.4.11"
 dependencies = [
  "async-trait",
  "base64",
@@ -1076,7 +1076,7 @@ dependencies = [
 
 [[package]]
 name = "timetug-engine-ffi"
-version = "0.0.0"
+version = "3.4.11"
 dependencies = [
  "async-trait",
  "calendar-caldav",
@@ -1098,7 +1098,7 @@ dependencies = [
 
 [[package]]
 name = "timetug-engine-protocol"
-version = "0.0.0"
+version = "3.4.11"
 dependencies = [
  "async-trait",
  "calendar-core",
