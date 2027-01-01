@@ -424,6 +424,62 @@ fn exact_match_at_shared_venue_lets_strong_identities_and_shared_attendee_overri
 }
 
 #[test]
+fn exact_match_separates_on_conflicting_conference_links() {
+    let venue = "Dentist Office";
+    let link = |id: &str| format!("https://acme.zoom.us/j/{id}");
+    let a = ev("1")
+        .title("Weekly sync")
+        .location(venue)
+        .conf(&link("555"))
+        .build();
+    let b = ev("2")
+        .title("Weekly sync")
+        .cal("o")
+        .location(venue)
+        .conf(&link("556"))
+        .build();
+    assert_eq!(
+        decide(&a, &b),
+        PairDecision::Separate(SeparateReason::ConflictingConference)
+    );
+
+    let shared_a = ev("3")
+        .title("Weekly sync")
+        .location(venue)
+        .conf(&link("555"))
+        .attendees(vec![attendee("k@x.com")])
+        .build();
+    let shared_b = ev("4")
+        .title("Weekly sync")
+        .cal("o")
+        .location(venue)
+        .conf(&link("556"))
+        .attendees(vec![attendee("k@x.com")])
+        .build();
+    assert_eq!(
+        decide(&shared_a, &shared_b),
+        PairDecision::Separate(SeparateReason::ConflictingConference)
+    );
+
+    let bare_a = ev("5").title("Weekly sync").conf(&link("555")).build();
+    let bare_b = ev("6")
+        .title("Weekly sync")
+        .cal("o")
+        .conf(&link("556"))
+        .build();
+    assert_eq!(
+        decide(&bare_a, &bare_b),
+        PairDecision::Separate(SeparateReason::ConflictingConference)
+    );
+    let same_b = ev("7")
+        .title("Weekly sync")
+        .cal("o")
+        .conf(&link("555"))
+        .build();
+    assert_eq!(decide(&bare_a, &same_b), MERGE_EXACT);
+}
+
+#[test]
 fn shared_venue_merges_only_with_matching_nonempty_titles_and_no_disjoint_contacts() {
     let venue = "Riverside Hall";
     let ballet = ev("1").title("Ballet").location(venue).minutes(60).build();

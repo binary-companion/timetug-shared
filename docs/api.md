@@ -207,11 +207,11 @@ queue of section 5.4. There is no separate runnable Rust embedding example: to s
 `DuplicateRules::decide` is the deterministic pair rule engine used by `DuplicateResolver`. Its precedence is:
 
 1. Identical content (same title, start and end) merges as `ExactMatch`. For a timed pair on different calendars
-   inside the time gate, conflicting locations separate as `ConflictingLocation` unless the events share a scoped UID
-   or a recognized conference identity; at a shared or contained location, populated disjoint contact sets separate as
-   `ConflictingAttendees` and an empty normalized title is `Manual`, unless the events share a scoped UID, a
-   recognized conference identity or an attendee/organizer email. Otherwise the result remains `ExactMatch`.
-   Same-calendar, all-day and out-of-gate exact matches keep their old priority.
+   inside the time gate, unless the events share a scoped UID or a recognized conference identity: conflicting
+   locations separate as `ConflictingLocation`; conflicting conference links separate as `ConflictingConference`;
+   and at a shared or contained location, populated disjoint contact sets separate as `ConflictingAttendees` and an
+   empty normalized title is `Manual`, unless the events share an attendee/organizer email. Otherwise the result
+   remains `ExactMatch`. Same-calendar, all-day and out-of-gate exact matches keep their old priority.
 2. Same-calendar, all-day and out-of-gate non-exact pairs separate.
 3. Shared scoped UID or recognized conference identity merges (`ExternalUid`, `ConferenceLink`).
 4. Conflicting locations, conference links or populated disjoint attendee/organizer emails separate.
@@ -233,9 +233,10 @@ Compatibility for legacy callers: `PairDecision` gains the `Manual` variant, so 
 must add an arm and treat `Manual` as blocked (keep the cards separate and do not request a model judgment). Existing
 merge reasons, separate reasons, persisted content keys, resolver candidate output, wire types and the C interface are
 unchanged. The Swift-exported dedup vector expectations remain the historical baseline; intentional #197 changes are
-pinned by explicit revisions and new hand-written vector cases in `vectors/dedup/`. In particular, 18 exported pair
-decisions change: the 17 pairs from the Plain simulation plus `generated-0152`. 24 exported resolver runs change:
-the 22 from the Plain simulation plus `generated-0011` and `generated-0018`.
+pinned by explicit revisions and new hand-written vector cases in `vectors/dedup/`. In particular, 19 exported pair
+decisions change: the 17 pairs from the Plain simulation plus `generated-0152` and `generated-0330`. 27 exported
+resolver runs change: the 22 from the Plain simulation plus `generated-0011`, `generated-0018`, `generated-0091`,
+`generated-0192` and `generated-0286`.
 
 ## 4. The engine and its protocol
 

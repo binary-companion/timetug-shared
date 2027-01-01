@@ -1830,6 +1830,56 @@
     {
       "expected" : {
         "decide" : {
+          "kind" : "separate",
+          "reason" : "conflictingConference"
+        },
+        "detailScoreA" : 2,
+        "detailScoreB" : 2,
+        "detailSummaryA" : "location+conference",
+        "detailSummaryB" : "location+conference",
+        "isCandidate" : true,
+        "isManualCandidate" : true,
+        "withinTimeGate" : true
+      },
+      "input" : {
+        "a" : {
+          "calendarID" : "c1",
+          "conferences" : [
+            {
+              "origin" : "structured",
+              "provider" : "zoom",
+              "url" : "https://acme.zoom.us/j/555"
+            }
+          ],
+          "end" : 1789729200000,
+          "eventID" : "a",
+          "location" : "Dentist Office",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Weekly sync"
+        },
+        "b" : {
+          "calendarID" : "c2",
+          "conferences" : [
+            {
+              "origin" : "structured",
+              "provider" : "zoom",
+              "url" : "https://acme.zoom.us/j/556"
+            }
+          ],
+          "end" : 1789729200000,
+          "eventID" : "b",
+          "location" : "Dentist Office",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Weekly sync"
+        }
+      },
+      "name" : "hand-197-exact-conflicting-conference"
+    },
+    {
+      "expected" : {
+        "decide" : {
           "kind" : "merge",
           "reason" : "conferenceLink"
         },

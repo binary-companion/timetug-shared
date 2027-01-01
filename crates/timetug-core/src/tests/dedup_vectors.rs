@@ -213,6 +213,7 @@ fn plain_197_pair_revision(name: &str) -> Option<PairDecision> {
         "hand-same-title-vetoed-by-location" | "generated-0341" => {
             PairDecision::Separate(SeparateReason::ConflictingLocation)
         }
+        "generated-0330" => PairDecision::Separate(SeparateReason::ConflictingConference),
         _ => return None,
     })
 }
@@ -222,7 +223,7 @@ fn pair_decisions_vector() {
     let file: Value = serde_json::from_str(PAIR_DECISIONS).unwrap();
     assert_eq!(file["area"], "dedup/pair-decisions");
     let cases = file["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 653);
+    assert_eq!(cases.len(), 654);
     let mut failures = Vec::new();
     let mut revised = 0;
     for case in cases {
@@ -248,7 +249,7 @@ fn pair_decisions_vector() {
             failures.push(format!("{name}: expected {expected}, got {actual}"));
         }
     }
-    assert_eq!(revised, 18);
+    assert_eq!(revised, 19);
     report("dedup/pair-decisions", cases.len(), failures);
 }
 
@@ -361,6 +362,7 @@ fn plain_197_resolution_revision(name: &str) -> Option<ResolutionRevision> {
         "generated-0050" => revision(4, 1, 0),
         "generated-0060" => revision(5, 3, 0),
         "generated-0081" => revision(18, 49, 0),
+        "generated-0091" => revision(21, 43, 0),
         "generated-0096" => revision(20, 26, 1),
         "generated-0109" => revision(21, 48, 0),
         "generated-0119" => revision(21, 41, 0),
@@ -368,10 +370,12 @@ fn plain_197_resolution_revision(name: &str) -> Option<ResolutionRevision> {
         "generated-0167" => revision(10, 9, 0),
         "generated-0183" => revision(11, 12, 0),
         "generated-0189" => revision(13, 42, 1),
+        "generated-0192" => revision(24, 52, 1),
         "generated-0198" => revision(24, 42, 1),
         "generated-0201" => revision(8, 4, 0),
         "generated-0214" => revision(9, 12, 0),
         "generated-0249" => revision(14, 34, 0),
+        "generated-0286" => revision(20, 76, 1),
         "generated-0290" => revision(6, 3, 0),
         "generated-0291" => revision(6, 5, 0),
         "generated-0299" => revision(17, 45, 0),
@@ -432,6 +436,6 @@ fn resolutions_vector() {
             ));
         }
     }
-    assert_eq!(revised, 24);
+    assert_eq!(revised, 27);
     report("dedup/resolutions", cases.len(), failures);
 }

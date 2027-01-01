@@ -127,12 +127,13 @@ impl DuplicateRules {
     /// Applies the pair rules to `a` and `b` in this order:
     ///
     /// 1. Identical content ([`MergeReason::ExactMatch`]) merges. For a timed pair on different calendars inside the
-    ///    time gate, a conflicting location separates as [`SeparateReason::ConflictingLocation`] unless the events
-    ///    share a scoped UID or a recognized conference identity. At a shared or contained location, populated
-    ///    disjoint contact sets separate as [`SeparateReason::ConflictingAttendees`], and an empty normalized title
-    ///    is [`PairDecision::Manual`], unless the events share a scoped UID, a recognized conference identity or an
-    ///    attendee/organizer email. Otherwise the result remains [`MergeReason::ExactMatch`]. Same-calendar,
-    ///    all-day and out-of-gate exact matches keep their old priority.
+    ///    time gate, unless the events share a scoped UID or a recognized conference identity: a conflicting location
+    ///    separates as [`SeparateReason::ConflictingLocation`]; conflicting conference links separate as
+    ///    [`SeparateReason::ConflictingConference`]; and at a shared or contained location, populated disjoint
+    ///    contact sets separate as [`SeparateReason::ConflictingAttendees`] and an empty normalized title is
+    ///    [`PairDecision::Manual`], unless the events share an attendee/organizer email. Otherwise the result
+    ///    remains [`MergeReason::ExactMatch`]. Same-calendar, all-day and out-of-gate exact matches keep their old
+    ///    priority.
     /// 2. Same calendar, all-day and out-of-gate non-exact pairs separate.
     /// 3. Shared scoped UID or recognized conference identity merges.
     /// 4. Conflicting locations, conference links or populated disjoint contact sets separate.
@@ -153,31 +154,35 @@ impl DuplicateRules {
                 let uid_match = a
                     .uid_match_key()
                     .is_some_and(|key| Some(&key) == b.uid_match_key().as_ref());
-                let shared_conference =
-                    !Self::conference_identities(a).is_disjoint(&Self::conference_identities(b));
-                match Self::location_relation(a.location(), b.location()) {
-                    LocationRelation::Conflict if !uid_match && !shared_conference => {
-                        return PairDecision::Separate(SeparateReason::ConflictingLocation);
-                    }
-                    LocationRelation::Same => {
-                        let emails_a = Self::emails(a);
-                        let emails_b = Self::emails(b);
-                        let shared_attendee = !emails_a.is_disjoint(&emails_b);
-                        let disjoint_contacts = !emails_a.is_empty()
-                            && !emails_b.is_empty()
-                            && emails_a.is_disjoint(&emails_b);
-                        if !uid_match && !shared_conference && !shared_attendee {
-                            if disjoint_contacts {
-                                return PairDecision::Separate(
-                                    SeparateReason::ConflictingAttendees,
-                                );
-                            }
-                            if Self::normalize(a.title()).is_empty() {
-                                return PairDecision::Manual;
-                            }
+                let conf_a = Self::conference_identities(a);
+                let conf_b = Self::conference_identities(b);
+                let shared_conference = !conf_a.is_disjoint(&conf_b);
+                let location = Self::location_relation(a.location(), b.location());
+                if uid_match || shared_conference {
+                    return PairDecision::Merge(MergeReason::ExactMatch);
+                }
+                if location == LocationRelation::Conflict {
+                    return PairDecision::Separate(SeparateReason::ConflictingLocation);
+                }
+                // Both have links and none is shared (shared links merged above).
+                if !conf_a.is_empty() && !conf_b.is_empty() {
+                    return PairDecision::Separate(SeparateReason::ConflictingConference);
+                }
+                if location == LocationRelation::Same {
+                    let emails_a = Self::emails(a);
+                    let emails_b = Self::emails(b);
+                    let shared_attendee = !emails_a.is_disjoint(&emails_b);
+                    let disjoint_contacts = !emails_a.is_empty()
+                        && !emails_b.is_empty()
+                        && emails_a.is_disjoint(&emails_b);
+                    if !shared_attendee {
+                        if disjoint_contacts {
+                            return PairDecision::Separate(SeparateReason::ConflictingAttendees);
+                        }
+                        if Self::normalize(a.title()).is_empty() {
+                            return PairDecision::Manual;
                         }
                     }
-                    _ => {}
                 }
             }
             return PairDecision::Merge(MergeReason::ExactMatch);

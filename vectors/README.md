@@ -35,7 +35,7 @@ Every file is one JSON document:
 | `text/fold.json` | 2,086 | `DuplicateRules.normalize` |
 | `text/case-compare.json` | 1,410 | `String.caseInsensitiveCompare(_:) == .orderedSame` |
 | `text/dedup-key.json` | 101 | `TimeTugCalendarEvent.contentKey` |
-| `dedup/pair-decisions.json` | 640 baseline + 13 hand-written | `DuplicateRules.isCandidate`, `isManualCandidate`, `withinTimeGate`, `decide`, `detailScore`, `detailSummary` |
+| `dedup/pair-decisions.json` | 640 baseline + 14 hand-written | `DuplicateRules.isCandidate`, `isManualCandidate`, `withinTimeGate`, `decide`, `detailScore`, `detailSummary` |
 | `dedup/resolutions.json` | 310 baseline + 5 hand-written | `DuplicateResolver.resolve` with `LessonBook` and `VerdictCache` |
 | `takeover/scheduler.json` | 410 | `Scheduler.next`, `TakeoverPolicy.qualifies` |
 | `takeover/ledger.json` | 151 | `TakeoverLedger` operations and Codable form, `TakeoverGuard.evaluate` |
