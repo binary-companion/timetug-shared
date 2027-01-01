@@ -359,7 +359,6 @@ fn plain_197_resolution_revision(name: &str) -> Option<ResolutionRevision> {
         "generated-0048" => revision(7, 8, 0),
         "generated-0049" => revision(19, 41, 3),
         "generated-0050" => revision(4, 1, 0),
-        "generated-0051" => revision(3, 1, 0),
         "generated-0060" => revision(5, 3, 0),
         "generated-0081" => revision(18, 49, 0),
         "generated-0096" => revision(20, 26, 1),
@@ -433,6 +432,6 @@ fn resolutions_vector() {
             ));
         }
     }
-    assert_eq!(revised, 25);
+    assert_eq!(revised, 24);
     report("dedup/resolutions", cases.len(), failures);
 }

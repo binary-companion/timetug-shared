@@ -130,7 +130,8 @@ impl DuplicateRules {
     ///    time gate, a conflicting location separates as [`SeparateReason::ConflictingLocation`] unless the events
     ///    share a scoped UID or a recognized conference identity. At a shared or contained location, populated
     ///    disjoint contact sets separate as [`SeparateReason::ConflictingAttendees`], and an empty normalized title
-    ///    is [`PairDecision::Manual`]. Otherwise the result remains [`MergeReason::ExactMatch`]. Same-calendar,
+    ///    is [`PairDecision::Manual`], unless the events share a scoped UID, a recognized conference identity or an
+    ///    attendee/organizer email. Otherwise the result remains [`MergeReason::ExactMatch`]. Same-calendar,
     ///    all-day and out-of-gate exact matches keep their old priority.
     /// 2. Same calendar, all-day and out-of-gate non-exact pairs separate.
     /// 3. Shared scoped UID or recognized conference identity merges.
@@ -161,14 +162,19 @@ impl DuplicateRules {
                     LocationRelation::Same => {
                         let emails_a = Self::emails(a);
                         let emails_b = Self::emails(b);
-                        if !emails_a.is_empty()
-                            && !emails_b.is_empty()
-                            && emails_a.is_disjoint(&emails_b)
-                        {
-                            return PairDecision::Separate(SeparateReason::ConflictingAttendees);
-                        }
-                        if Self::normalize(a.title()).is_empty() {
-                            return PairDecision::Manual;
+                        let shared_attendee = !emails_a.is_disjoint(&emails_b);
+                        if !uid_match && !shared_conference && !shared_attendee {
+                            if !emails_a.is_empty()
+                                && !emails_b.is_empty()
+                                && emails_a.is_disjoint(&emails_b)
+                            {
+                                return PairDecision::Separate(
+                                    SeparateReason::ConflictingAttendees,
+                                );
+                            }
+                            if Self::normalize(a.title()).is_empty() {
+                                return PairDecision::Manual;
+                            }
                         }
                     }
                     _ => {}

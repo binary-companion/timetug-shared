@@ -300,6 +300,82 @@ fn timed_exact_match_respects_location_conflict_unless_a_strong_identity_matches
 }
 
 #[test]
+fn exact_match_at_shared_venue_lets_strong_identities_and_shared_attendee_override() {
+    let venue = "Dentist Office";
+    let base = || {
+        ev("1")
+            .title("Weekly sync")
+            .location(venue)
+            .attendees(vec![attendee("a@x.com")])
+    };
+    let other = || {
+        ev("2")
+            .title("Weekly sync")
+            .cal("o")
+            .location("Building 2, Dentist Office, floor 3")
+            .attendees(vec![attendee("b@x.com")])
+    };
+    assert_eq!(
+        decide(&base().build(), &other().build()),
+        PairDecision::Separate(SeparateReason::ConflictingAttendees)
+    );
+
+    let uid_a = base().uid("shared-197").scope(UidScope::Global).build();
+    let uid_b = other().uid("shared-197").scope(UidScope::Global).build();
+    assert_eq!(decide(&uid_a, &uid_b), MERGE_EXACT);
+
+    let conference_a = base().conf("https://acme.zoom.us/j/555").build();
+    let conference_b = other().conf("https://acme.zoom.us/j/555").build();
+    assert_eq!(decide(&conference_a, &conference_b), MERGE_EXACT);
+
+    let shared_a = base().attendees(vec![attendee("k@x.com")]).build();
+    let shared_b = other().attendees(vec![attendee("k@x.com")]).build();
+    assert_eq!(decide(&shared_a, &shared_b), MERGE_EXACT);
+
+    let blank_a = ev("3").title("").location(venue).build();
+    let blank_b = ev("4").title("").cal("o").location(venue).build();
+    assert_eq!(decide(&blank_a, &blank_b), PairDecision::Manual);
+    let blank_uid_a = ev("5")
+        .title("")
+        .location(venue)
+        .uid("shared-197")
+        .scope(UidScope::Global)
+        .build();
+    let blank_uid_b = ev("6")
+        .title("")
+        .cal("o")
+        .location(venue)
+        .uid("shared-197")
+        .scope(UidScope::Global)
+        .build();
+    assert_eq!(decide(&blank_uid_a, &blank_uid_b), MERGE_EXACT);
+    let blank_conf_a = ev("7")
+        .title("")
+        .location(venue)
+        .conf("https://acme.zoom.us/j/555")
+        .build();
+    let blank_conf_b = ev("8")
+        .title("")
+        .cal("o")
+        .location(venue)
+        .conf("https://acme.zoom.us/j/555")
+        .build();
+    assert_eq!(decide(&blank_conf_a, &blank_conf_b), MERGE_EXACT);
+    let blank_shared_a = ev("9")
+        .title("")
+        .location(venue)
+        .attendees(vec![attendee("k@x.com")])
+        .build();
+    let blank_shared_b = ev("10")
+        .title("")
+        .cal("o")
+        .location(venue)
+        .attendees(vec![attendee("k@x.com")])
+        .build();
+    assert_eq!(decide(&blank_shared_a, &blank_shared_b), MERGE_EXACT);
+}
+
+#[test]
 fn shared_venue_merges_only_with_matching_nonempty_titles_and_no_disjoint_contacts() {
     let venue = "Riverside Hall";
     let ballet = ev("1").title("Ballet").location(venue).minutes(60).build();
