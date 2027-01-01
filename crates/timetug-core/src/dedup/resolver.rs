@@ -269,7 +269,10 @@ impl DuplicateResolver {
             if learned_only {
                 return false;
             }
-            matches!(DuplicateRules::decide(a, b), PairDecision::Separate(_))
+            matches!(
+                DuplicateRules::decide(a, b),
+                PairDecision::Separate(_) | PairDecision::Manual
+            )
         };
 
         for i in 0..events.len() {
@@ -299,7 +302,7 @@ impl DuplicateResolver {
                         j,
                         why: MergeProvenance::Rule,
                     }),
-                    PairDecision::Separate(_) => {}
+                    PairDecision::Separate(_) | PairDecision::Manual => {}
                     PairDecision::Ambiguous => {
                         if verdicts.is_some() {
                             ambiguous.insert(Pair::new(i, j));
@@ -315,8 +318,8 @@ impl DuplicateResolver {
         // 1. identical items (exact content match), uncapped;
         // 2. those groups by the other rules and by the user's "same" lessons, uncapped;
         // 3. the resulting groups by model verdicts (below).
-        // A hard block (a rules "separate" or a learned "different") stops any merge in any phase, checked
-        // across every member of both groups. A user's "same" is stronger than a rules "separate" between
+        // A hard block (a rules "separate" or manual-only, or a learned "different") stops any merge in any
+        // phase, checked across every member of both groups. A user's "same" is stronger than a rules block between
         // other members (say, a copy on the same calendar as the other event); only a learned "different"
         // stops it.
         let union = |grouping: &mut Grouping, links: &[MergeLink]| {

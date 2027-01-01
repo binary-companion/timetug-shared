@@ -1325,6 +1325,511 @@
     {
       "expected" : {
         "decide" : {
+          "kind" : "separate",
+          "reason" : "conflictingLocation"
+        },
+        "detailScoreA" : 1,
+        "detailScoreB" : 1,
+        "detailSummaryA" : "location",
+        "detailSummaryB" : "location",
+        "isCandidate" : true,
+        "isManualCandidate" : true,
+        "withinTimeGate" : true
+      },
+      "input" : {
+        "a" : {
+          "calendarID" : "c1",
+          "end" : 1789729200000,
+          "eventID" : "a",
+          "location" : "Room 101 East",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Sync"
+        },
+        "b" : {
+          "calendarID" : "c2",
+          "end" : 1789729200000,
+          "eventID" : "b",
+          "location" : "Dentist Office",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Sync"
+        }
+      },
+      "name" : "hand-197-exact-conflicting-location"
+    },
+    {
+      "expected" : {
+        "decide" : {
+          "kind" : "merge",
+          "reason" : "exactMatch"
+        },
+        "detailScoreA" : 1,
+        "detailScoreB" : 1,
+        "detailSummaryA" : "location",
+        "detailSummaryB" : "location",
+        "isCandidate" : true,
+        "isManualCandidate" : true,
+        "withinTimeGate" : true
+      },
+      "input" : {
+        "a" : {
+          "calendarID" : "c1",
+          "end" : 1789729200000,
+          "eventID" : "a",
+          "location" : "Room 101 East",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Sync",
+          "uid" : "shared-197",
+          "uidScope" : "global"
+        },
+        "b" : {
+          "calendarID" : "c2",
+          "end" : 1789729200000,
+          "eventID" : "b",
+          "location" : "Dentist Office",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Sync",
+          "uid" : "shared-197",
+          "uidScope" : "global"
+        }
+      },
+      "name" : "hand-197-exact-conflict-shared-uid"
+    },
+    {
+      "expected" : {
+        "decide" : {
+          "kind" : "merge",
+          "reason" : "exactMatch"
+        },
+        "detailScoreA" : 2,
+        "detailScoreB" : 2,
+        "detailSummaryA" : "location+conference",
+        "detailSummaryB" : "location+conference",
+        "isCandidate" : true,
+        "isManualCandidate" : true,
+        "withinTimeGate" : true
+      },
+      "input" : {
+        "a" : {
+          "calendarID" : "c1",
+          "conferences" : [
+            {
+              "origin" : "structured",
+              "provider" : "zoom",
+              "url" : "https:\/\/acme.zoom.us\/j\/555"
+            }
+          ],
+          "end" : 1789729200000,
+          "eventID" : "a",
+          "location" : "Room 101 East",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Sync"
+        },
+        "b" : {
+          "calendarID" : "c2",
+          "conferences" : [
+            {
+              "origin" : "structured",
+              "provider" : "zoom",
+              "url" : "https:\/\/acme.zoom.us\/j\/555"
+            }
+          ],
+          "end" : 1789729200000,
+          "eventID" : "b",
+          "location" : "Dentist Office",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Sync"
+        }
+      },
+      "name" : "hand-197-exact-conflict-shared-conference"
+    },
+    {
+      "expected" : {
+        "decide" : {
+          "kind" : "merge",
+          "reason" : "sameLocation"
+        },
+        "detailScoreA" : 1,
+        "detailScoreB" : 1,
+        "detailSummaryA" : "location",
+        "detailSummaryB" : "location",
+        "isCandidate" : true,
+        "isManualCandidate" : true,
+        "withinTimeGate" : true
+      },
+      "input" : {
+        "a" : {
+          "calendarID" : "c1",
+          "end" : 1789729200000,
+          "eventID" : "a",
+          "location" : "1234 Main St",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Doctor"
+        },
+        "b" : {
+          "calendarID" : "c2",
+          "end" : 1789728300000,
+          "eventID" : "b",
+          "location" : "Intermountain Health, 1234 Main St",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Doctor"
+        }
+      },
+      "name" : "hand-197-contained-location-matching-title"
+    },
+    {
+      "expected" : {
+        "decide" : {
+          "kind" : "manual"
+        },
+        "detailScoreA" : 1,
+        "detailScoreB" : 1,
+        "detailSummaryA" : "location",
+        "detailSummaryB" : "location",
+        "isCandidate" : true,
+        "isManualCandidate" : true,
+        "withinTimeGate" : true
+      },
+      "input" : {
+        "a" : {
+          "calendarID" : "c1",
+          "end" : 1789729200000,
+          "eventID" : "a",
+          "location" : "Maple Studio",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Ballet"
+        },
+        "b" : {
+          "calendarID" : "c2",
+          "end" : 1789729200000,
+          "eventID" : "b",
+          "location" : "Maple Studio",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Tap"
+        }
+      },
+      "name" : "hand-197-same-location-different-title-manual"
+    },
+    {
+      "expected" : {
+        "decide" : {
+          "kind" : "separate",
+          "reason" : "conflictingAttendees"
+        },
+        "detailScoreA" : 2,
+        "detailScoreB" : 2,
+        "detailSummaryA" : "location+attendees",
+        "detailSummaryB" : "location+attendees",
+        "isCandidate" : true,
+        "isManualCandidate" : true,
+        "withinTimeGate" : true
+      },
+      "input" : {
+        "a" : {
+          "attendees" : [
+            {
+              "email" : "a@x.com"
+            }
+          ],
+          "calendarID" : "c1",
+          "end" : 1789729200000,
+          "eventID" : "a",
+          "location" : "Conference Room B",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Doctor"
+        },
+        "b" : {
+          "attendees" : [
+            {
+              "email" : "b@x.com"
+            }
+          ],
+          "calendarID" : "c2",
+          "end" : 1789728300000,
+          "eventID" : "b",
+          "location" : "Conference Room B",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Doctor"
+        }
+      },
+      "name" : "hand-197-same-location-disjoint-attendees"
+    },
+    {
+      "expected" : {
+        "decide" : {
+          "kind" : "manual"
+        },
+        "detailScoreA" : 1,
+        "detailScoreB" : 1,
+        "detailSummaryA" : "location",
+        "detailSummaryB" : "location",
+        "isCandidate" : true,
+        "isManualCandidate" : true,
+        "withinTimeGate" : true
+      },
+      "input" : {
+        "a" : {
+          "calendarID" : "c1",
+          "end" : 1789729200000,
+          "eventID" : "a",
+          "location" : "Main St",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : ""
+        },
+        "b" : {
+          "calendarID" : "c2",
+          "end" : 1789728300000,
+          "eventID" : "b",
+          "location" : "Main St",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : ""
+        }
+      },
+      "name" : "hand-197-empty-title-shared-venue-manual"
+    },
+    {
+      "expected" : {
+        "decide" : {
+          "kind" : "manual"
+        },
+        "detailScoreA" : 1,
+        "detailScoreB" : 1,
+        "detailSummaryA" : "location",
+        "detailSummaryB" : "location",
+        "isCandidate" : true,
+        "isManualCandidate" : true,
+        "withinTimeGate" : true
+      },
+      "input" : {
+        "a" : {
+          "calendarID" : "c1",
+          "end" : 1789729200000,
+          "eventID" : "a",
+          "location" : "Main St",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Standup"
+        },
+        "b" : {
+          "calendarID" : "c2",
+          "end" : 1789729200000,
+          "eventID" : "b",
+          "location" : "Main St",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Standup (copy)"
+        }
+      },
+      "name" : "hand-197-copy-suffix-shared-venue-manual"
+    },
+    {
+      "expected" : {
+        "decide" : {
+          "kind" : "manual"
+        },
+        "detailScoreA" : 1,
+        "detailScoreB" : 1,
+        "detailSummaryA" : "location",
+        "detailSummaryB" : "location",
+        "isCandidate" : true,
+        "isManualCandidate" : true,
+        "withinTimeGate" : true
+      },
+      "input" : {
+        "a" : {
+          "calendarID" : "c1",
+          "end" : 1789729200000,
+          "eventID" : "a",
+          "location" : "93 Market Road",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Repairs"
+        },
+        "b" : {
+          "calendarID" : "c2",
+          "end" : 1789728300000,
+          "eventID" : "b",
+          "location" : "Hearth Works, 93 Market Road",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Hearth Works"
+        }
+      },
+      "name" : "hand-197-expanded-address-shared-venue-manual"
+    },
+    {
+      "expected" : {
+        "decide" : {
+          "kind" : "separate",
+          "reason" : "conflictingLocation"
+        },
+        "detailScoreA" : 1,
+        "detailScoreB" : 1,
+        "detailSummaryA" : "location",
+        "detailSummaryB" : "location",
+        "isCandidate" : true,
+        "isManualCandidate" : true,
+        "withinTimeGate" : true
+      },
+      "input" : {
+        "a" : {
+          "calendarID" : "c1",
+          "end" : 1789729200000,
+          "eventID" : "a",
+          "location" : "PDX",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Boarding"
+        },
+        "b" : {
+          "calendarID" : "c2",
+          "end" : 1789728300000,
+          "eventID" : "b",
+          "location" : "Terminal C, PDX",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Boarding"
+        }
+      },
+      "name" : "hand-197-short-venue-code-conflict"
+    },
+    {
+      "expected" : {
+        "decide" : {
+          "kind" : "merge",
+          "reason" : "externalUID"
+        },
+        "detailScoreA" : 1,
+        "detailScoreB" : 1,
+        "detailSummaryA" : "location",
+        "detailSummaryB" : "location",
+        "isCandidate" : true,
+        "isManualCandidate" : true,
+        "withinTimeGate" : true
+      },
+      "input" : {
+        "a" : {
+          "calendarID" : "c1",
+          "end" : 1789729200000,
+          "eventID" : "a",
+          "location" : "Maple Studio",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Ballet",
+          "uid" : "shared-197",
+          "uidScope" : "global"
+        },
+        "b" : {
+          "calendarID" : "c2",
+          "end" : 1789729200000,
+          "eventID" : "b",
+          "location" : "Maple Studio",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Tap",
+          "uid" : "shared-197",
+          "uidScope" : "global"
+        }
+      },
+      "name" : "hand-197-strong-id-shared-venue"
+    },
+    {
+      "expected" : {
+        "decide" : {
+          "kind" : "manual"
+        },
+        "detailScoreA" : 1,
+        "detailScoreB" : 1,
+        "detailSummaryA" : "location",
+        "detailSummaryB" : "location",
+        "isCandidate" : true,
+        "isManualCandidate" : true,
+        "withinTimeGate" : true
+      },
+      "input" : {
+        "a" : {
+          "calendarID" : "c1",
+          "end" : 1789729200000,
+          "eventID" : "a",
+          "location" : "Main St",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : ""
+        },
+        "b" : {
+          "calendarID" : "c2",
+          "end" : 1789729200000,
+          "eventID" : "b",
+          "location" : "Main St",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : ""
+        }
+      },
+      "name" : "hand-197-exact-shared-venue-empty-title-manual"
+    },
+    {
+      "expected" : {
+        "decide" : {
+          "kind" : "separate",
+          "reason" : "conflictingAttendees"
+        },
+        "detailScoreA" : 2,
+        "detailScoreB" : 2,
+        "detailSummaryA" : "location+attendees",
+        "detailSummaryB" : "location+attendees",
+        "isCandidate" : true,
+        "isManualCandidate" : true,
+        "withinTimeGate" : true
+      },
+      "input" : {
+        "a" : {
+          "attendees" : [
+            {
+              "email" : "a@x.com"
+            }
+          ],
+          "calendarID" : "c1",
+          "end" : 1789729200000,
+          "eventID" : "a",
+          "location" : "Dentist Office",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Weekly sync"
+        },
+        "b" : {
+          "attendees" : [
+            {
+              "email" : "b@x.com"
+            }
+          ],
+          "calendarID" : "c2",
+          "end" : 1789729200000,
+          "eventID" : "b",
+          "location" : "Building 2, Dentist Office, floor 3",
+          "sourceID" : "s1",
+          "start" : 1789725600000,
+          "title" : "Weekly sync"
+        }
+      },
+      "name" : "hand-197-exact-shared-venue-disjoint-attendees"
+    },
+    {
+      "expected" : {
+        "decide" : {
           "kind" : "merge",
           "reason" : "conferenceLink"
         },

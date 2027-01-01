@@ -1099,6 +1099,519 @@
     {
       "expected" : {
         "candidates" : {
+          "s1\/a\/1789725600" : [
+            "s1\/b\/1789725600"
+          ],
+          "s1\/b\/1789725600" : [
+            "s1\/a\/1789725600"
+          ]
+        },
+        "events" : [
+          {
+            "additionalCalendarKeys" : [],
+            "calendarKey" : "s1\/c1",
+            "conferenceURLs" : [],
+            "contentKey" : "ballet|1789725600|1789729200",
+            "displayStart" : null,
+            "end" : 1789729200000,
+            "eventID" : "a",
+            "id" : "s1\/a\/1789725600",
+            "isAllDay" : false,
+            "location" : "Maple Studio",
+            "mergeProvenance" : null,
+            "mergedMembers" : [],
+            "notes" : null,
+            "otherAttendeeCount" : 0,
+            "responseStatus" : null,
+            "sourceID" : "s1",
+            "start" : 1789725600000,
+            "title" : "Ballet",
+            "url" : null
+          },
+          {
+            "additionalCalendarKeys" : [],
+            "calendarKey" : "s1\/c2",
+            "conferenceURLs" : [],
+            "contentKey" : "tap|1789725600|1789729200",
+            "displayStart" : null,
+            "end" : 1789729200000,
+            "eventID" : "b",
+            "id" : "s1\/b\/1789725600",
+            "isAllDay" : false,
+            "location" : "Maple Studio",
+            "mergeProvenance" : null,
+            "mergedMembers" : [],
+            "notes" : null,
+            "otherAttendeeCount" : 0,
+            "responseStatus" : null,
+            "sourceID" : "s1",
+            "start" : 1789725600000,
+            "title" : "Tap",
+            "url" : null
+          }
+        ],
+        "pending" : [],
+        "usedLessonKeys" : []
+      },
+      "input" : {
+        "calendars" : [
+          {
+            "calendarID" : "c1",
+            "sourceID" : "s1",
+            "title" : "Calendar c1"
+          },
+          {
+            "calendarID" : "c2",
+            "sourceID" : "s1",
+            "title" : "Calendar c2"
+          }
+        ],
+        "engineID" : "fm",
+        "events" : [
+          {
+            "calendarID" : "c1",
+            "end" : 1789729200000,
+            "eventID" : "a",
+            "location" : "Maple Studio",
+            "sourceID" : "s1",
+            "start" : 1789725600000,
+            "title" : "Ballet"
+          },
+          {
+            "calendarID" : "c2",
+            "end" : 1789729200000,
+            "eventID" : "b",
+            "location" : "Maple Studio",
+            "sourceID" : "s1",
+            "start" : 1789725600000,
+            "title" : "Tap"
+          }
+        ],
+        "lessons" : [],
+        "verdicts" : null
+      },
+      "name" : "hand-197-manual-venue-inference-off"
+    },
+    {
+      "expected" : {
+        "candidates" : {
+          "s1\/a\/1789725600" : [
+            "s1\/b\/1789725600"
+          ],
+          "s1\/b\/1789725600" : [
+            "s1\/a\/1789725600"
+          ]
+        },
+        "events" : [
+          {
+            "additionalCalendarKeys" : [],
+            "calendarKey" : "s1\/c1",
+            "conferenceURLs" : [],
+            "contentKey" : "ballet|1789725600|1789729200",
+            "displayStart" : null,
+            "end" : 1789729200000,
+            "eventID" : "a",
+            "id" : "s1\/a\/1789725600",
+            "isAllDay" : false,
+            "location" : "Maple Studio",
+            "mergeProvenance" : null,
+            "mergedMembers" : [],
+            "notes" : null,
+            "otherAttendeeCount" : 0,
+            "responseStatus" : null,
+            "sourceID" : "s1",
+            "start" : 1789725600000,
+            "title" : "Ballet",
+            "url" : null
+          },
+          {
+            "additionalCalendarKeys" : [],
+            "calendarKey" : "s1\/c2",
+            "conferenceURLs" : [],
+            "contentKey" : "tap|1789725600|1789729200",
+            "displayStart" : null,
+            "end" : 1789729200000,
+            "eventID" : "b",
+            "id" : "s1\/b\/1789725600",
+            "isAllDay" : false,
+            "location" : "Maple Studio",
+            "mergeProvenance" : null,
+            "mergedMembers" : [],
+            "notes" : null,
+            "otherAttendeeCount" : 0,
+            "responseStatus" : null,
+            "sourceID" : "s1",
+            "start" : 1789725600000,
+            "title" : "Tap",
+            "url" : null
+          }
+        ],
+        "pending" : [],
+        "usedLessonKeys" : []
+      },
+      "input" : {
+        "calendars" : [
+          {
+            "calendarID" : "c1",
+            "sourceID" : "s1",
+            "title" : "Calendar c1"
+          },
+          {
+            "calendarID" : "c2",
+            "sourceID" : "s1",
+            "title" : "Calendar c2"
+          }
+        ],
+        "engineID" : "fm",
+        "events" : [
+          {
+            "calendarID" : "c1",
+            "end" : 1789729200000,
+            "eventID" : "a",
+            "location" : "Maple Studio",
+            "sourceID" : "s1",
+            "start" : 1789725600000,
+            "title" : "Ballet"
+          },
+          {
+            "calendarID" : "c2",
+            "end" : 1789729200000,
+            "eventID" : "b",
+            "location" : "Maple Studio",
+            "sourceID" : "s1",
+            "start" : 1789725600000,
+            "title" : "Tap"
+          }
+        ],
+        "lessons" : [],
+        "verdicts" : []
+      },
+      "name" : "hand-197-manual-venue-inference-on"
+    },
+    {
+      "expected" : {
+        "candidates" : {
+          "s1\/a\/1789725600" : [
+            "s1\/b\/1789725600"
+          ],
+          "s1\/b\/1789725600" : [
+            "s1\/a\/1789725600"
+          ]
+        },
+        "events" : [
+          {
+            "additionalCalendarKeys" : [],
+            "calendarKey" : "s1\/c1",
+            "conferenceURLs" : [],
+            "contentKey" : "ballet|1789725600|1789729200",
+            "displayStart" : null,
+            "end" : 1789729200000,
+            "eventID" : "a",
+            "id" : "s1\/a\/1789725600",
+            "isAllDay" : false,
+            "location" : "Maple Studio",
+            "mergeProvenance" : null,
+            "mergedMembers" : [],
+            "notes" : null,
+            "otherAttendeeCount" : 0,
+            "responseStatus" : null,
+            "sourceID" : "s1",
+            "start" : 1789725600000,
+            "title" : "Ballet",
+            "url" : null
+          },
+          {
+            "additionalCalendarKeys" : [],
+            "calendarKey" : "s1\/c2",
+            "conferenceURLs" : [],
+            "contentKey" : "tap|1789725600|1789729200",
+            "displayStart" : null,
+            "end" : 1789729200000,
+            "eventID" : "b",
+            "id" : "s1\/b\/1789725600",
+            "isAllDay" : false,
+            "location" : "Maple Studio",
+            "mergeProvenance" : null,
+            "mergedMembers" : [],
+            "notes" : null,
+            "otherAttendeeCount" : 0,
+            "responseStatus" : null,
+            "sourceID" : "s1",
+            "start" : 1789725600000,
+            "title" : "Tap",
+            "url" : null
+          }
+        ],
+        "pending" : [],
+        "usedLessonKeys" : []
+      },
+      "input" : {
+        "calendars" : [
+          {
+            "calendarID" : "c1",
+            "sourceID" : "s1",
+            "title" : "Calendar c1"
+          },
+          {
+            "calendarID" : "c2",
+            "sourceID" : "s1",
+            "title" : "Calendar c2"
+          }
+        ],
+        "engineID" : "fm",
+        "events" : [
+          {
+            "calendarID" : "c1",
+            "end" : 1789729200000,
+            "eventID" : "a",
+            "location" : "Maple Studio",
+            "sourceID" : "s1",
+            "start" : 1789725600000,
+            "title" : "Ballet"
+          },
+          {
+            "calendarID" : "c2",
+            "end" : 1789729200000,
+            "eventID" : "b",
+            "location" : "Maple Studio",
+            "sourceID" : "s1",
+            "start" : 1789725600000,
+            "title" : "Tap"
+          }
+        ],
+        "lessons" : [],
+        "verdicts" : [
+          {
+            "answer" : "same",
+            "end" : 1789729200000,
+            "engine" : {
+              "displayName" : "Foundation Models",
+              "id" : "fm",
+              "isOnDevice" : true
+            },
+            "now" : 1789639200000,
+            "requestID" : "j2-8844756ee2ba260f"
+          }
+        ]
+      },
+      "name" : "hand-197-manual-venue-verdict-ignored"
+    },
+    {
+      "expected" : {
+        "candidates" : {},
+        "events" : [
+          {
+            "additionalCalendarKeys" : [
+              "s1\/c2"
+            ],
+            "calendarKey" : "s1\/c1",
+            "conferenceURLs" : [],
+            "contentKey" : "ballet|1789725600|1789729200",
+            "displayStart" : null,
+            "end" : 1789729200000,
+            "eventID" : "a",
+            "id" : "s1\/a\/1789725600",
+            "isAllDay" : false,
+            "location" : "Maple Studio",
+            "mergeProvenance" : "userConfirmed",
+            "mergedMembers" : [
+              {
+                "calendarKey" : "s1\/c1",
+                "contentKey" : "ballet|1789725600|1789729200",
+                "details" : "location",
+                "end" : 1789729200000,
+                "start" : 1789725600000,
+                "title" : "Ballet"
+              },
+              {
+                "calendarKey" : "s1\/c2",
+                "contentKey" : "tap|1789725600|1789729200",
+                "details" : "location",
+                "end" : 1789729200000,
+                "start" : 1789725600000,
+                "title" : "Tap"
+              }
+            ],
+            "notes" : null,
+            "otherAttendeeCount" : 0,
+            "responseStatus" : null,
+            "sourceID" : "s1",
+            "start" : 1789725600000,
+            "title" : "Ballet",
+            "url" : null
+          }
+        ],
+        "pending" : [],
+        "usedLessonKeys" : [
+          "ballet|s1\/c1#tap|s1\/c2"
+        ]
+      },
+      "input" : {
+        "calendars" : [
+          {
+            "calendarID" : "c1",
+            "sourceID" : "s1",
+            "title" : "Calendar c1"
+          },
+          {
+            "calendarID" : "c2",
+            "sourceID" : "s1",
+            "title" : "Calendar c2"
+          }
+        ],
+        "engineID" : "fm",
+        "events" : [
+          {
+            "calendarID" : "c1",
+            "end" : 1789729200000,
+            "eventID" : "a",
+            "location" : "Maple Studio",
+            "sourceID" : "s1",
+            "start" : 1789725600000,
+            "title" : "Ballet"
+          },
+          {
+            "calendarID" : "c2",
+            "end" : 1789729200000,
+            "eventID" : "b",
+            "location" : "Maple Studio",
+            "sourceID" : "s1",
+            "start" : 1789725600000,
+            "title" : "Tap"
+          }
+        ],
+        "lessons" : [
+          {
+            "a" : 0,
+            "b" : 1,
+            "decision" : "same",
+            "now" : 1789639200000
+          }
+        ],
+        "verdicts" : null
+      },
+      "name" : "hand-197-manual-venue-lesson-same"
+    },
+    {
+      "expected" : {
+        "candidates" : {
+          "s1\/a\/1789725600" : [
+            "s1\/b\/1789725600"
+          ],
+          "s1\/b\/1789725600" : [
+            "s1\/a\/1789725600"
+          ]
+        },
+        "events" : [
+          {
+            "additionalCalendarKeys" : [],
+            "calendarKey" : "s1\/c1",
+            "conferenceURLs" : [],
+            "contentKey" : "ballet|1789725600|1789729200",
+            "displayStart" : null,
+            "end" : 1789729200000,
+            "eventID" : "a",
+            "id" : "s1\/a\/1789725600",
+            "isAllDay" : false,
+            "location" : "Maple Studio",
+            "mergeProvenance" : null,
+            "mergedMembers" : [],
+            "notes" : null,
+            "otherAttendeeCount" : 0,
+            "responseStatus" : null,
+            "sourceID" : "s1",
+            "start" : 1789725600000,
+            "title" : "Ballet",
+            "url" : null
+          },
+          {
+            "additionalCalendarKeys" : [],
+            "calendarKey" : "s1\/c2",
+            "conferenceURLs" : [],
+            "contentKey" : "tap|1789725600|1789729200",
+            "displayStart" : null,
+            "end" : 1789729200000,
+            "eventID" : "b",
+            "id" : "s1\/b\/1789725600",
+            "isAllDay" : false,
+            "location" : "Maple Studio",
+            "mergeProvenance" : null,
+            "mergedMembers" : [],
+            "notes" : null,
+            "otherAttendeeCount" : 0,
+            "responseStatus" : null,
+            "sourceID" : "s1",
+            "start" : 1789725600000,
+            "title" : "Tap",
+            "url" : null
+          }
+        ],
+        "pending" : [],
+        "usedLessonKeys" : [
+          "ballet|s1\/c1#tap|s1\/c2"
+        ]
+      },
+      "input" : {
+        "calendars" : [
+          {
+            "calendarID" : "c1",
+            "sourceID" : "s1",
+            "title" : "Calendar c1"
+          },
+          {
+            "calendarID" : "c2",
+            "sourceID" : "s1",
+            "title" : "Calendar c2"
+          }
+        ],
+        "engineID" : "fm",
+        "events" : [
+          {
+            "calendarID" : "c1",
+            "end" : 1789729200000,
+            "eventID" : "a",
+            "location" : "Maple Studio",
+            "sourceID" : "s1",
+            "start" : 1789725600000,
+            "title" : "Ballet"
+          },
+          {
+            "calendarID" : "c2",
+            "end" : 1789729200000,
+            "eventID" : "b",
+            "location" : "Maple Studio",
+            "sourceID" : "s1",
+            "start" : 1789725600000,
+            "title" : "Tap"
+          }
+        ],
+        "lessons" : [
+          {
+            "a" : 0,
+            "b" : 1,
+            "decision" : "different",
+            "now" : 1789639200000
+          }
+        ],
+        "verdicts" : [
+          {
+            "answer" : "same",
+            "end" : 1789729200000,
+            "engine" : {
+              "displayName" : "Foundation Models",
+              "id" : "fm",
+              "isOnDevice" : true
+            },
+            "now" : 1789639200000,
+            "requestID" : "j2-8844756ee2ba260f"
+          }
+        ]
+      },
+      "name" : "hand-197-manual-venue-lesson-different-with-cached-same"
+    },
+    {
+      "expected" : {
+        "candidates" : {
           "s1\/e2\/1789736400" : [
             "s1\/e3\/1789736400"
           ],

@@ -236,16 +236,264 @@ fn same_location_does_not_override_different_conference_links() {
 }
 
 #[test]
-fn same_location_merges_including_containment() {
+fn same_location_requires_matching_titles_including_containment() {
     let a = ev("1").title("Doctor").location("1234 Main St").build();
     let b = ev("2")
         .title("Intermountain Health")
         .cal("o")
         .location("Intermountain Health, 1234 Main St")
         .build();
+    assert_eq!(decide(&a, &b), PairDecision::Manual);
+    let same_title = ev("3")
+        .title("Doctor")
+        .cal("o")
+        .location("Intermountain Health, 1234 Main St")
+        .minutes(45)
+        .build();
+    assert_eq!(
+        decide(&a, &same_title),
+        PairDecision::Merge(MergeReason::SameLocation)
+    );
+}
+
+#[test]
+fn timed_exact_match_respects_location_conflict_unless_a_strong_identity_matches() {
+    let first = || ev("1").title("Practice").location("North Park").minutes(60);
+    let second = || {
+        ev("2")
+            .title("Practice")
+            .cal("other")
+            .location("South Field")
+            .minutes(60)
+    };
+    assert_eq!(
+        decide(&first().build(), &second().build()),
+        PairDecision::Separate(SeparateReason::ConflictingLocation)
+    );
+    let uid_a = first().uid("shared-197").scope(UidScope::Global).build();
+    let uid_b = second().uid("shared-197").scope(UidScope::Global).build();
+    assert_eq!(decide(&uid_a, &uid_b), MERGE_EXACT);
+    let conf_a = first().conf("https://acme.zoom.us/j/555").build();
+    let conf_b = second().conf("https://acme.zoom.us/j/555").build();
+    assert_eq!(decide(&conf_a, &conf_b), MERGE_EXACT);
+
+    // Same-calendar and all-day exact matches keep their existing priority.
+    let same_a = first().build();
+    let same_b = ev("2")
+        .title("Practice")
+        .location("South Field")
+        .minutes(60)
+        .build();
+    assert_eq!(decide(&same_a, &same_b), MERGE_EXACT);
+    let all_day_a = ev("3")
+        .title("Holiday")
+        .all_day()
+        .location("North Park")
+        .build();
+    let all_day_b = ev("4")
+        .title("Holiday")
+        .cal("other")
+        .all_day()
+        .location("South Field")
+        .build();
+    assert_eq!(decide(&all_day_a, &all_day_b), MERGE_EXACT);
+}
+
+#[test]
+fn shared_venue_merges_only_with_matching_nonempty_titles_and_no_disjoint_contacts() {
+    let venue = "Riverside Hall";
+    let ballet = ev("1").title("Ballet").location(venue).minutes(60).build();
+    let tap = ev("2")
+        .title("Tap")
+        .cal("o")
+        .location(venue)
+        .minutes(60)
+        .build();
+    assert_eq!(decide(&ballet, &tap), PairDecision::Manual);
+
+    let same_title = ev("3")
+        .title("BALLET!")
+        .cal("o")
+        .location(venue)
+        .minutes(60)
+        .build();
+    assert_eq!(
+        decide(&ballet, &same_title),
+        PairDecision::Merge(MergeReason::SameLocation)
+    );
+    let contained = ev("4")
+        .title("Ballet")
+        .cal("o")
+        .location("Building 2, Riverside Hall, floor 3")
+        .minutes(45)
+        .build();
+    assert_eq!(
+        decide(&ballet, &contained),
+        PairDecision::Merge(MergeReason::SameLocation)
+    );
+    let copy = ev("5")
+        .title("Ballet (copy)")
+        .cal("o")
+        .location(venue)
+        .minutes(60)
+        .build();
+    assert_eq!(decide(&ballet, &copy), PairDecision::Manual);
+
+    let blank_a = ev("6").title("").location(venue).minutes(60).build();
+    let blank_b = ev("7")
+        .title("")
+        .cal("o")
+        .location(venue)
+        .minutes(45)
+        .build();
+    assert_eq!(decide(&blank_a, &blank_b), PairDecision::Manual);
+
+    let with_guest = ev("8")
+        .title("Ballet")
+        .cal("a")
+        .location(venue)
+        .attendees(vec![attendee("a@x.com")])
+        .minutes(60)
+        .build();
+    let other_guest = ev("9")
+        .title("Ballet")
+        .cal("b")
+        .location(venue)
+        .attendees(vec![attendee("b@x.com")])
+        .minutes(45)
+        .build();
+    assert_eq!(
+        decide(&with_guest, &other_guest),
+        PairDecision::Separate(SeparateReason::ConflictingAttendees)
+    );
+    let mut with_organizer = ev("10")
+        .title("Ballet")
+        .cal("b")
+        .location(venue)
+        .minutes(45)
+        .build();
+    with_organizer.event.organizer = Some(organizer("b@x.com"));
+    assert_eq!(
+        decide(&with_guest, &with_organizer),
+        PairDecision::Separate(SeparateReason::ConflictingAttendees)
+    );
+    let without_guest = ev("11")
+        .title("Ballet")
+        .cal("c")
+        .location(venue)
+        .minutes(45)
+        .build();
+    assert_eq!(
+        decide(&with_guest, &without_guest),
+        PairDecision::Merge(MergeReason::SameLocation)
+    );
+
+    // Exact content at a shared venue still respects disjoint contacts and the title rule.
+    let exact_disjoint_a = ev("12")
+        .title("Weekly sync")
+        .cal("a")
+        .location("Dentist Office")
+        .attendees(vec![attendee("a@x.com")])
+        .build();
+    let exact_disjoint_b = ev("13")
+        .title("Weekly sync")
+        .cal("b")
+        .location("Building 2, Dentist Office, floor 3")
+        .attendees(vec![attendee("b@x.com")])
+        .build();
+    assert_eq!(
+        decide(&exact_disjoint_a, &exact_disjoint_b),
+        PairDecision::Separate(SeparateReason::ConflictingAttendees)
+    );
+    let exact_blank_a = ev("14").title("").location(venue).build();
+    let exact_blank_b = ev("15").title("").cal("o").location(venue).build();
+    assert_eq!(decide(&exact_blank_a, &exact_blank_b), PairDecision::Manual);
+    let exact_shared_a = ev("16")
+        .title("Weekly sync")
+        .cal("a")
+        .location("Dentist Office")
+        .attendees(vec![attendee("k@x.com")])
+        .build();
+    let exact_shared_b = ev("17")
+        .title("Weekly sync")
+        .cal("b")
+        .location("Building 2, Dentist Office, floor 3")
+        .attendees(vec![attendee("k@x.com")])
+        .build();
+    assert_eq!(decide(&exact_shared_a, &exact_shared_b), MERGE_EXACT);
+}
+
+#[test]
+fn shared_venue_strong_identifiers_precede_manual() {
+    let venue = "Maple Studio";
+    let uid_a = ev("1")
+        .title("Ballet")
+        .location(venue)
+        .uid("shared-197")
+        .scope(UidScope::Global)
+        .build();
+    let uid_b = ev("2")
+        .title("Tap")
+        .cal("o")
+        .location(venue)
+        .uid("shared-197")
+        .scope(UidScope::Global)
+        .build();
+    assert_eq!(
+        decide(&uid_a, &uid_b),
+        PairDecision::Merge(MergeReason::ExternalUid)
+    );
+    let conference_a = ev("3")
+        .title("Ballet")
+        .location(venue)
+        .conf("https://acme.zoom.us/j/555")
+        .build();
+    let conference_b = ev("4")
+        .title("Tap")
+        .cal("o")
+        .location(venue)
+        .conf("https://acme.zoom.us/j/555")
+        .build();
+    assert_eq!(
+        decide(&conference_a, &conference_b),
+        PairDecision::Merge(MergeReason::ConferenceLink)
+    );
+}
+
+#[test]
+fn shared_venue_does_not_accept_copy_markers_or_expanded_addresses() {
+    let standup = ev("1").title("Standup").location("Main St").build();
+    let copy = ev("2")
+        .title("Standup (copy)")
+        .cal("o")
+        .location("Main St")
+        .build();
+    assert_eq!(decide(&standup, &copy), PairDecision::Manual);
+    let repairs = ev("3").title("Repairs").location("93 Market Road").build();
+    let hearth = ev("4")
+        .title("Hearth Works")
+        .cal("o")
+        .location("Hearth Works, 93 Market Road")
+        .build();
+    assert_eq!(decide(&repairs, &hearth), PairDecision::Manual);
+}
+
+#[test]
+fn short_venue_codes_remain_conflicting_locations() {
+    let a = ev("1")
+        .title("Boarding")
+        .location("PDX")
+        .minutes(60)
+        .build();
+    let b = ev("2")
+        .title("Boarding")
+        .cal("o")
+        .location("Terminal C, PDX")
+        .minutes(45)
+        .build();
     assert_eq!(
         decide(&a, &b),
-        PairDecision::Merge(MergeReason::SameLocation)
+        PairDecision::Separate(SeparateReason::ConflictingLocation)
     );
 }
 

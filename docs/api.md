@@ -202,6 +202,40 @@ this repository ships and tests; it wraps `Engine` with a current-thread runtime
 queue of section 5.4. There is no separate runnable Rust embedding example: to see one, read
 `crates/timetug-engine-c/src/engine_session.rs`.
 
+### 3.6 Duplicate matching rules
+
+`DuplicateRules::decide` is the deterministic pair rule engine used by `DuplicateResolver`. Its precedence is:
+
+1. Identical content (same title, start and end) merges as `ExactMatch`. For a timed pair on different calendars
+   inside the time gate, conflicting locations separate as `ConflictingLocation` unless the events share a scoped UID
+   or a recognized conference identity; at a shared or contained location, populated disjoint contact sets separate as
+   `ConflictingAttendees` and an empty normalized title is `Manual`. Otherwise the result remains `ExactMatch`.
+   Same-calendar, all-day and out-of-gate exact matches keep their old priority.
+2. Same-calendar, all-day and out-of-gate non-exact pairs separate.
+3. Shared scoped UID or recognized conference identity merges (`ExternalUid`, `ConferenceLink`).
+4. Conflicting locations, conference links or populated disjoint attendee/organizer emails separate.
+5. A shared attendee email merges when nothing conflicts.
+6. For non-exact pairs at a shared or contained location, populated disjoint contact sets separate as
+   `ConflictingAttendees`; equal nonempty normalized titles merge as `SameLocation`; every other shared-venue pair is
+   `PairDecision::Manual`.
+7. Equal nonempty normalized titles elsewhere merge as `SameTitle`; otherwise the pair is `Ambiguous`, the only
+   route that may create a model request when inference is enabled.
+
+`PairDecision::Manual` means two cards remain visible and each event is offered as a manual merge candidate for the
+other. The resolver makes no model request for the pair, ignores cached `Same` verdicts, and blocks a third event from
+joining both sides. Explicit Same and Different lessons still decide the pair in either input order. Copies that stop
+merging automatically under these rules include different wording at a shared venue (such as `Swim lesson` /
+`Swimming`), `(copy)` titles, expanded venue addresses and date/wording variants such as `Doctor` / `Intermountain
+Health`. Strong identifiers, shared attendees, existing AI referrals and group conflict checks are preserved.
+
+Compatibility for legacy callers: `PairDecision` gains the `Manual` variant, so Rust code that matches it exhaustively
+must add an arm and treat `Manual` as blocked (keep the cards separate and do not request a model judgment). Existing
+merge reasons, separate reasons, persisted content keys, resolver candidate output, wire types and the C interface are
+unchanged. The Swift-exported dedup vector expectations remain the historical baseline; intentional #197 changes are
+pinned by explicit revisions and new hand-written vector cases in `vectors/dedup/`. In particular, 18 exported pair
+decisions and 25 exported resolver runs change: the 17 pairs and 22 runs from the Plain simulation, plus
+`generated-0152` and its three resolver runs where exact content at a shared venue had disjoint contacts.
+
 ## 4. The engine and its protocol
 
 The engine does the work: it owns the accounts, reads calendars through the connector library, resolves duplicates,
