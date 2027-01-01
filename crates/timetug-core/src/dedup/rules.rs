@@ -163,11 +163,11 @@ impl DuplicateRules {
                         let emails_a = Self::emails(a);
                         let emails_b = Self::emails(b);
                         let shared_attendee = !emails_a.is_disjoint(&emails_b);
+                        let disjoint_contacts = !emails_a.is_empty()
+                            && !emails_b.is_empty()
+                            && emails_a.is_disjoint(&emails_b);
                         if !uid_match && !shared_conference && !shared_attendee {
-                            if !emails_a.is_empty()
-                                && !emails_b.is_empty()
-                                && emails_a.is_disjoint(&emails_b)
-                            {
+                            if disjoint_contacts {
                                 return PairDecision::Separate(
                                     SeparateReason::ConflictingAttendees,
                                 );
