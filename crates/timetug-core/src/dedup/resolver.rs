@@ -119,6 +119,12 @@ impl<'a> RelevantPairs<'a> {
         }
     }
 
+    /// Whether a pair of events can carry a user lesson or be offered for a manual merge.
+    fn is_pair_eligible(&self, i: usize, j: usize) -> bool {
+        DuplicateRules::is_manual_candidate(&self.events[i], &self.events[j])
+            || self.content_keys[i] == self.content_keys[j]
+    }
+
     fn following(&self, i: usize) -> Vec<usize> {
         let mut found: BTreeSet<usize> = self
             .exact_by_key
@@ -256,8 +262,7 @@ impl DuplicateResolver {
         // other links. Evaluate that rule only when a proposed group merge needs it.
         let is_blocked = |i: usize, j: usize, learned_only: bool| -> bool {
             let (a, b) = (&events[i], &events[j]);
-            let lesson_applies = DuplicateRules::is_manual_candidate(a, b)
-                || relevant.content_keys[i] == relevant.content_keys[j];
+            let lesson_applies = relevant.is_pair_eligible(i, j);
             if lesson_applies && let Some(lesson) = lessons.decision(a, b) {
                 return lesson.decision == LessonDecision::Different;
             }
@@ -271,8 +276,7 @@ impl DuplicateResolver {
             for j in relevant.following(i) {
                 let (a, b) = (&events[i], &events[j]);
                 // Exact duplicates (even all-day or on one calendar) merge by rule, so a lesson must be able to undo that.
-                let lesson_applies = DuplicateRules::is_manual_candidate(a, b)
-                    || relevant.content_keys[i] == relevant.content_keys[j];
+                let lesson_applies = relevant.is_pair_eligible(i, j);
                 if lesson_applies && let Some(lesson) = lessons.decision(a, b) {
                     used_lesson_keys.insert(lesson.pair_key());
                     if lesson.decision == LessonDecision::Same {
@@ -393,10 +397,7 @@ impl DuplicateResolver {
         for i in 0..events.len() {
             for j in relevant.following(i) {
                 let (oi, oj) = (output_index[i], output_index[j]);
-                if oi == oj
-                    || !(DuplicateRules::is_manual_candidate(&events[i], &events[j])
-                        || relevant.content_keys[i] == relevant.content_keys[j])
-                {
+                if oi == oj || !relevant.is_pair_eligible(i, j) {
                     continue;
                 }
                 let (left_id, right_id) = (output[oi].id(), output[oj].id());

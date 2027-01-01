@@ -10,6 +10,7 @@ use crate::dedup::lesson_book::{LessonBook, LessonDecision};
 use crate::dedup::resolver::DuplicateResolver;
 use crate::model::event::TimeTugCalendarEvent as Event;
 use crate::model::merge_types::MergedMember;
+use crate::store::calendar_store::DedupState;
 
 fn equivalence_now() -> calendar_core::Timestamp {
     date("2026-09-18T09:00:00Z")
@@ -212,6 +213,71 @@ fn resolver_keeps_a_separation_across_a_chain_of_overlapping_events() {
             .build(),
     ];
     check_equivalent(&events, &LessonBook::default());
+}
+
+#[test]
+fn resolver_matches_baseline_replaying_pr1_upgrade_fixture() {
+    let fixture: DedupState =
+        serde_json::from_str(include_str!("../../../../fixtures/engine/dedup-state.json")).unwrap();
+    let lessons = fixture.lessons.clone();
+
+    // Fixed provider identities and calendars match the saved lesson and its pair key.
+    let mut sample_a = ev("upgrade-a").title("sample a").cal("x").build();
+    sample_a.source_id = "s".to_string();
+    let mut sample_b = ev("upgrade-b").title("sample b").cal("y").build();
+    sample_b.source_id = "s".to_string();
+    let mut ask_a = ev("upgrade-c")
+        .title("Doctor")
+        .start("2026-09-18T14:00:00Z")
+        .cal("work")
+        .build();
+    ask_a.source_id = "s".to_string();
+    let mut ask_b = ev("upgrade-d")
+        .title("Clinic")
+        .start("2026-09-18T14:00:00Z")
+        .cal("personal")
+        .build();
+    ask_b.source_id = "s".to_string();
+    let events = vec![sample_a, sample_b, ask_a, ask_b];
+
+    for inference_on in [false, true] {
+        let cache = inference_on.then(VerdictCache::default);
+        let baseline = BaselineDuplicateResolver::resolve(&events, &[], &lessons, cache.as_ref());
+        let actual = DuplicateResolver::resolve(&events, &[], &lessons, cache.as_ref());
+        assert_eq!(actual.events, baseline.events);
+        assert_eq!(actual.pending, baseline.pending);
+        assert_eq!(actual.candidates, baseline.candidates);
+        assert_eq!(actual.used_lesson_keys, baseline.used_lesson_keys);
+    }
+    let empty = VerdictCache::default();
+    let baseline_pending = BaselineDuplicateResolver::resolve(&events, &[], &lessons, Some(&empty));
+    let actual_pending = DuplicateResolver::resolve(&events, &[], &lessons, Some(&empty));
+    assert_eq!(actual_pending.pending, baseline_pending.pending);
+    assert_eq!(
+        actual_pending.used_lesson_keys,
+        baseline_pending.used_lesson_keys
+    );
+    assert_eq!(
+        actual_pending.used_lesson_keys,
+        std::collections::BTreeSet::from([fixture.lessons.lessons()[0].pair_key()])
+    );
+    assert_eq!(baseline_pending.pending.len(), 1);
+
+    // Replay the pending request ID with a cached verdict and compare both resolvers.
+    let mut verdicts = VerdictCache::default();
+    verdicts.store(
+        &AdjudicationVerdict::new(baseline_pending.pending[0].id.clone(), VerdictAnswer::Same),
+        &EngineInfo::new("e", "E", true),
+        add_seconds(equivalence_now(), 86_400.0),
+        equivalence_now(),
+    );
+    let baseline = BaselineDuplicateResolver::resolve(&events, &[], &lessons, Some(&verdicts));
+    let actual = DuplicateResolver::resolve(&events, &[], &lessons, Some(&verdicts));
+    assert_eq!(actual.events, baseline.events);
+    assert_eq!(actual.pending, baseline.pending);
+    assert_eq!(actual.candidates, baseline.candidates);
+    assert_eq!(actual.used_lesson_keys, baseline.used_lesson_keys);
+    assert!(actual.pending.is_empty());
 }
 
 #[test]
