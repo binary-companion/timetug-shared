@@ -3,7 +3,7 @@ use calendar_core::all_day::AllDay;
 use calendar_core::civil::{self, Unit};
 use calendar_core::time::{Zone, add_seconds};
 
-use crate::model::event::TimeTugCalendarEvent;
+use crate::model::event::{TimeTugCalendarEvent, is_visible};
 use crate::model::takeover_settings::TakeoverSettings;
 
 /// Today's events as plain data for any front end. Presentation (greying, text) is the app's job.
@@ -67,12 +67,7 @@ impl DayAgenda {
 
         let mut included: Vec<&TimeTugCalendarEvent> = events
             .iter()
-            // A merged meeting is hidden only if every calendar it appears on is hidden.
-            .filter(|e| {
-                !e.all_calendar_keys()
-                    .is_subset(&settings.hidden_calendar_keys)
-            })
-            .filter(|e| !(settings.skip_all_day_events && e.is_all_day()))
+            .filter(|event| is_visible(event, settings))
             .filter(|event| {
                 if let Some((first, end_exclusive)) = event.all_day_dates() {
                     return first <= today && today < end_exclusive;

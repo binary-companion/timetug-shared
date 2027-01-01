@@ -7,6 +7,7 @@ use calendar_core::url_string::UrlString;
 
 use crate::model::calendar_info::CalendarInfo;
 use crate::model::merge_types::{MergeProvenance, MergedMember};
+use crate::model::takeover_settings::TakeoverSettings;
 use crate::text::lowercased;
 
 /// A library event as TimeTug sees it: the provider's event plus the source it came from and the state Core adds
@@ -240,6 +241,17 @@ impl TimeTugCalendarEvent {
                 .all_content_keys()
                 .is_disjoint(&other.all_content_keys())
     }
+}
+
+/// True when the agenda and widget views show `event` under `settings`.
+///
+/// An event is hidden only when every calendar it appears on is hidden (an empty key set is a subset of every
+/// hidden set), or when it is all-day and `skip_all_day_events` is set.
+pub(crate) fn is_visible(event: &TimeTugCalendarEvent, settings: &TakeoverSettings) -> bool {
+    !event
+        .all_calendar_keys()
+        .is_subset(&settings.hidden_calendar_keys)
+        && !(settings.skip_all_day_events && event.is_all_day())
 }
 
 /// Swift's `Int(date.timeIntervalSince1970)`: whole seconds, truncated toward zero (`Timestamp::as_second` truncates
