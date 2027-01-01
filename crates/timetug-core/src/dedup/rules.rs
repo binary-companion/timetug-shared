@@ -18,7 +18,7 @@ pub enum MergeReason {
     ConferenceLink,
     /// The events share an attendee email and nothing conflicts.
     SharedAttendee,
-    /// The events have the same location and nothing conflicts.
+    /// The events have the same location, compatible titles and nothing conflicts.
     SameLocation,
     /// The titles are the same after normalization and nothing conflicts.
     SameTitle,
@@ -76,6 +76,9 @@ pub enum PairDecision {
     Merge(MergeReason),
     /// Keep the events apart, for the given reason.
     Separate(SeparateReason),
+    /// Keep the events apart automatically, but still offer each one as a manual merge candidate for the other.
+    /// No model request is made, and a cached verdict or third event must not join the pair.
+    Manual,
     /// Nothing matched and nothing conflicted: the only case a model may be asked about.
     Ambiguous,
 }
@@ -121,11 +124,67 @@ impl DuplicateRules {
             && seconds_between(b.end(), a.end()).abs() <= Self::MAX_END_DIFFERENCE
     }
 
-    /// Applies the pair rules to `a` and `b` in order: identical content merges, then same calendar, all-day and the
-    /// time gate separate, then shared UID or conference link merge, then conflicts separate, then shared attendee,
-    /// location or title merge. A pair that nothing decides is [`PairDecision::Ambiguous`].
+    /// Applies the pair rules to `a` and `b` in this order:
+    ///
+    /// 1. Identical content ([`MergeReason::ExactMatch`]) merges. For a timed pair on different calendars inside the
+    ///    time gate, unless the events share a scoped UID or a recognized conference identity: a conflicting location
+    ///    separates as [`SeparateReason::ConflictingLocation`]; conflicting conference links separate as
+    ///    [`SeparateReason::ConflictingConference`]; and at a shared or contained location, populated disjoint
+    ///    contact sets separate as [`SeparateReason::ConflictingAttendees`] and an empty normalized title is
+    ///    [`PairDecision::Manual`], unless the events share an attendee/organizer email. Otherwise the result
+    ///    remains [`MergeReason::ExactMatch`]. Same-calendar, all-day and out-of-gate exact matches keep their old
+    ///    priority.
+    /// 2. Same calendar, all-day and out-of-gate non-exact pairs separate.
+    /// 3. Shared scoped UID or recognized conference identity merges.
+    /// 4. Conflicting locations, conference links or populated disjoint contact sets separate.
+    /// 5. A shared attendee email merges when nothing conflicts.
+    /// 6. For non-exact pairs at a shared or contained location, populated disjoint contact sets separate as
+    ///    [`SeparateReason::ConflictingAttendees`]; equal nonempty normalized titles merge as
+    ///    [`MergeReason::SameLocation`]; every other shared-venue pair is [`PairDecision::Manual`].
+    /// 7. Equal nonempty normalized titles on other locations merge as [`MergeReason::SameTitle`]; otherwise the
+    ///    pair is [`PairDecision::Ambiguous`].
+    ///
+    /// [`PairDecision::Manual`] pairs are never sent to a model and cannot be joined by a cached verdict or a third
+    /// event, but they remain manual merge candidates and explicit Same lessons still merge them.
     pub fn decide(a: &TimeTugCalendarEvent, b: &TimeTugCalendarEvent) -> PairDecision {
         if a.content_key() == b.content_key() {
+            let cross_calendar =
+                a.calendar_key() != b.calendar_key() && !a.is_all_day() && !b.is_all_day();
+            if cross_calendar && Self::within_time_gate(a, b) {
+                let uid_match = a
+                    .uid_match_key()
+                    .is_some_and(|key| Some(&key) == b.uid_match_key().as_ref());
+                let conf_a = Self::conference_identities(a);
+                let conf_b = Self::conference_identities(b);
+                let shared_conference = !conf_a.is_disjoint(&conf_b);
+                let location = Self::location_relation(a.location(), b.location());
+                if uid_match || shared_conference {
+                    return PairDecision::Merge(MergeReason::ExactMatch);
+                }
+                if location == LocationRelation::Conflict {
+                    return PairDecision::Separate(SeparateReason::ConflictingLocation);
+                }
+                // Both have links and none is shared (shared links merged above).
+                if !conf_a.is_empty() && !conf_b.is_empty() {
+                    return PairDecision::Separate(SeparateReason::ConflictingConference);
+                }
+                if location == LocationRelation::Same {
+                    let emails_a = Self::emails(a);
+                    let emails_b = Self::emails(b);
+                    let shared_attendee = !emails_a.is_disjoint(&emails_b);
+                    let disjoint_contacts = !emails_a.is_empty()
+                        && !emails_b.is_empty()
+                        && emails_a.is_disjoint(&emails_b);
+                    if !shared_attendee {
+                        if disjoint_contacts {
+                            return PairDecision::Separate(SeparateReason::ConflictingAttendees);
+                        }
+                        if Self::normalize(a.title()).is_empty() {
+                            return PairDecision::Manual;
+                        }
+                    }
+                }
+            }
             return PairDecision::Merge(MergeReason::ExactMatch);
         }
         if a.calendar_key() == b.calendar_key() {
@@ -138,19 +197,26 @@ impl DuplicateRules {
             return PairDecision::Separate(SeparateReason::OutsideTimeGate);
         }
 
-        if let Some(key) = a.uid_match_key()
-            && Some(&key) == b.uid_match_key().as_ref()
-        {
-            return PairDecision::Merge(MergeReason::ExternalUid);
-        }
+        let uid_match = a
+            .uid_match_key()
+            .is_some_and(|key| Some(&key) == b.uid_match_key().as_ref());
         let conf_a = Self::conference_identities(a);
         let conf_b = Self::conference_identities(b);
-        if !conf_a.is_disjoint(&conf_b) {
+        let shared_conference = !conf_a.is_disjoint(&conf_b);
+        let location = Self::location_relation(a.location(), b.location());
+        let emails_a = Self::emails(a);
+        let emails_b = Self::emails(b);
+        let disjoint_contacts =
+            !emails_a.is_empty() && !emails_b.is_empty() && emails_a.is_disjoint(&emails_b);
+
+        if uid_match {
+            return PairDecision::Merge(MergeReason::ExternalUid);
+        }
+        if shared_conference {
             return PairDecision::Merge(MergeReason::ConferenceLink);
         }
         // Vetoes run before the weaker merge signals: a shared person or place merges two events
         // only when nothing conflicts (user decision 2026-09-19).
-        let location = Self::location_relation(a.location(), b.location());
         if location == LocationRelation::Conflict {
             return PairDecision::Separate(SeparateReason::ConflictingLocation);
         }
@@ -158,15 +224,20 @@ impl DuplicateRules {
         if !conf_a.is_empty() && !conf_b.is_empty() {
             return PairDecision::Separate(SeparateReason::ConflictingConference);
         }
-        let emails_a = Self::emails(a);
-        let emails_b = Self::emails(b);
         if !emails_a.is_disjoint(&emails_b) {
             return PairDecision::Merge(MergeReason::SharedAttendee);
         }
         if location == LocationRelation::Same {
-            return PairDecision::Merge(MergeReason::SameLocation);
+            if disjoint_contacts {
+                return PairDecision::Separate(SeparateReason::ConflictingAttendees);
+            }
+            let title = Self::normalize(a.title());
+            if !title.is_empty() && title == Self::normalize(b.title()) {
+                return PairDecision::Merge(MergeReason::SameLocation);
+            }
+            return PairDecision::Manual;
         }
-        if !emails_a.is_empty() && !emails_b.is_empty() {
+        if disjoint_contacts {
             return PairDecision::Separate(SeparateReason::ConflictingAttendees);
         }
         // The same title inside the time gate is one event copied onto two calendars (the ends often differ);

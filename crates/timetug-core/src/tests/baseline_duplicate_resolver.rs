@@ -139,7 +139,7 @@ impl BaselineDuplicateResolver {
                         j,
                         why: MergeProvenance::Rule,
                     }),
-                    PairDecision::Separate(_) => {
+                    PairDecision::Separate(_) | PairDecision::Manual => {
                         blocked.insert(Pair::new(i, j));
                     }
                     PairDecision::Ambiguous => {

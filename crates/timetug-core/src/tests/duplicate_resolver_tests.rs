@@ -3,12 +3,12 @@
 //! Five Swift tests also assert through `TakeoverPolicy`, `Scheduler` and `TakeoverLedger` (ported by Task 2); those
 //! assertions are in place beside the resolver assertions.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use calendar_core::model::ResponseStatus;
+use calendar_core::model::{ResponseStatus, UidScope};
 use calendar_core::time::add_seconds;
 
-use super::dedup_support::{ev, identities};
+use super::dedup_support::{attendee, ev, identities};
 use super::support::{date, opted_in, recorded_at};
 use crate::dedup::adjudication::{AdjudicationVerdict, EngineInfo, VerdictAnswer, VerdictCache};
 use crate::dedup::lesson_book::{LessonBook, LessonDecision};
@@ -90,7 +90,7 @@ fn resolve_asking(events: &[TimeTugCalendarEvent]) -> DuplicateResolution {
 fn check_route(a: TimeTugCalendarEvent, b: TimeTugCalendarEvent, expected: PairDecision) {
     let (events, pending) = match expected {
         PairDecision::Merge(_) => (1, 0),
-        PairDecision::Separate(_) => (2, 0),
+        PairDecision::Separate(_) | PairDecision::Manual => (2, 0),
         PairDecision::Ambiguous => (2, 1),
     };
     for pair in [[a.clone(), b.clone()], [b, a]] {
@@ -106,12 +106,16 @@ fn check_route(a: TimeTugCalendarEvent, b: TimeTugCalendarEvent, expected: PairD
             (events, pending),
             "{titles:?}"
         );
+        if events == 2 {
+            assert_eq!(ids(&result.candidates[&pair[0].id()]), [pair[1].id()]);
+            assert_eq!(ids(&result.candidates[&pair[1].id()]), [pair[0].id()]);
+        }
     }
 }
 
 #[test]
 fn duplicate_routing_copies() {
-    use PairDecision::{Ambiguous, Merge, Separate};
+    use PairDecision::{Ambiguous, Manual, Merge, Separate};
     let first = || ev("a").cal("personal").minutes(60);
     let second = || ev("b").cal("family").minutes(60);
 
@@ -124,7 +128,7 @@ fn duplicate_routing_copies() {
         (
             first().title("Swim lesson").location("Azure Pool"),
             second().title("Swimming").location("Azure Pool"),
-            Merge(MergeReason::SameLocation),
+            Manual,
         ),
         (
             first().title("Jo & Sam dance"),
@@ -165,7 +169,7 @@ fn duplicate_routing_copies() {
 
 #[test]
 fn duplicate_routing_distinct_appointments() {
-    use PairDecision::{Ambiguous, Merge, Separate};
+    use PairDecision::{Ambiguous, Manual, Separate};
     let first = || ev("a").cal("personal").minutes(60);
     let second = || ev("b").cal("family").minutes(60);
 
@@ -198,20 +202,274 @@ fn duplicate_routing_distinct_appointments() {
         (
             first().title("Ballet").location("Maple Studio"),
             second().title("Tap").location("Maple Studio"),
-            Merge(MergeReason::SameLocation),
+            Manual,
         ),
         (
             first().title("Jo checkup").location("Azure Clinic"),
             second().title("Sam checkup").location("Azure Clinic"),
-            Merge(MergeReason::SameLocation),
+            Manual,
         ),
         (
             first().title("Practice").location("North Park"),
             second().title("Practice").location("South Field"),
-            Merge(MergeReason::ExactMatch),
+            Separate(SeparateReason::ConflictingLocation),
+        ),
+        (
+            first()
+                .title("Weekly sync")
+                .location("Dentist Office")
+                .attendees(vec![attendee("a@x.com")]),
+            second()
+                .title("Weekly sync")
+                .location("Building 2, Dentist Office, floor 3")
+                .attendees(vec![attendee("b@x.com")]),
+            Separate(SeparateReason::ConflictingAttendees),
         ),
     ] {
         check_route(a.build(), b.build(), route);
+    }
+}
+
+fn manual_venue_pair() -> (TimeTugCalendarEvent, TimeTugCalendarEvent) {
+    let a = ev("a")
+        .title("Ballet")
+        .cal("personal")
+        .location("Maple Studio")
+        .minutes(60)
+        .build();
+    let b = ev("b")
+        .title("Tap")
+        .cal("family")
+        .location("Maple Studio")
+        .minutes(60)
+        .build();
+    (a, b)
+}
+
+fn cached_request_verdict(
+    a: &TimeTugCalendarEvent,
+    b: &TimeTugCalendarEvent,
+    answer: VerdictAnswer,
+) -> VerdictCache {
+    let mut cache = VerdictCache::default();
+    let request =
+        DuplicateResolver::make_request(a, b, &BTreeMap::new(), &LessonBook::default(), "unknown");
+    assert!(!request.id.is_empty());
+    cache.store(
+        &AdjudicationVerdict::new(request.id, answer),
+        &engine(),
+        add_seconds(t0(), 86_400.0),
+        t0(),
+    );
+    cache
+}
+
+fn card_titles(event: &TimeTugCalendarEvent) -> BTreeSet<String> {
+    let mut titles: BTreeSet<String> = event
+        .merged_members
+        .iter()
+        .map(|m| m.title.clone())
+        .collect();
+    if titles.is_empty() {
+        titles.insert(event.title().to_string());
+    }
+    titles
+}
+
+#[test]
+fn manual_venue_pairs_stay_manual_with_inference_off_and_on() {
+    let (a, b) = manual_venue_pair();
+    for pair in [[a.clone(), b.clone()], [b, a]] {
+        assert_eq!(
+            DuplicateRules::decide(&pair[0], &pair[1]),
+            PairDecision::Manual
+        );
+        for verdicts in [None, Some(VerdictCache::default())] {
+            let result = resolve_with(&pair, &LessonBook::default(), verdicts.as_ref());
+            assert_eq!(result.events.len(), 2);
+            assert!(result.pending.is_empty());
+            assert!(result.events.iter().all(|e| e.merged_members.is_empty()));
+            assert_eq!(ids(&result.candidates[&pair[0].id()]), [pair[1].id()]);
+            assert_eq!(ids(&result.candidates[&pair[1].id()]), [pair[0].id()]);
+        }
+    }
+}
+
+#[test]
+fn cached_verdicts_cannot_merge_a_manual_venue_pair() {
+    let (a, b) = manual_venue_pair();
+    for answer in [
+        VerdictAnswer::Same,
+        VerdictAnswer::Different,
+        VerdictAnswer::Unsure,
+    ] {
+        let verdicts = cached_request_verdict(&a, &b, answer);
+        for pair in [[a.clone(), b.clone()], [b.clone(), a.clone()]] {
+            let result = resolve_with(&pair, &LessonBook::default(), Some(&verdicts));
+            assert_eq!(result.events.len(), 2, "{answer:?}");
+            assert!(result.pending.is_empty(), "{answer:?}");
+            assert_eq!(ids(&result.candidates[&pair[0].id()]), [pair[1].id()]);
+            assert_eq!(ids(&result.candidates[&pair[1].id()]), [pair[0].id()]);
+        }
+    }
+}
+
+#[test]
+fn a_third_event_cannot_bridge_a_manual_venue_pair() {
+    let a = ev("a")
+        .title("Ballet")
+        .cal("personal")
+        .location("Maple Studio")
+        .minutes(60)
+        .uid("shared-a")
+        .scope(UidScope::Global)
+        .build();
+    let b = ev("b")
+        .title("Tap")
+        .cal("family")
+        .location("Maple Studio")
+        .minutes(60)
+        .conf("https://acme.zoom.us/j/555")
+        .build();
+    let bridge = ev("c")
+        .title("Rehearsal")
+        .cal("work")
+        .location("Maple Studio")
+        .minutes(60)
+        .uid("shared-a")
+        .scope(UidScope::Global)
+        .conf("https://acme.zoom.us/j/555")
+        .build();
+    assert_eq!(DuplicateRules::decide(&a, &b), PairDecision::Manual);
+    assert_eq!(
+        DuplicateRules::decide(&a, &bridge),
+        PairDecision::Merge(MergeReason::ExternalUid)
+    );
+    assert_eq!(
+        DuplicateRules::decide(&b, &bridge),
+        PairDecision::Merge(MergeReason::ConferenceLink)
+    );
+    let mut verdicts = VerdictCache::default();
+    for (x, y) in [(&a, &b), (&a, &bridge), (&b, &bridge)] {
+        let request = DuplicateResolver::make_request(
+            x,
+            y,
+            &BTreeMap::new(),
+            &LessonBook::default(),
+            "unknown",
+        );
+        verdicts.store(
+            &AdjudicationVerdict::new(request.id, VerdictAnswer::Same),
+            &engine(),
+            add_seconds(t0(), 86_400.0),
+            t0(),
+        );
+    }
+    let pool = [a, b, bridge];
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let events: Vec<_> = order.iter().map(|&i| pool[i].clone()).collect();
+        for use_cache in [false, true] {
+            let result = resolve_with(
+                &events,
+                &LessonBook::default(),
+                use_cache.then_some(&verdicts),
+            );
+            assert_eq!(result.events.len(), 2, "{order:?} cache={use_cache}");
+            assert!(result.pending.is_empty());
+            let sets: Vec<_> = result.events.iter().map(card_titles).collect();
+            assert_eq!(sets.iter().filter(|s| s.contains("Rehearsal")).count(), 1);
+            assert!(sets.iter().any(|s| s.contains("Ballet")));
+            assert!(sets.iter().any(|s| s.contains("Tap")));
+            assert!(
+                sets.iter()
+                    .all(|s| !(s.contains("Ballet") && s.contains("Tap")))
+            );
+        }
+    }
+}
+
+#[test]
+fn a_copy_of_one_manual_side_does_not_join_the_other_side() {
+    let (a, b) = manual_venue_pair();
+    let copy = ev("c")
+        .title("Ballet")
+        .cal("third")
+        .location("Maple Studio")
+        .minutes(60)
+        .build();
+    assert_eq!(
+        DuplicateRules::decide(&a, &copy),
+        PairDecision::Merge(MergeReason::ExactMatch)
+    );
+    assert_eq!(DuplicateRules::decide(&b, &copy), PairDecision::Manual);
+    let mut verdicts = VerdictCache::default();
+    for (x, y) in [(&a, &b), (&b, &copy)] {
+        let request = DuplicateResolver::make_request(
+            x,
+            y,
+            &BTreeMap::new(),
+            &LessonBook::default(),
+            "unknown",
+        );
+        verdicts.store(
+            &AdjudicationVerdict::new(request.id, VerdictAnswer::Same),
+            &engine(),
+            add_seconds(t0(), 86_400.0),
+            t0(),
+        );
+    }
+    for pair in [
+        [a.clone(), b.clone(), copy.clone()],
+        [copy, b.clone(), a.clone()],
+    ] {
+        let result = resolve_with(&pair, &LessonBook::default(), Some(&verdicts));
+        assert_eq!(result.events.len(), 2);
+        assert!(result.pending.is_empty());
+        let sets: Vec<_> = result.events.iter().map(card_titles).collect();
+        assert!(sets.iter().any(|s| s.contains("Ballet")));
+        assert!(sets.iter().any(|s| s.contains("Tap")));
+        assert!(
+            sets.iter()
+                .all(|s| !(s.contains("Ballet") && s.contains("Tap")))
+        );
+    }
+}
+
+#[test]
+fn manual_venue_pair_honors_explicit_same_and_different_lessons_in_both_orders() {
+    let (a, b) = manual_venue_pair();
+    let mut same = LessonBook::default();
+    same.record(&member(&a), &member(&b), LessonDecision::Same, t0());
+    let mut different = LessonBook::default();
+    different.record(&member(&a), &member(&b), LessonDecision::Different, t0());
+    let cached_same = cached_request_verdict(&a, &b, VerdictAnswer::Same);
+    for pair in [[a.clone(), b.clone()], [b, a]] {
+        for inference in [None, Some(&cached_same)] {
+            let result = resolve_with(&pair, &same, inference);
+            assert_eq!(result.events.len(), 1);
+            assert_eq!(
+                result.events[0].merge_provenance,
+                Some(MergeProvenance::UserConfirmed)
+            );
+            assert_eq!(result.used_lesson_keys.len(), 1);
+            assert!(result.pending.is_empty());
+        }
+        for inference in [None, Some(&cached_same)] {
+            let result = resolve_with(&pair, &different, inference);
+            assert_eq!(result.events.len(), 2);
+            assert!(result.pending.is_empty());
+            assert!(result.events.iter().all(|e| e.merged_members.is_empty()));
+            assert_eq!(result.used_lesson_keys.len(), 1);
+            assert_eq!(ids(&result.candidates[&pair[0].id()]), [pair[1].id()]);
+            assert_eq!(ids(&result.candidates[&pair[1].id()]), [pair[0].id()]);
+        }
     }
 }
 

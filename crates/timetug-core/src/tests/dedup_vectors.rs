@@ -1,5 +1,7 @@
-//! Replays `vectors/dedup/pair-decisions.json` (640 pairs) and `vectors/dedup/resolutions.json` (310 resolver runs),
-//! made by the Swift code at the baseline. The event shape is "EventSpec" of `Sources/VectorExporter/EventSpec.swift`.
+//! Replays `vectors/dedup/pair-decisions.json` (640 Swift baseline pairs plus 13 hand-written #197 pairs) and
+//! `vectors/dedup/resolutions.json` (310 Swift baseline resolver runs plus five hand-written #197 runs). The
+//! exported expectations stay unchanged; intentional #197 changes are pinned in `plain_197_*` revisions below. The
+//! event shape is "EventSpec" of `Sources/VectorExporter/EventSpec.swift`.
 
 use calendar_core::Timestamp;
 use calendar_core::model::{
@@ -13,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::dedup::adjudication::{AdjudicationVerdict, EngineInfo, VerdictAnswer, VerdictCache};
 use crate::dedup::lesson_book::{LessonBook, LessonDecision};
 use crate::dedup::resolver::DuplicateResolver;
-use crate::dedup::rules::{DuplicateRules, PairDecision};
+use crate::dedup::rules::{DuplicateRules, PairDecision, SeparateReason};
 use crate::model::calendar_info::CalendarInfo;
 use crate::model::event::TimeTugCalendarEvent;
 use crate::model::merge_types::{MergeProvenance, MergedMember};
@@ -174,6 +176,7 @@ fn decision_json(decision: &PairDecision) -> Value {
     match decision {
         PairDecision::Merge(reason) => json!({"kind": "merge", "reason": reason.as_str()}),
         PairDecision::Separate(reason) => json!({"kind": "separate", "reason": reason.as_str()}),
+        PairDecision::Manual => json!({"kind": "manual"}),
         PairDecision::Ambiguous => json!({"kind": "ambiguous"}),
     }
 }
@@ -187,13 +190,42 @@ fn report(area: &str, total: usize, failures: Vec<String>) {
     );
 }
 
+/// Exported baseline pair decisions that #197 intentionally changes. The original JSON expectation stays untouched;
+/// these revisions pin the new decision and the unchanged detail fields. Hand-written cases added for #197 exercise
+/// the same rules independently.
+fn plain_197_pair_revision(name: &str) -> Option<PairDecision> {
+    Some(match name {
+        "hand-same-location"
+        | "hand-contained-location"
+        | "generated-0006"
+        | "generated-0033"
+        | "generated-0067"
+        | "generated-0125"
+        | "generated-0170"
+        | "generated-0280"
+        | "generated-0289"
+        | "generated-0319"
+        | "generated-0320"
+        | "generated-0482" => PairDecision::Manual,
+        "generated-0111" | "generated-0152" | "generated-0459" | "generated-0538" => {
+            PairDecision::Separate(SeparateReason::ConflictingAttendees)
+        }
+        "hand-same-title-vetoed-by-location" | "generated-0341" => {
+            PairDecision::Separate(SeparateReason::ConflictingLocation)
+        }
+        "generated-0330" => PairDecision::Separate(SeparateReason::ConflictingConference),
+        _ => return None,
+    })
+}
+
 #[test]
 fn pair_decisions_vector() {
     let file: Value = serde_json::from_str(PAIR_DECISIONS).unwrap();
     assert_eq!(file["area"], "dedup/pair-decisions");
     let cases = file["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 640);
+    assert_eq!(cases.len(), 654);
     let mut failures = Vec::new();
+    let mut revised = 0;
     for case in cases {
         let name = case["name"].as_str().unwrap();
         let a = event_from_spec(&case["input"]["a"]);
@@ -208,13 +240,16 @@ fn pair_decisions_vector() {
             "detailSummaryA": DuplicateRules::detail_summary(&a),
             "detailSummaryB": DuplicateRules::detail_summary(&b),
         });
-        if actual != case["expected"] {
-            failures.push(format!(
-                "{name}: expected {}, got {actual}",
-                case["expected"]
-            ));
+        let mut expected = case["expected"].clone();
+        if let Some(decision) = plain_197_pair_revision(name) {
+            expected["decide"] = decision_json(&decision);
+            revised += 1;
+        }
+        if actual != expected {
+            failures.push(format!("{name}: expected {expected}, got {actual}"));
         }
     }
+    assert_eq!(revised, 19);
     report("dedup/pair-decisions", cases.len(), failures);
 }
 
@@ -301,21 +336,106 @@ pub(super) fn resolve_input(input: &Value) -> Value {
     })
 }
 
+struct ResolutionRevision {
+    cards: usize,
+    candidate_pairs: usize,
+    pending: usize,
+}
+
+/// Exported baseline resolver runs that #197 intentionally changes, pinned by their new card, reciprocal candidate
+/// pair and pending request counts. Lesson usage must stay identical to the baseline run. All other exported runs
+/// must still match the Swift baseline byte for byte in the replayed JSON shape.
+fn plain_197_resolution_revision(name: &str) -> Option<ResolutionRevision> {
+    let revision = |cards, candidate_pairs, pending| ResolutionRevision {
+        cards,
+        candidate_pairs,
+        pending,
+    };
+    Some(match name {
+        "generated-0010" => revision(4, 6, 1),
+        "generated-0011" => revision(15, 20, 0),
+        "generated-0018" => revision(9, 13, 0),
+        "generated-0036" => revision(8, 7, 0),
+        "generated-0040" => revision(23, 90, 0),
+        "generated-0048" => revision(7, 8, 0),
+        "generated-0049" => revision(19, 41, 3),
+        "generated-0050" => revision(4, 1, 0),
+        "generated-0060" => revision(5, 3, 0),
+        "generated-0081" => revision(18, 49, 0),
+        "generated-0091" => revision(21, 43, 0),
+        "generated-0096" => revision(20, 26, 1),
+        "generated-0109" => revision(21, 48, 0),
+        "generated-0119" => revision(21, 41, 0),
+        "generated-0146" => revision(15, 15, 0),
+        "generated-0167" => revision(10, 9, 0),
+        "generated-0183" => revision(11, 12, 0),
+        "generated-0189" => revision(13, 42, 1),
+        "generated-0192" => revision(24, 52, 1),
+        "generated-0198" => revision(24, 42, 1),
+        "generated-0201" => revision(8, 4, 0),
+        "generated-0214" => revision(9, 12, 0),
+        "generated-0249" => revision(14, 34, 0),
+        "generated-0286" => revision(20, 76, 1),
+        "generated-0290" => revision(6, 3, 0),
+        "generated-0291" => revision(6, 5, 0),
+        "generated-0299" => revision(17, 45, 0),
+        _ => return None,
+    })
+}
+
+fn candidate_pairs(value: &Value) -> usize {
+    let entries: usize = value["candidates"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|list| list.as_array().unwrap().len())
+        .sum();
+    assert_eq!(entries % 2, 0, "candidates must be reciprocal");
+    entries / 2
+}
+
 #[test]
 fn resolutions_vector() {
     let file: Value = serde_json::from_str(RESOLUTIONS).unwrap();
     assert_eq!(file["area"], "dedup/resolutions");
     let cases = file["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 310);
+    assert_eq!(cases.len(), 315);
     let mut failures = Vec::new();
+    let mut revised = 0;
     for case in cases {
         let name = case["name"].as_str().unwrap();
         let actual = resolve_input(&case["input"]);
-        if actual != case["expected"] {
+        if let Some(revision) = plain_197_resolution_revision(name) {
+            assert_ne!(
+                actual, case["expected"],
+                "{name}: listed as revised but still matches the baseline"
+            );
+            assert_eq!(
+                actual["events"].as_array().unwrap().len(),
+                revision.cards,
+                "{name}: card count"
+            );
+            assert_eq!(
+                candidate_pairs(&actual),
+                revision.candidate_pairs,
+                "{name}: reciprocal candidate pairs"
+            );
+            assert_eq!(
+                actual["pending"].as_array().unwrap().len(),
+                revision.pending,
+                "{name}: pending request count"
+            );
+            assert_eq!(
+                actual["usedLessonKeys"], case["expected"]["usedLessonKeys"],
+                "{name}: used lesson keys"
+            );
+            revised += 1;
+        } else if actual != case["expected"] {
             failures.push(format!(
                 "{name}: resolver output differs from the Swift baseline"
             ));
         }
     }
+    assert_eq!(revised, 27);
     report("dedup/resolutions", cases.len(), failures);
 }
