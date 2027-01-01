@@ -18,7 +18,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use calendar_core::Timestamp;
-use calendar_core::all_day::AllDay;
+use calendar_core::all_day::{AllDay, CalendarDate};
 use calendar_core::civil::{self, Unit};
 use calendar_core::failure::Outcome;
 use calendar_core::source_types::SourceNotice;
@@ -162,6 +162,30 @@ fn add_days(days: i64, to: Timestamp, zone: &Zone) -> Timestamp {
     civil::add(Unit::Day, days, to, zone).unwrap_or_else(|| add_seconds(to, 86_400.0 * days as f64))
 }
 
+/// One snapshot window with the all-day date bounds computed once in the store's active zone.
+struct SnapshotWindow {
+    interval: DateInterval,
+    first_date: CalendarDate,
+    last_date: CalendarDate,
+}
+
+impl SnapshotWindow {
+    fn new(interval: DateInterval, zone: &Zone) -> SnapshotWindow {
+        SnapshotWindow {
+            interval,
+            first_date: AllDay::date_of(interval.start, zone),
+            last_date: AllDay::date_of(add_seconds(interval.end, -1.0), zone),
+        }
+    }
+
+    fn contains(&self, event: &TimeTugCalendarEvent) -> bool {
+        if let Some((first, end_exclusive)) = event.all_day_dates() {
+            return end_exclusive > self.first_date && first <= self.last_date;
+        }
+        event.end() > self.interval.start && event.start() < self.interval.end
+    }
+}
+
 /// Everything the Swift actor keeps in stored properties (except the constants `adjudicator` and `passClock`'s
 /// owner, which sit beside it).
 struct State {
@@ -285,17 +309,11 @@ impl State {
             .flat_map(|id| self.last_calendars.get(id).cloned().unwrap_or_default())
             .collect();
         let widget_window = self.last_widget_window.unwrap_or(window);
-        let first_date = AllDay::date_of(widget_window.start, &self.zone);
-        let last_date = AllDay::date_of(add_seconds(widget_window.end, -1.0), &self.zone);
+        let widget_bounds = SnapshotWindow::new(widget_window, &self.zone);
         let mut raw: Vec<TimeTugCalendarEvent> = source_ids
             .iter()
             .flat_map(|id| self.last_events.get(id).into_iter().flatten())
-            .filter(|event| {
-                if let Some((first, end_exclusive)) = event.all_day_dates() {
-                    return end_exclusive > first_date && first <= last_date;
-                }
-                event.end() > widget_window.start && event.start() < widget_window.end
-            })
+            .filter(|event| widget_bounds.contains(event))
             .cloned()
             .collect();
         // `uniquingKeysWith: { first, _ in first }`
@@ -312,16 +330,10 @@ impl State {
                 .and_then(|i| i.provider.as_ref())
                 .map(|p| p.raw_value().to_string());
         }
-        let current_first_date = AllDay::date_of(window.start, &self.zone);
-        let current_last_date = AllDay::date_of(add_seconds(window.end, -1.0), &self.zone);
+        let current_bounds = SnapshotWindow::new(window, &self.zone);
         let current: Vec<TimeTugCalendarEvent> = raw
             .iter()
-            .filter(|event| {
-                if let Some((first, end_exclusive)) = event.all_day_dates() {
-                    return end_exclusive > current_first_date && first <= current_last_date;
-                }
-                event.end() > window.start && event.start() < window.end
-            })
+            .filter(|event| current_bounds.contains(event))
             .cloned()
             .collect();
         let engine = self.active_engine();
