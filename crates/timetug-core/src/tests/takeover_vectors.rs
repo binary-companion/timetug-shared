@@ -114,7 +114,12 @@ fn ledger_vector() {
                 ));
             }
             if let Some(expected_ledger) = expected.get("ledger") {
-                let actual = serde_json::to_value(&runner.ledger).unwrap();
+                // The exported expectations predate the additive `alerts` identity map; the legacy `records` map,
+                // key count and flags stay frozen here. The identity map is pinned by the takeover ledger tests.
+                let mut actual = serde_json::to_value(&runner.ledger).unwrap();
+                if let Some(object) = actual.as_object_mut() {
+                    object.remove("alerts");
+                }
                 if !json_close(expected_ledger, &actual, DATE_TOLERANCE) {
                     problems.push(format!("ledger {actual} (expected {expected_ledger})"));
                 }

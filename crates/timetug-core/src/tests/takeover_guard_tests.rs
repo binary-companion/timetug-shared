@@ -3,7 +3,7 @@
 use calendar_core::Timestamp;
 use calendar_core::model::ResponseStatus;
 
-use super::support::{date, make_event, opted_in, recorded_at};
+use super::support::{EventSpec, date, make_event, make_event_with, opted_in, recorded_at};
 use super::takeover_test_support::{ev, ev_titled, merged_member};
 use crate::model::event::TimeTugCalendarEvent;
 use crate::model::takeover_settings::TakeoverSettings;
@@ -244,6 +244,109 @@ fn armed_copy_still_matches_after_it_was_merged_into_another_event() {
         false,
     );
     assert_ne!(decision, Decision::Suppress(Reason::NotInSnapshot));
+}
+
+fn practice(calendar_id: &str, id: &str, location: &str) -> TimeTugCalendarEvent {
+    make_event_with(EventSpec {
+        id: id.to_string(),
+        title: "Practice".to_string(),
+        calendar_id: calendar_id.to_string(),
+        location: Some(location.to_string()),
+        ..EventSpec::default()
+    })
+}
+
+fn practice_settings() -> TakeoverSettings {
+    opted_in(|s| {
+        s.takeover_calendar_keys.insert("fake/c1".to_string());
+        s.takeover_calendar_keys.insert("fake/c2".to_string());
+    })
+}
+
+#[test]
+fn guard_finds_the_armed_distinct_event_not_a_fired_one_with_same_content() {
+    let a = practice("c1", "a", "North Park");
+    let b = practice("c2", "b", "South Field");
+    let settings = practice_settings();
+    let mut ledger = TakeoverLedger::new();
+    ledger.mark_fired(&b, recorded_at());
+
+    for current in [vec![a.clone(), b.clone()], vec![b.clone(), a.clone()]] {
+        assert_eq!(
+            TakeoverGuard::evaluate(
+                &a,
+                &current,
+                &settings,
+                &ledger,
+                date("2026-09-18T09:59:00Z"),
+                false
+            ),
+            Decision::Present
+        );
+        assert_eq!(
+            TakeoverGuard::evaluate(
+                &b,
+                &current,
+                &settings,
+                &ledger,
+                date("2026-09-18T09:59:00Z"),
+                false
+            ),
+            Decision::Suppress(Reason::AlreadyFired)
+        );
+    }
+}
+
+#[test]
+fn guard_does_not_match_another_distinct_event_by_content() {
+    let a = practice("c1", "a", "North Park");
+    let b = practice("c2", "b", "South Field");
+    assert_eq!(
+        TakeoverGuard::evaluate(
+            &a,
+            &[b],
+            &practice_settings(),
+            &TakeoverLedger::new(),
+            date("2026-09-18T09:59:00Z"),
+            false
+        ),
+        Decision::Suppress(Reason::NotInSnapshot)
+    );
+}
+
+#[test]
+fn guard_matches_located_copies_across_merge_and_split() {
+    let a = practice("c1", "a", "North Park");
+    let b = practice("c2", "b", "North Park");
+    let mut merged = a.clone();
+    merged.merged_members = [a.clone(), b.clone()]
+        .iter()
+        .map(crate::model::merge_types::MergedMember::from_event)
+        .collect();
+    let settings = practice_settings();
+    let now = date("2026-09-18T09:59:00Z");
+    assert_eq!(
+        TakeoverGuard::evaluate(
+            &a,
+            std::slice::from_ref(&merged),
+            &settings,
+            &TakeoverLedger::new(),
+            now,
+            false
+        ),
+        Decision::Present
+    );
+    assert_eq!(
+        TakeoverGuard::evaluate(
+            &merged,
+            std::slice::from_ref(&b),
+            &settings,
+            &TakeoverLedger::new(),
+            now,
+            false
+        ),
+        Decision::Present
+    );
 }
 
 #[test]

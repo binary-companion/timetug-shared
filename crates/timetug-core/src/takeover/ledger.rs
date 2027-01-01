@@ -13,15 +13,20 @@ use crate::model::event::TimeTugCalendarEvent;
 /// Remembers which events already took over (or are snoozed) so a refresh, or a relaunch, never
 /// repeats one. Every mutation is recorded under `TimeTugCalendarEvent::id` (includes the start time,
 /// so a rescheduled event is new) and every key in `all_content_keys` (survives a changed source id,
-/// so a merge or split never re-fires a meeting).
+/// so a merge or split never re-fires a meeting). Alert identity states are also recorded separately
+/// per content key and calendar scope, so distinct detailed appointments with the same title and time
+/// keep independent state. A record without an alert state keeps the legacy content-key fallback.
 /// Serializable so the app can persist it; `prune` keeps the persisted form bounded.
 ///
 /// Persisted form (family A of the conventions, the file `takeover-ledger.json`): `{"records": {<key>: {"entry":
-/// {"fired":{}} or {"snoozed":{"until":<n>}}, "end": <n>, "recordedAt": <n>}}}`, every date a number of seconds since
-/// 2001-01-01. The serde code below is written by hand, case by case, after Swift's synthesized coding.
+/// {"fired":{}} or {"snoozed":{"until":<n>}}, "end": <n>, "recordedAt": <n>}}}` with an optional additive
+/// `"alerts": {<contentKey>: {<calendarScope>: <record>}}` map written only when nonempty, every date a number of
+/// seconds since 2001-01-01. The serde code below is written by hand, case by case, after Swift's synthesized coding.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TakeoverLedger {
     records: BTreeMap<String, Record>,
+    /// Alert states by content key and calendar scope; an empty scope is a bare copy's legacy content key.
+    alerts: BTreeMap<String, BTreeMap<String, Record>>,
 }
 
 /// One remembered state of an event (Swift `TakeoverLedger.Entry`, internal there).
@@ -93,9 +98,14 @@ impl TakeoverLedger {
     /// wholesale, so midnight rollover is safe), then enforces `MAX_ENTRIES`. True if anything changed.
     pub fn prune(&mut self, now: Timestamp) -> bool {
         let before = self.records.len();
+        let alerts_before = self.alert_count();
         let cutoff = add_seconds(now, -Self::RETENTION);
         self.records
             .retain(|_, record| record.end > now && record.recorded_at > cutoff);
+        for by_scope in self.alerts.values_mut() {
+            by_scope.retain(|_, record| record.end > now && record.recorded_at > cutoff);
+        }
+        self.alerts.retain(|_, by_scope| !by_scope.is_empty());
 
         let limit = Self::MAX_ENTRIES * 2;
         if self.records.len() > limit {
@@ -108,9 +118,14 @@ impl TakeoverLedger {
             let excess = self.records.len() - limit;
             for (_, key) in oldest_first.into_iter().take(excess) {
                 self.records.remove(&key);
+                self.alerts.remove(&key);
             }
         }
-        self.records.len() != before
+        self.records.len() != before || self.alert_count() != alerts_before
+    }
+
+    fn alert_count(&self) -> usize {
+        self.alerts.values().map(BTreeMap::len).sum()
     }
 
     /// True only for the `Fired` state; a snoozed event is pending.
@@ -123,21 +138,38 @@ impl TakeoverLedger {
         matches!(self.entry_for(event), Some(Entry::Snoozed { .. }))
     }
 
-    /// Number of stored keys (per remembered event: its id key plus one content key per merged member, at most 5). For diagnostics.
+    /// Number of stored record keys (per remembered event: its id key plus one content key per merged member, at most
+    /// 5). Alert identity states are metadata inside the ledger and are not counted. For diagnostics.
     pub fn key_count(&self) -> usize {
         self.records.len()
     }
 
-    /// The entry found through the event's id or any of its content keys (tried in that order, the content keys
-    /// sorted); a fired entry wins over a snoozed one.
+    /// The entry found through the event's id or any of its alert identities, or through legacy content keys that
+    /// have no alert states; a fired entry wins over a snoozed one. Content-key order is preserved for legacy files.
     pub(crate) fn entry_for(&self, event: &TimeTugCalendarEvent) -> Option<Entry> {
-        let mut keys = vec![event.id()];
-        // `all_content_keys` is a `BTreeSet`: sorted, as Swift's `.sorted()`.
-        keys.extend(event.all_content_keys());
-        let found: Vec<Entry> = keys
-            .iter()
-            .filter_map(|key| self.records.get(key).map(|record| record.entry))
-            .collect();
+        let mut found: Vec<Entry> = Vec::new();
+        if let Some(record) = self.records.get(&event.id()) {
+            found.push(record.entry);
+        }
+        let identities = event.alert_identities();
+        for (content_key, scopes) in &identities {
+            if let Some(by_scope) = self.alerts.get(content_key) {
+                for scope in scopes {
+                    if let Some(record) = by_scope.get(scope) {
+                        found.push(record.entry);
+                    }
+                }
+            }
+        }
+        // A legacy record has no alert identity; it still matches by content key until it expires, unless a new
+        // alert state for that content key has replaced it.
+        for content_key in event.all_content_keys() {
+            if !self.alerts.contains_key(&content_key)
+                && let Some(record) = self.records.get(&content_key)
+            {
+                found.push(record.entry);
+            }
+        }
         found
             .iter()
             .find(|entry| **entry == Entry::Fired)
@@ -154,6 +186,12 @@ impl TakeoverLedger {
         self.records.insert(event.id(), record);
         for key in event.all_content_keys() {
             self.records.insert(key, record);
+        }
+        for (content_key, scopes) in event.alert_identities() {
+            let by_scope = self.alerts.entry(content_key).or_default();
+            for scope in scopes {
+                by_scope.insert(scope, record);
+            }
         }
     }
 }
@@ -213,8 +251,12 @@ impl Serialize for Record {
 
 impl Serialize for TakeoverLedger {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut state = serializer.serialize_struct("TakeoverLedger", 1)?;
+        let fields = if self.alerts.is_empty() { 1 } else { 2 };
+        let mut state = serializer.serialize_struct("TakeoverLedger", fields)?;
         state.serialize_field("records", &self.records)?;
+        if !self.alerts.is_empty() {
+            state.serialize_field("alerts", &self.alerts)?;
+        }
         state.end()
     }
 }
@@ -374,6 +416,22 @@ impl<'de> Deserialize<'de> for TakeoverLedger {
                 // A repeated key keeps the last value, as a dictionary built from the parsed object does.
                 None => {
                     ledger.records.remove(key);
+                }
+            }
+        }
+        if let Some(alerts) = raw.member("alerts").and_then(Raw::members) {
+            for (content_key, by_scope_raw) in alerts {
+                let Some(scopes) = by_scope_raw.members() else {
+                    continue;
+                };
+                let mut by_scope = BTreeMap::new();
+                for (scope, value) in scopes {
+                    if let Some(record) = value.record() {
+                        by_scope.insert(scope.clone(), record);
+                    }
+                }
+                if !by_scope.is_empty() {
+                    ledger.alerts.insert(content_key.clone(), by_scope);
                 }
             }
         }

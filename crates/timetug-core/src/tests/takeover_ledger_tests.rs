@@ -3,9 +3,10 @@
 use calendar_core::Timestamp;
 use calendar_core::time::add_seconds;
 
-use super::support::{date, make_event, opted_in, recorded_at};
+use super::support::{EventSpec, date, make_event, make_event_with, opted_in, recorded_at};
 use super::takeover_test_support::{ev, ev_at, ev_titled, merged_member};
 use crate::model::event::TimeTugCalendarEvent;
+use crate::model::merge_types::MergedMember;
 use crate::takeover::ledger::{Entry, TakeoverLedger};
 use crate::takeover::scheduler::Scheduler;
 
@@ -301,4 +302,109 @@ fn a_fired_entry_wins_over_a_snoozed_one_found_through_another_key() {
     ledger.mark_fired(&copy, add_seconds(recorded_at(), 60.0));
     assert!(ledger.has_fired(&a));
     assert!(!ledger.is_snoozed(&a));
+}
+
+fn practice(calendar_id: &str, id: &str, location: &str) -> TimeTugCalendarEvent {
+    make_event_with(EventSpec {
+        id: id.to_string(),
+        title: "Practice".to_string(),
+        calendar_id: calendar_id.to_string(),
+        location: Some(location.to_string()),
+        ..EventSpec::default()
+    })
+}
+
+fn merged_copies(
+    primary: &TimeTugCalendarEvent,
+    other: &TimeTugCalendarEvent,
+) -> TimeTugCalendarEvent {
+    let mut merged = primary.clone();
+    merged.merged_members = [primary, other]
+        .into_iter()
+        .map(MergedMember::from_event)
+        .collect();
+    merged
+}
+
+#[test]
+fn distinct_events_with_same_title_and_time_keep_independent_alert_state_in_both_orders() {
+    let a = practice("c1", "a", "North Park");
+    let b = practice("c2", "b", "South Field");
+    assert_eq!(a.content_key(), b.content_key());
+    assert_ne!(a.id(), b.id());
+
+    for (first, second) in [(&a, &b), (&b, &a)] {
+        let mut fired = TakeoverLedger::new();
+        fired.mark_fired(first, recorded_at());
+        assert!(fired.has_fired(first));
+        assert!(!fired.has_fired(second));
+        assert_eq!(fired.entry_for(second), None);
+
+        let mut snoozed = TakeoverLedger::new();
+        snoozed.snooze(first, 60.0, date("2026-09-18T09:59:00Z"));
+        assert!(snoozed.is_snoozed(first));
+        assert!(!snoozed.is_snoozed(second));
+        assert_eq!(snoozed.entry_for(second), None);
+    }
+}
+
+#[test]
+fn distinct_alert_state_survives_a_ledger_round_trip() {
+    let a = practice("c1", "a", "North Park");
+    let b = practice("c2", "b", "South Field");
+    let mut ledger = TakeoverLedger::new();
+    ledger.mark_fired(&a, recorded_at());
+    ledger.snooze(&b, 300.0, date("2026-09-18T09:59:00Z"));
+    let json = serde_json::to_value(&ledger).unwrap();
+    assert!(json.get("alerts").is_some(), "{json}");
+    let loaded = round_trip(&ledger);
+    assert!(loaded.has_fired(&a));
+    assert!(!loaded.is_snoozed(&a));
+    assert!(loaded.is_snoozed(&b));
+    assert!(!loaded.has_fired(&b));
+    assert_eq!(
+        loaded.entry_for(&b),
+        Some(Entry::Snoozed {
+            until: date("2026-09-18T10:04:00Z")
+        })
+    );
+    assert_eq!(loaded.key_count(), 3);
+}
+
+#[test]
+fn legacy_records_keep_the_content_key_fallback_until_they_expire() {
+    let a = practice("c1", "a", "North Park");
+    let b = practice("c2", "b", "South Field");
+    let mut current = TakeoverLedger::new();
+    current.mark_fired(&a, recorded_at());
+    let mut legacy_json = serde_json::to_value(&current).unwrap();
+    legacy_json.as_object_mut().unwrap().remove("alerts");
+    let legacy: TakeoverLedger = serde_json::from_value(legacy_json).unwrap();
+    // A legacy record has no alert identity, so it cannot separate two identical-title, identical-time events.
+    assert!(legacy.has_fired(&a));
+    assert!(legacy.has_fired(&b));
+}
+
+#[test]
+fn located_copies_share_alert_state_across_merge_split_and_resync() {
+    let a = practice("c1", "a", "North Park");
+    let b = practice("c2", "b", "North Park");
+    let merged = merged_copies(&a, &b);
+
+    let mut fired_member = TakeoverLedger::new();
+    fired_member.mark_fired(&a, recorded_at());
+    assert!(fired_member.has_fired(&merged));
+
+    let mut fired_merged = TakeoverLedger::new();
+    fired_merged.mark_fired(&merged, recorded_at());
+    assert!(fired_merged.has_fired(&a));
+    assert!(fired_merged.has_fired(&b));
+
+    let mut snoozed_merged = TakeoverLedger::new();
+    snoozed_merged.snooze(&merged, 300.0, date("2026-09-18T09:59:00Z"));
+    assert!(snoozed_merged.is_snoozed(&a));
+    assert!(snoozed_merged.is_snoozed(&b));
+
+    let resynced = practice("c1", "a-resynced", "North Park");
+    assert!(fired_merged.has_fired(&resynced));
 }

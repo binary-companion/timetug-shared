@@ -1,8 +1,11 @@
 //! Port of `EngineTakeoverTests.swift`: takeover scheduling, the fire guard, snooze, join, dismiss and the test tug.
 //! `ManualClock` drives every timer.
 
+use std::collections::BTreeMap;
+
 use calendar_core::model::{
-    ConferenceInfo, ConferenceOrigin, ConferenceProvider, Participation, ResponseStatus,
+    CalendarEvent, ConferenceInfo, ConferenceOrigin, ConferenceProvider, Participation,
+    ResponseStatus,
 };
 use calendar_core::time::add_seconds;
 use calendar_core::url_string::UrlString;
@@ -10,7 +13,7 @@ use timetug_core::takeover::ledger::TakeoverLedger;
 use timetug_core::takeover::request::TakeoverRequest;
 use timetug_core::{SourceStatus, TimeTugCalendarEvent};
 
-use super::support::engine_harness::{EngineHarness, sample, sample_for};
+use super::support::engine_harness::{EngineHarness, HarnessOptions, sample, sample_for};
 use crate::clock::EngineClock;
 use crate::command::EngineCommand;
 use crate::diagnostic::ignore_diagnostics;
@@ -138,6 +141,41 @@ async fn fire_at_lead_time_emits_once_and_persists_the_ledger() {
             .any(|m| m.contains("lead time"))
     );
     expect_no_titles_in_diagnostics(&h);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn distinct_same_title_time_events_both_fire() {
+    let start = add_seconds(EngineHarness::epoch(), 600.0);
+    let practice = |id: &str, location: &str| {
+        let mut event =
+            CalendarEvent::new(id, "cal", "Practice", start, add_seconds(start, 1800.0));
+        event.location = Some(location.to_string());
+        event
+    };
+    let h = EngineHarness::with(HarnessOptions {
+        accounts: BTreeMap::from([
+            ("c1".to_string(), vec![practice("a", "North Park")]),
+            ("c2".to_string(), vec![practice("b", "South Field")]),
+        ]),
+        ..HarnessOptions::default()
+    })
+    .await;
+    started(&h).await;
+    assert_eq!(h.engine.current_state().events.len(), 2);
+
+    h.clock.advance(540.0).await;
+    h.wait_until("the first takeover", || h.takeover_due_ids().len() == 1)
+        .await;
+    let first_id = requests(&h)[0].event.id();
+    h.engine
+        .send(EngineCommand::Dismiss { event_id: first_id })
+        .await;
+    h.wait_until("the second takeover", || h.takeover_due_ids().len() == 2)
+        .await;
+    h.settle().await;
+    let mut due = h.takeover_due_ids();
+    due.sort();
+    assert_eq!(due, ids(&["a", "b"]));
 }
 
 // MARK: 2. Re-check before firing

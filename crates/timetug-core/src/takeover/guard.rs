@@ -73,7 +73,10 @@ impl TakeoverGuard {
         if overlay_visible {
             return Decision::Suppress(Reason::OverlayVisible);
         }
-        let Some(current) = current_events.iter().find(|e| e.is_same_meeting(event)) else {
+        let Some(current) = current_events
+            .iter()
+            .find(|candidate| candidate.is_same_alert(event))
+        else {
             return Decision::Suppress(Reason::NotInSnapshot);
         };
         if event.end() <= now {

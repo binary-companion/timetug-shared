@@ -179,6 +179,57 @@ fn request_marks_started_and_filters_snooze_options() {
     assert_eq!(late.snooze_options, vec![60.0]);
 }
 
+fn practice(
+    calendar_id: &str,
+    id: &str,
+    location: &str,
+) -> crate::model::event::TimeTugCalendarEvent {
+    make_event_with(EventSpec {
+        id: id.to_string(),
+        title: "Practice".to_string(),
+        calendar_id: calendar_id.to_string(),
+        location: Some(location.to_string()),
+        ..EventSpec::default()
+    })
+}
+
+#[test]
+fn distinct_same_title_time_events_schedule_independently_in_both_orders() {
+    let a = practice("c1", "a", "North Park");
+    let b = practice("c2", "b", "South Field");
+    let settings = opted_in(|s| {
+        s.takeover_calendar_keys.insert("fake/c1".to_string());
+        s.takeover_calendar_keys.insert("fake/c2".to_string());
+    });
+    let now = date("2026-09-18T09:00:00Z");
+
+    for events in [vec![&a, &b], vec![&b, &a]] {
+        let mut fired = TakeoverLedger::new();
+        fired.mark_fired(&a, recorded_at());
+        let next = Scheduler::next(
+            &events.iter().map(|e| (*e).clone()).collect::<Vec<_>>(),
+            &settings,
+            &fired,
+            now,
+        )
+        .unwrap();
+        assert_eq!(next.event, b);
+        assert_eq!(next.fire_at, date("2026-09-18T09:59:00Z"));
+
+        let mut snoozed = TakeoverLedger::new();
+        snoozed.snooze(&a, 300.0, date("2026-09-18T09:59:00Z"));
+        let next = Scheduler::next(
+            &events.iter().map(|e| (*e).clone()).collect::<Vec<_>>(),
+            &settings,
+            &snoozed,
+            date("2026-09-18T09:59:00Z"),
+        )
+        .unwrap();
+        assert_eq!(next.event, b);
+        assert_eq!(next.fire_at, date("2026-09-18T09:59:00Z"));
+    }
+}
+
 #[test]
 fn nothing_is_scheduled_while_tug_is_off() {
     let next = Scheduler::next(
