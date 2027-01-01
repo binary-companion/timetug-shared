@@ -179,11 +179,12 @@ impl Engine {
                 } else {
                     "lead time"
                 };
-                inner.ledger.mark_fired(&current, now);
-                for other in &matching {
-                    if other.id() != current.id() {
-                        inner.ledger.mark_fired(other, now);
-                    }
+                let mut fired_copies = matching;
+                if fired_copies.is_empty() {
+                    fired_copies.push(current.clone());
+                }
+                for copy in &fired_copies {
+                    inner.ledger.mark_fired(copy, now);
                 }
                 self.persist_ledger(inner);
                 self.diagnose(
@@ -194,6 +195,7 @@ impl Engine {
                 );
                 inner.next_takeover = None;
                 inner.outstanding_takeover = Some(current.clone());
+                inner.outstanding_alert_copies = fired_copies;
                 inner.outstanding_is_test = false;
                 let calendar_key = current.calendar_key();
                 let calendar_title = inner
@@ -284,7 +286,13 @@ impl Engine {
         if !inner.outstanding_is_test
             && let Some(event) = inner.outstanding_takeover.clone()
         {
-            inner.ledger.snooze(&event, seconds, self.host.clock.now());
+            let now = self.host.clock.now();
+            inner.ledger.snooze(&event, seconds, now);
+            for copy in &inner.outstanding_alert_copies {
+                if copy.id() != event.id() {
+                    inner.ledger.snooze(copy, seconds, now);
+                }
+            }
         }
         self.close_takeover(inner);
     }
@@ -320,6 +328,7 @@ impl Engine {
         let was_test = inner.outstanding_is_test;
         inner.takeover_visible = false;
         inner.outstanding_takeover = None;
+        inner.outstanding_alert_copies.clear();
         inner.outstanding_is_test = false;
         if !was_test {
             self.persist_ledger(inner);
@@ -351,6 +360,7 @@ impl Engine {
             })
             .unwrap_or_default();
         inner.outstanding_takeover = Some(sample.clone());
+        inner.outstanding_alert_copies.clear();
         inner.outstanding_is_test = true;
         self.diagnose(inner, Level::Info, "takeover", "test takeover due");
         self.emit(
