@@ -12,7 +12,7 @@ use calendar_core::model::{CalendarProvider, CalendarService, UidScope};
 use calendar_core::time::{DateInterval, add_seconds};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use super::dedup_support::{ev, url};
+use super::dedup_support::{ev, make_all_day_in, url};
 use super::support::{date, day, make_all_day, zone};
 use crate::agenda::day_agenda::DayAgenda;
 use crate::model::calendar_info::CalendarInfo;
@@ -140,6 +140,101 @@ async fn widget_horizon_includes_tomorrow_and_third_day_without_extending_takeov
     );
     assert_eq!(widget.events.len(), 3);
     assert_eq!(source.requested_intervals().len(), 1);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn current_and_widget_windows_match_timed_and_all_day_boundaries() {
+    let source = FakeSource::fake();
+    source.set_events(Ok(vec![
+        // Ends exactly at the current window start: excluded from both windows.
+        ev("ends-at-start")
+            .title("Ends at start")
+            .start("2026-09-17T23:00:00Z")
+            .minutes(60)
+            .build(),
+        // Spans the current window start from yesterday.
+        ev("overnight")
+            .title("Overnight")
+            .start("2026-09-17T23:30:00Z")
+            .minutes(120)
+            .build(),
+        // Starts exactly at the current window start.
+        ev("starts-at-start")
+            .title("Starts at start")
+            .start("2026-09-18T00:00:00Z")
+            .minutes(30)
+            .build(),
+        // Starts exactly at the current window end: widget only.
+        ev("starts-at-current-end")
+            .title("Starts at current end")
+            .start("2026-09-19T01:05:00Z")
+            .minutes(30)
+            .build(),
+        ev("tomorrow")
+            .title("Tomorrow")
+            .start("2026-09-19T15:00:00Z")
+            .minutes(30)
+            .build(),
+        // Starts exactly at the widget window end: excluded from both windows.
+        ev("starts-at-widget-end")
+            .title("Starts at widget end")
+            .start("2026-09-21T00:00:00Z")
+            .minutes(30)
+            .build(),
+        // Exclusive end equals the current window's first date: excluded.
+        make_all_day_in(
+            "all-day-before",
+            "UTC",
+            day(2026, 9, 17),
+            day(2026, 9, 18),
+            "All day before",
+            "cal",
+        ),
+        // Starts on the current window's last date: included in both windows.
+        make_all_day_in(
+            "all-day-current",
+            "UTC",
+            day(2026, 9, 19),
+            day(2026, 9, 20),
+            "All day current",
+            "cal",
+        ),
+        // Its first date is the widget window's last date: included in the widget only.
+        make_all_day_in(
+            "all-day-widget",
+            "UTC",
+            day(2026, 9, 20),
+            day(2026, 9, 21),
+            "All day widget",
+            "cal",
+        ),
+        // First date is past the widget window's last date: excluded.
+        make_all_day_in(
+            "all-day-after",
+            "UTC",
+            day(2026, 9, 21),
+            day(2026, 9, 22),
+            "All day after",
+            "cal",
+        ),
+    ]));
+    let store = new_store(sources![source], "UTC");
+    let snapshot = store.refresh(now(), 60.0, None, None).await;
+    assert_eq!(
+        ids(&snapshot.events),
+        ["overnight", "starts-at-start", "all-day-current"]
+    );
+    assert_eq!(
+        ids(&snapshot.widget_events),
+        [
+            "overnight",
+            "starts-at-start",
+            "all-day-current",
+            "starts-at-current-end",
+            "tomorrow",
+            "all-day-widget",
+        ]
+    );
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
