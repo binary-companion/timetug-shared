@@ -77,18 +77,3 @@ pub(super) fn ev_with_link(url: &str) -> TimeTugCalendarEvent {
         ..EventSpec::default()
     })
 }
-
-/// Swift's `MergedMember(event)` (an extension in `DuplicateRules.swift`, which is ported by Task 3): the member's
-/// details are `DuplicateRules.detailSummary(event)`. Alert identity reads them to scope detailed copies by calendar.
-pub(super) fn merged_member(
-    event: &TimeTugCalendarEvent,
-) -> crate::model::merge_types::MergedMember {
-    crate::model::merge_types::MergedMember::new(
-        event.title(),
-        event.calendar_key(),
-        event.content_key(),
-        crate::dedup::rules::DuplicateRules::detail_summary(event),
-        event.start(),
-        event.end(),
-    )
-}

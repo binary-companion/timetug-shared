@@ -4,8 +4,9 @@ use calendar_core::Timestamp;
 use calendar_core::model::ResponseStatus;
 
 use super::support::{EventSpec, date, make_event, make_event_with, opted_in, recorded_at};
-use super::takeover_test_support::{ev, ev_titled, merged_member};
+use super::takeover_test_support::{ev, ev_titled};
 use crate::model::event::TimeTugCalendarEvent;
+use crate::model::merge_types::MergedMember;
 use crate::model::takeover_settings::TakeoverSettings;
 use crate::takeover::guard::{Decision, Reason, TakeoverGuard};
 use crate::takeover::ledger::TakeoverLedger;
@@ -233,7 +234,7 @@ fn armed_copy_still_matches_after_it_was_merged_into_another_event() {
     let mut current = ev_titled("2", "Intermountain Health");
     current.merged_members = [armed.clone(), current.clone()]
         .iter()
-        .map(merged_member)
+        .map(MergedMember::from_event)
         .collect();
     let decision = TakeoverGuard::evaluate(
         &armed,
@@ -321,7 +322,7 @@ fn guard_matches_located_copies_across_merge_and_split() {
     let mut merged = a.clone();
     merged.merged_members = [a.clone(), b.clone()]
         .iter()
-        .map(crate::model::merge_types::MergedMember::from_event)
+        .map(MergedMember::from_event)
         .collect();
     let settings = practice_settings();
     let now = date("2026-09-18T09:59:00Z");

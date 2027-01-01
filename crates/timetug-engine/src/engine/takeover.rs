@@ -1,13 +1,10 @@
 //! `Engine.swift` lines 356-522 (Takeover scheduling): the ledger, the fire guard and the scheduling loop.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use calendar_core::Timestamp;
 use calendar_core::model::{CalendarEvent, ConferenceInfo, ConferenceOrigin, ConferenceProvider};
 use calendar_core::time::add_seconds;
 use calendar_core::url_string::UrlString;
 use timetug_core::TimeTugCalendarEvent;
-use timetug_core::dedup::rules::DuplicateRules;
 use timetug_core::takeover::guard::{Decision, Reason, TakeoverGuard};
 use timetug_core::takeover::request::TakeoverRequest;
 use timetug_core::takeover::scheduler::Scheduler;
@@ -16,44 +13,26 @@ use super::{Engine, EngineInner, TaskSlot, sleep_until_cancellable};
 use crate::diagnostic::Level;
 use crate::event::EngineEvent;
 
-/// Alert identities matching `TimeTugCalendarEvent::alert_identities` in core (crate-private there): content key to
-/// calendar scopes, with bare copies in the empty legacy scope.
-fn alert_identities(event: &TimeTugCalendarEvent) -> BTreeMap<String, BTreeSet<String>> {
-    let scope = |details: &str, calendar_key: &str| {
-        if details == "bare" {
-            String::new()
-        } else {
-            calendar_key.to_string()
-        }
-    };
-    let mut identities = BTreeMap::new();
-    identities
-        .entry(event.content_key())
-        .or_insert_with(BTreeSet::new)
-        .insert(scope(
-            &DuplicateRules::detail_summary(event),
-            &event.calendar_key(),
-        ));
-    for member in &event.merged_members {
-        identities
-            .entry(member.content_key.clone())
-            .or_insert_with(BTreeSet::new)
-            .insert(scope(&member.details, &member.calendar_key));
-    }
-    identities
-}
-
-fn is_same_alert(a: &TimeTugCalendarEvent, b: &TimeTugCalendarEvent) -> bool {
-    if a.id() == b.id() {
-        return true;
-    }
-    let mine = alert_identities(a);
-    let theirs = alert_identities(b);
-    mine.iter().any(|(content_key, scopes)| {
-        theirs
-            .get(content_key)
-            .is_some_and(|other_scopes| !scopes.is_disjoint(other_scopes))
-    })
+/// True when `candidate` matches `event` by alert identity. Core's guard owns that rule: with a one-event
+/// snapshot it returns `NotInSnapshot` only when the candidate does not match. Any other decision means the
+/// candidate matched and only a later guard check differed.
+fn matches_alert(
+    candidate: &TimeTugCalendarEvent,
+    event: &TimeTugCalendarEvent,
+    inner: &EngineInner,
+    now: Timestamp,
+) -> bool {
+    !matches!(
+        TakeoverGuard::evaluate(
+            event,
+            std::slice::from_ref(candidate),
+            &inner.settings.takeover,
+            &inner.ledger,
+            now,
+            false,
+        ),
+        Decision::Suppress(Reason::NotInSnapshot)
+    )
 }
 
 impl Engine {
@@ -118,24 +97,20 @@ impl Engine {
         event: &TimeTugCalendarEvent,
         now: Timestamp,
     ) -> bool {
-        let matching: Vec<&TimeTugCalendarEvent> = inner
+        inner
             .snapshot
             .events
             .iter()
-            .filter(|candidate| is_same_alert(candidate, event))
-            .collect();
-        if matching.is_empty() {
-            return false;
-        }
-        matching.iter().any(|current| {
-            Scheduler::next(
-                std::slice::from_ref(*current),
-                &inner.settings.takeover,
-                &inner.ledger,
-                now,
-            )
-            .is_some()
-        })
+            .filter(|candidate| matches_alert(candidate, event, inner, now))
+            .any(|current| {
+                Scheduler::next(
+                    std::slice::from_ref(current),
+                    &inner.settings.takeover,
+                    &inner.ledger,
+                    now,
+                )
+                .is_some()
+            })
     }
 
     /// Runs `fire` only for the sleep armed last: a re-armed (cancelled) sleep that already woke does nothing, as an
@@ -193,15 +168,10 @@ impl Engine {
                     .snapshot
                     .events
                     .iter()
-                    .filter(|candidate| is_same_alert(candidate, event))
+                    .filter(|candidate| matches_alert(candidate, event, inner, now))
                     .cloned()
                     .collect();
-                let current = matching
-                    .iter()
-                    .find(|candidate| candidate.id() == event.id())
-                    .or_else(|| matching.first())
-                    .unwrap_or(event)
-                    .clone();
+                let current = matching.first().unwrap_or(event).clone();
                 let reason = if inner.ledger.is_snoozed(&current) {
                     "snooze expired"
                 } else if now >= add_seconds(current.start(), Engine::LAUNCH_GRACE) {

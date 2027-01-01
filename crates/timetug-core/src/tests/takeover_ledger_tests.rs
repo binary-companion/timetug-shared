@@ -4,7 +4,7 @@ use calendar_core::Timestamp;
 use calendar_core::time::add_seconds;
 
 use super::support::{EventSpec, date, make_event, make_event_with, opted_in, recorded_at};
-use super::takeover_test_support::{ev, ev_at, ev_titled, merged_member};
+use super::takeover_test_support::{ev, ev_at, ev_titled};
 use crate::model::event::TimeTugCalendarEvent;
 use crate::model::merge_types::MergedMember;
 use crate::takeover::ledger::{Entry, TakeoverLedger};
@@ -265,7 +265,7 @@ fn merged(
     let mut event = primary.clone();
     let mut all = vec![primary.clone()];
     all.extend(with_others.iter().cloned());
-    event.merged_members = all.iter().map(merged_member).collect();
+    event.merged_members = all.iter().map(MergedMember::from_event).collect();
     event
 }
 
@@ -312,18 +312,6 @@ fn practice(calendar_id: &str, id: &str, location: &str) -> TimeTugCalendarEvent
         location: Some(location.to_string()),
         ..EventSpec::default()
     })
-}
-
-fn merged_copies(
-    primary: &TimeTugCalendarEvent,
-    other: &TimeTugCalendarEvent,
-) -> TimeTugCalendarEvent {
-    let mut merged = primary.clone();
-    merged.merged_members = [primary, other]
-        .into_iter()
-        .map(MergedMember::from_event)
-        .collect();
-    merged
 }
 
 #[test]
@@ -379,17 +367,19 @@ fn legacy_records_keep_the_content_key_fallback_until_they_expire() {
     current.mark_fired(&a, recorded_at());
     let mut legacy_json = serde_json::to_value(&current).unwrap();
     legacy_json.as_object_mut().unwrap().remove("alerts");
-    let legacy: TakeoverLedger = serde_json::from_value(legacy_json).unwrap();
+    let mut legacy: TakeoverLedger = serde_json::from_value(legacy_json).unwrap();
     // A legacy record has no alert identity, so it cannot separate two identical-title, identical-time events.
     assert!(legacy.has_fired(&a));
     assert!(legacy.has_fired(&b));
+    legacy.prune(date("2026-09-18T10:31:00Z"));
+    assert_eq!(legacy, TakeoverLedger::new());
 }
 
 #[test]
 fn located_copies_share_alert_state_across_merge_split_and_resync() {
     let a = practice("c1", "a", "North Park");
     let b = practice("c2", "b", "North Park");
-    let merged = merged_copies(&a, &b);
+    let merged = merged(&a, std::slice::from_ref(&b));
 
     let mut fired_member = TakeoverLedger::new();
     fired_member.mark_fired(&a, recorded_at());
