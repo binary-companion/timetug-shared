@@ -8,7 +8,7 @@ use calendar_core::url_string::UrlString;
 use serde::{Deserialize, Serialize};
 
 use crate::model::calendar_info::CalendarInfo;
-use crate::model::event::TimeTugCalendarEvent;
+use crate::model::event::{TimeTugCalendarEvent, is_visible};
 use crate::model::takeover_settings::TakeoverSettings;
 
 /// Dates as `JSONEncoder.dateEncodingStrategy = .iso8601` writes them (`WidgetSnapshotStore` sets it at the write
@@ -143,11 +143,7 @@ impl WidgetSnapshot {
         let horizon = AllDay::date_of(horizon_end, zone);
         let mut included: Vec<WidgetEvent> = events
             .iter()
-            .filter(|e| {
-                !e.all_calendar_keys()
-                    .is_subset(&settings.hidden_calendar_keys)
-            })
-            .filter(|e| !(settings.skip_all_day_events && e.is_all_day()))
+            .filter(|event| is_visible(event, settings))
             .filter(|event| {
                 if let Some((first, end_exclusive)) = event.all_day_dates() {
                     return end_exclusive > today && first < horizon;
