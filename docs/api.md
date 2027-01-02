@@ -408,7 +408,8 @@ off, with an `event.diagnostic` of category `telemetry`. `tt_engine_create` also
 | `telemetry.network` | none | The device is online again. `system.event` with `networkReturned` does this too. |
 | `telemetry.cleanExit` | none | The app is quitting as intended. `tt_engine_destroy` does this too; without either, the next launch counts an unexpected exit. |
 
-They run one after another once the engine has opened the folder, so they can be sent together with `start`. Wait for the
+They run one after another once the engine has opened the folder, so they can be sent together with `start`.
+`telemetry.consent` does not wait for the others, so a slow export cannot hold up a withdrawal. Wait for the
 answer before `tt_engine_destroy`, which drops commands that have not run. Both answers carry the command's `id`:
 
 | Event | Payload |

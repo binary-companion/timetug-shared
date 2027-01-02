@@ -176,12 +176,15 @@ impl Drop for FireOnDrop {
     }
 }
 
+type TelemetryLane = UnboundedSender<(TelemetryCommand, Option<MessageId>)>;
+
 struct SessionState {
     latest_state: Arc<EngineState>,
     started: bool,
     stopped: bool,
     lanes: BTreeMap<Lane, UnboundedSender<EngineCommand>>,
-    telemetry_lane: Option<UnboundedSender<(TelemetryCommand, Option<MessageId>)>>,
+    /// The consent lane, and the lane of the other telemetry commands.
+    telemetry_lanes: [Option<TelemetryLane>; 2],
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -362,7 +365,7 @@ impl EngineSession {
                 started: false,
                 stopped: false,
                 lanes: BTreeMap::new(),
-                telemetry_lane: None,
+                telemetry_lanes: [None, None],
                 tasks: Vec::new(),
             }),
         });
@@ -693,14 +696,15 @@ impl Shared {
         }
     }
 
-    /// The telemetry commands have a lane of their own: one after another in send order, once the engine has opened the
-    /// folder, and never in the way of the other lanes.
+    /// The telemetry commands run one after another in send order, once the engine has opened the folder, and never in the
+    /// way of the other lanes. Consent has its own lane: a withdrawal must not wait for an export to a dead network folder.
     fn apply_telemetry(self: &Arc<Self>, command: TelemetryCommand, id: Option<MessageId>) {
+        let lane = usize::from(!matches!(command, TelemetryCommand::Consent { .. }));
         let mut state = self.lock();
         if state.stopped {
             return;
         }
-        if state.telemetry_lane.is_none() {
+        if state.telemetry_lanes[lane].is_none() {
             let (sender, mut commands) = unbounded_channel();
             let (engine, outbox) = (self.engine.clone(), self.outbox.clone());
             state.tasks.push(tokio::spawn(async move {
@@ -712,9 +716,9 @@ impl Shared {
                     }
                 }
             }));
-            state.telemetry_lane = Some(sender);
+            state.telemetry_lanes[lane] = Some(sender);
         }
-        if let Some(lane) = &state.telemetry_lane {
+        if let Some(lane) = &state.telemetry_lanes[lane] {
             let _ = lane.send((command, id));
         }
     }

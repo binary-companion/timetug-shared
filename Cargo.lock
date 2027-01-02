@@ -955,7 +955,7 @@ checksum = "8c447be3a2abfa84b2d91680c56600bd6b2873866de27b36ec911be705e291da"
 [[package]]
 name = "telemetry-core"
 version = "0.0.0"
-source = "git+https://github.com/binary-companion/telemetry-connectors?rev=1339421fd47cc607ed439782d4f468cc74ec795f#1339421fd47cc607ed439782d4f468cc74ec795f"
+source = "git+https://github.com/binary-companion/telemetry-connectors?rev=8df95cc827eb8f02308399b707633b66cc61e756#8df95cc827eb8f02308399b707633b66cc61e756"
 dependencies = [
  "async-trait",
  "getrandom",
@@ -967,7 +967,7 @@ dependencies = [
 [[package]]
 name = "telemetry-crash"
 version = "0.0.0"
-source = "git+https://github.com/binary-companion/telemetry-connectors?rev=1339421fd47cc607ed439782d4f468cc74ec795f#1339421fd47cc607ed439782d4f468cc74ec795f"
+source = "git+https://github.com/binary-companion/telemetry-connectors?rev=8df95cc827eb8f02308399b707633b66cc61e756#8df95cc827eb8f02308399b707633b66cc61e756"
 dependencies = [
  "getrandom",
  "serde",
@@ -979,7 +979,7 @@ dependencies = [
 [[package]]
 name = "telemetry-test-support"
 version = "0.0.0"
-source = "git+https://github.com/binary-companion/telemetry-connectors?rev=1339421fd47cc607ed439782d4f468cc74ec795f#1339421fd47cc607ed439782d4f468cc74ec795f"
+source = "git+https://github.com/binary-companion/telemetry-connectors?rev=8df95cc827eb8f02308399b707633b66cc61e756#8df95cc827eb8f02308399b707633b66cc61e756"
 dependencies = [
  "async-trait",
  "telemetry-core",

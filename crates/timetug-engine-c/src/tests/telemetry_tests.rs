@@ -108,6 +108,29 @@ fn commands_sent_with_start_are_answered_in_order() {
     rust_host::destroy(handle);
 }
 
+/// Opening a pipe hangs until someone reads it, like a file on a server that went away.
+#[cfg(unix)]
+#[test]
+fn a_withdrawal_does_not_wait_for_a_hanging_export() {
+    let directory = temporary_directory();
+    let collector = MessageCollector::new();
+    let handle = engine(&collector, &directory, telemetry(&directory));
+    let pipe = directory.join("export.json");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    send(handle, r#"{"v":1,"type":"start"}"#);
+    let path = json!({ "path": pipe });
+    command(handle, "export", "telemetry.export", path);
+    let no = json!({ "summaries": "denied", "crashReports": "denied" });
+    command(handle, "consent", "telemetry.consent", no);
+    assert_eq!(answer(&collector, "consent")["payload"], json!({}));
+    assert!(collector.envelopes().iter().all(|e| e["id"] != "export"));
+    let exported = std::fs::read_to_string(&pipe).unwrap();
+    assert!(exported.contains("days_since_1970"));
+    assert_eq!(answer(&collector, "export")["payload"], json!({}));
+    rust_host::destroy(handle);
+}
+
 #[test]
 fn an_unknown_action_is_refused_without_repeating_it() {
     let directory = temporary_directory();
