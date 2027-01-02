@@ -1419,6 +1419,67 @@ mod isolation {
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_changed_title_evidence_value_misses_the_cache_and_unchanged_input_reuses_it() {
+        let original = look_alikes(2);
+        let first_fake = Switch::new("fixture", "synthetic");
+        let first = start(None, Some(first_fake.registration()), None, 2).await;
+        first.wait_for_state(|s| s.events.len() == 1).await;
+        first.settle().await;
+        assert_eq!(first_fake.requests.get(), 1);
+        finish(&first).await;
+        let before = entries(&first);
+        assert_eq!(before.len(), 1);
+
+        let mut changed_accounts = original;
+        changed_accounts.get_mut("c2").unwrap()[0].title = "Meeting a2 renamed".into();
+        let changed = Switch::new("fixture", "synthetic");
+        let second = EngineHarness::with(HarnessOptions {
+            accounts: changed_accounts.clone(),
+            directory: Some(first.directory.clone()),
+            typed: Some(changed.registration()),
+            inference_enabled: true,
+            ..HarnessOptions::default()
+        })
+        .await;
+        second.engine.send(EngineCommand::Start).await;
+        second.wait_for_state(|s| s.statuses.len() == 2).await;
+        second.wait_for_state(|s| s.events.len() == 1).await;
+        second.settle().await;
+        assert_eq!(
+            changed.requests.get(),
+            1,
+            "changed title evidence misses the cache"
+        );
+        finish(&second).await;
+        let after = entries(&second);
+        assert_eq!(after.len(), 2);
+        for (key, value) in &before {
+            assert_eq!(after.get(key), Some(value), "the old entry is untouched");
+        }
+
+        let again_fake = Switch::new("fixture", "synthetic");
+        let third = EngineHarness::with(HarnessOptions {
+            accounts: changed_accounts,
+            directory: Some(second.directory.clone()),
+            typed: Some(again_fake.registration()),
+            inference_enabled: true,
+            ..HarnessOptions::default()
+        })
+        .await;
+        third.engine.send(EngineCommand::Start).await;
+        third.wait_for_state(|s| s.statuses.len() == 2).await;
+        third.wait_for_state(|s| s.events.len() == 1).await;
+        third.settle().await;
+        assert_eq!(
+            again_fake.requests.get(),
+            0,
+            "unchanged evidence reuses its entry"
+        );
+        finish(&third).await;
+        assert_eq!(entries(&third).len(), 2);
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn an_ineligible_provider_neither_reads_nor_writes_the_cache() {
         let fake = Switch::new("fixture", "synthetic");
         let first = start(None, Some(fake.registration()), None, 2).await;
