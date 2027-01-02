@@ -24,6 +24,14 @@ pub trait EngineClock: Send + Sync {
     async fn sleep_until(&self, deadline: Timestamp) -> Outcome<()>;
 }
 
+/// The time of a crash, for the crash hook, which runs without an engine. It never panics: a clock set before 1970 gives 0.
+pub(crate) fn crash_time() -> telemetry_core::UnixMillis {
+    let since_1970 = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    telemetry_core::UnixMillis(i64::try_from(since_1970.as_millis()).unwrap_or(0))
+}
+
 /// The longest single sleep: a chunk is at most a day, so a clock change or a long suspend is noticed at the latest one
 /// chunk later.
 const MAX_CHUNK_SECONDS: f64 = 86_400.0;
