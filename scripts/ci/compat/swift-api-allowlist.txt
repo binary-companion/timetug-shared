@@ -1,0 +1,8 @@
+API breakage: constructor EngineConfig.init(dataDirectory:platform:googleClient:microsoftClient:timeZone:icalDaysBack:icalDaysAhead:) has been removed
+API breakage: func EngineProtocol.deleteTelemetry() has been added as a protocol requirement
+API breakage: func EngineProtocol.exportTelemetry(path:) has been added as a protocol requirement
+API breakage: func EngineProtocol.networkAvailable() has been added as a protocol requirement
+API breakage: func EngineProtocol.noteCleanExit() has been added as a protocol requirement
+API breakage: func EngineProtocol.recordUiAction(key:) has been added as a protocol requirement
+API breakage: func EngineProtocol.setTelemetryConsent(summaries:crashReports:) has been added as a protocol requirement
+API breakage: func EngineProtocol.telemetryPreview() has been added as a protocol requirement
