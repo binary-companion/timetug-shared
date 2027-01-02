@@ -19,6 +19,7 @@ use timetug_engine::inference::provider_registry::RuntimeProviderError;
 use timetug_engine::inference::remote_provider::RemoteTestOutcome;
 use timetug_engine::persistence::file_settings_storage::FileSettingsStorage;
 use timetug_engine::state::EngineState;
+use timetug_engine::telemetry::install_crash_hook;
 use timetug_engine_protocol::command_mapping::{CommandDecoder, CommandOutcome, ProviderCommand};
 use timetug_engine_protocol::config::WireConfig;
 use timetug_engine_protocol::envelope::{Envelope, EnvelopeError, MessageId};
@@ -26,6 +27,9 @@ use timetug_engine_protocol::message_catalog::{WireReady, WireReadyCapabilities}
 use timetug_engine_protocol::service_messages::ReplyErrorKind;
 use timetug_engine_protocol::state_mapping::{
     json_value, wire_diagnostic, wire_message_for_event, wire_message_for_state,
+};
+use timetug_engine_protocol::telemetry::{
+    TelemetryCommand, WireTelemetryPreview, WireTelemetryResult,
 };
 use timetug_engine_protocol::wire_types::WireDates;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -177,6 +181,7 @@ struct SessionState {
     started: bool,
     stopped: bool,
     lanes: BTreeMap<Lane, UnboundedSender<EngineCommand>>,
+    telemetry_lane: Option<UnboundedSender<(TelemetryCommand, Option<MessageId>)>>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -189,6 +194,7 @@ struct Shared {
     decoder: CommandDecoder,
     outbox: Arc<Outbox>,
     requests: Arc<RequestTable>,
+    has_telemetry: bool,
     state: Mutex<SessionState>,
 }
 
@@ -240,6 +246,15 @@ impl EngineSession {
         directory: std::path::PathBuf,
         sink: Arc<dyn MessageSink>,
     ) -> Option<Arc<EngineSession>> {
+        // Before any thread starts. A later engine of the process keeps the first one's hook.
+        if let Some(telemetry) = config.telemetry.as_ref().map(|t| t.options()) {
+            let _ = install_crash_hook(
+                &telemetry.directory,
+                &telemetry.app_version,
+                &telemetry.os_version,
+                telemetry.channel,
+            );
+        }
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()
@@ -282,6 +297,20 @@ impl EngineSession {
             });
         let transport: Arc<dyn HttpTransport> =
             Arc::new(RemoteHttpTransport::new(requests.clone()));
+        let telemetry = config.telemetry.as_ref().and_then(|telemetry| {
+            match telemetry.options().into_host(transport.clone()) {
+                Ok(telemetry) => Some(telemetry),
+                Err(error) => {
+                    diagnostics(EngineDiagnostic::new(
+                        Level::Warning,
+                        "telemetry",
+                        format!("telemetry is off: {error}"),
+                    ));
+                    None
+                }
+            }
+        });
+        let has_telemetry = telemetry.is_some();
         let connectors = ConnectorSetup::make(
             &config,
             transport,
@@ -305,6 +334,7 @@ impl EngineSession {
         host.diagnostics = diagnostics;
         host.clock = clock;
         host.zone = Arc::new(move || zone_for_host.current());
+        host.telemetry = telemetry;
         // `Engine::new` spawns its status task, so it needs the runtime; the engine thread runs it below.
         let engine = {
             let _enter = runtime.enter();
@@ -326,11 +356,13 @@ impl EngineSession {
             decoder,
             outbox,
             requests: requests.clone(),
+            has_telemetry,
             state: Mutex::new(SessionState {
                 latest_state: Arc::new(EngineState::empty()),
                 started: false,
                 stopped: false,
                 lanes: BTreeMap::new(),
+                telemetry_lane: None,
                 tasks: Vec::new(),
             }),
         });
@@ -449,6 +481,43 @@ fn test_outcome(result: Result<RemoteTestOutcome, RuntimeProviderError>) -> &'st
     }
 }
 
+async fn run_telemetry(engine: &Engine, command: TelemetryCommand) -> Option<Envelope> {
+    let result = match command {
+        TelemetryCommand::Consent {
+            summaries,
+            crash_reports,
+        } => engine
+            .set_telemetry_consent(summaries, crash_reports)
+            .await
+            .into(),
+        TelemetryCommand::Export { path } => engine.export_telemetry(path.into()).await.into(),
+        TelemetryCommand::Delete => engine.delete_telemetry().await.into(),
+        TelemetryCommand::CleanExit => {
+            engine.note_clean_exit();
+            WireTelemetryResult::default()
+        }
+        TelemetryCommand::Preview => {
+            let preview = WireTelemetryPreview::from(engine.telemetry_preview().await);
+            return Some(
+                Envelope::new("event.telemetryPreview").with_payload(json_value(&preview)),
+            );
+        }
+        TelemetryCommand::UiAction { key } => {
+            if engine.record_ui_action(&key) {
+                return None;
+            }
+            let diagnostic =
+                EngineDiagnostic::new(Level::Warning, "command", "unknown telemetry action");
+            return Some(wire_diagnostic(&diagnostic, None));
+        }
+        TelemetryCommand::NetworkAvailable => {
+            engine.network_available();
+            return None;
+        }
+    };
+    Some(Envelope::new("event.telemetryResult").with_payload(json_value(&result)))
+}
+
 /// Fixed text: a diagnostic never repeats what the host sent.
 fn provider_message(error: RuntimeProviderError) -> &'static str {
     match error {
@@ -500,6 +569,9 @@ impl Shared {
                 }
             }
             CommandOutcome::Provider(command) => self.apply_provider(command, envelope.id.clone()),
+            CommandOutcome::Telemetry(command) => {
+                self.apply_telemetry(command, envelope.id.clone());
+            }
             CommandOutcome::TimeZone(zone, command) => {
                 self.zone.set(zone);
                 self.dispatch(command);
@@ -539,6 +611,7 @@ impl Shared {
             self.config.external_tokens.then_some(true),
         );
         capabilities.remote_inference = self.config.remote_inference.then_some(true);
+        capabilities.telemetry = self.has_telemetry.then_some(true);
         let ready = WireReady::new(
             EngineBuild::VERSION,
             self.config.platform.clone(),
@@ -616,6 +689,32 @@ impl Shared {
         };
         if let Err(error) = result {
             self.reject(id, provider_message(error));
+        }
+    }
+
+    /// The telemetry commands have a lane of their own: one after another in send order, once the engine has opened the
+    /// folder, and never in the way of the other lanes.
+    fn apply_telemetry(self: &Arc<Self>, command: TelemetryCommand, id: Option<MessageId>) {
+        let mut state = self.lock();
+        if state.stopped {
+            return;
+        }
+        if state.telemetry_lane.is_none() {
+            let (sender, mut commands) = unbounded_channel();
+            let (engine, outbox) = (self.engine.clone(), self.outbox.clone());
+            state.tasks.push(tokio::spawn(async move {
+                engine.telemetry_opened().await;
+                while let Some((command, id)) = commands.recv().await {
+                    if let Some(mut answer) = run_telemetry(&engine, command).await {
+                        answer.id = id;
+                        outbox.post(encode(&answer));
+                    }
+                }
+            }));
+            state.telemetry_lane = Some(sender);
+        }
+        if let Some(lane) = &state.telemetry_lane {
+            let _ = lane.send((command, id));
         }
     }
 

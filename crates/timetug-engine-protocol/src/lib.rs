@@ -7,6 +7,7 @@
 //! * [`command_mapping`]: host command envelopes to engine commands.
 //! * [`state_mapping`]: engine and Core types to the DTOs, and the host-bound messages.
 //! * [`service_messages`]: the `service.*` requests and replies.
+//! * [`telemetry`]: the telemetry configuration, commands and answers.
 //! * [`compat`]: the superset relation of the backward-compatibility rule.
 //!
 //! `JSONValue` of the Swift module is not ported: a JSON document is `serde_json::Value`.
@@ -19,6 +20,7 @@ pub mod envelope;
 pub mod message_catalog;
 pub mod service_messages;
 pub mod state_mapping;
+pub mod telemetry;
 pub mod wire_types;
 
 #[cfg(test)]

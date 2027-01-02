@@ -1,0 +1,8 @@
+{
+  "id": "cmd-29",
+  "payload": {
+    "path": "C:\\Users\\me\\Documents\\TimeTug telemetry.json"
+  },
+  "type": "telemetry.export",
+  "v": 1
+}

@@ -165,3 +165,27 @@ fn the_crash_hook_refuses_bad_versions() {
         Channel::Direct
     ));
 }
+
+/// The file that `CrashFile.Write` of the .NET wrapper leaves.
+#[test]
+fn a_dot_net_crash_file_is_understood() {
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../Conformance/Fixtures/crash-file/dot-net-1.json"
+    );
+    let directory = std::env::temp_dir().join(format!("tt-crash-file-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::copy(
+        fixture,
+        directory.join("crash-000102030405060708090a0b0c0d0e0f.json"),
+    )
+    .unwrap();
+    let crashes = telemetry_crash::collect_crash_files(&directory);
+    std::fs::remove_dir_all(&directory).unwrap();
+    assert_eq!(crashes.len(), 1);
+    assert_eq!(crashes[0].source(), telemetry_core::CrashSource::DotNet);
+    let crash = crashes[0].crash();
+    assert_eq!(crash.kind(), "System.InvalidOperationException");
+    assert_eq!(crash.code(), Some(-2_146_233_079));
+    assert_eq!(crash.frames().len(), 2);
+}

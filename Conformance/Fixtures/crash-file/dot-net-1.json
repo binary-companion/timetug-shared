@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "source": "dot_net",
+  "crash": {
+    "app_at_crash": {
+      "platform": "windows",
+      "version": "2.3.0",
+      "os": "10.0",
+      "arch": "x64",
+      "channel": "microsoft_store"
+    },
+    "earliest": 1791000000000,
+    "latest": 1791000000000,
+    "kind": "System.InvalidOperationException",
+    "code": -2146233079,
+    "frames": [
+      {
+        "module": "TimeTug.App.dll",
+        "build_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "offset": 42,
+        "function": "TimeTug.App.MainWindow+<LoadAsync>d__7.MoveNext"
+      },
+      {
+        "module": "System.Private.CoreLib.dll",
+        "build_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+        "function": "System.Collections.Generic.List`1.get_Item"
+      }
+    ]
+  }
+}

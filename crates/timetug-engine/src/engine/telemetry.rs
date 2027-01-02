@@ -197,6 +197,14 @@ impl Engine {
         key.is_some()
     }
 
+    /// Waits until a starting engine has opened the telemetry folder. Before that the calls below have nothing to work
+    /// on. Returns at once without telemetry, and never returns if the engine is not started.
+    pub async fn telemetry_opened(&self) {
+        if let Some(telemetry) = &self.telemetry {
+            telemetry.opened().await;
+        }
+    }
+
     /// Applies the user's answers. Waiting reports that they no longer allow are deleted, and a request in flight is
     /// dropped. The app keeps the answers and passes them in at the next launch.
     pub async fn set_telemetry_consent(

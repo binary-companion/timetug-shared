@@ -1,0 +1,8 @@
+{
+  "id": "cmd-26",
+  "payload": {
+    "error": "pending"
+  },
+  "type": "event.telemetryResult",
+  "v": 1
+}

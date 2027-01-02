@@ -1,0 +1,8 @@
+{
+  "id": "cmd-27",
+  "payload": {
+    "key": "ui_menu_opened"
+  },
+  "type": "telemetry.uiAction",
+  "v": 1
+}

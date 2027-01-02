@@ -1,0 +1,10 @@
+{
+  "id": "cmd-28",
+  "payload": {
+    "currentWeekSoFar": "{}",
+    "error": "unavailable",
+    "waiting": []
+  },
+  "type": "event.telemetryPreview",
+  "v": 1
+}

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::envelope::{ProtocolVersion, value_as_i64};
+use crate::telemetry::WireTelemetry;
 use crate::wire_types::WireDates;
 
 /// `WireConfig.ConnectorClient`.
@@ -86,6 +87,9 @@ pub struct WireConfig {
     /// With `testing`: the manual clock's first instant (an ISO 8601 UTC string); `None` starts it at the real time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub test_clock_start: Option<String>,
+    /// Telemetry; without it nothing is recorded, written or sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub telemetry: Option<WireTelemetry>,
 }
 
 /// The decoded shape: Swift's hand-written `init(from:)` reads every optional member with `decodeIfPresent ?? default`,
@@ -103,6 +107,7 @@ struct Raw {
     time_zone: Option<String>,
     testing: Option<bool>,
     test_clock_start: Option<String>,
+    telemetry: Option<WireTelemetry>,
 }
 
 impl WireConfig {
@@ -122,6 +127,7 @@ impl WireConfig {
             time_zone: None,
             testing: false,
             test_clock_start: None,
+            telemetry: None,
         }
     }
 
@@ -149,6 +155,7 @@ impl WireConfig {
             time_zone: raw.time_zone,
             testing: raw.testing.unwrap_or(false),
             test_clock_start: raw.test_clock_start,
+            telemetry: raw.telemetry,
         };
         if !ProtocolVersion::is_supported(config.v) {
             return Err(Invalid::UnsupportedVersion(config.v));

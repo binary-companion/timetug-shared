@@ -18,6 +18,7 @@ pub use telemetry_core::{Channel, Consent, ExportError, Persisted, Preview};
 use telemetry_crash::{collect_crash_files, delete_crash_file, install_panic_hook};
 use timetug_telemetry_catalogue::TimeTugCatalogue;
 use tokio::runtime::Handle;
+use tokio::sync::watch;
 use tokio::task::spawn_blocking;
 
 use crate::accounts::cancellation::CancelToken;
@@ -202,6 +203,7 @@ type Store = Telemetry<TimeTugCatalogue>;
 pub(crate) struct Recorder {
     host: TelemetryHost,
     state: Mutex<State>,
+    is_opened: watch::Sender<bool>,
 }
 
 struct State {
@@ -226,6 +228,7 @@ impl Recorder {
                 is_closed: false,
                 last_levels: None,
             }),
+            is_opened: watch::Sender::new(false),
             host,
         })
     }
@@ -273,6 +276,12 @@ impl Recorder {
             }
         })
         .await;
+        self.is_opened.send_replace(true);
+    }
+
+    /// Returns once `open` has run, whether or not the folder could be used.
+    pub(crate) async fn opened(&self) {
+        let _ = self.is_opened.subscribe().wait_for(|opened| *opened).await;
     }
 
     pub(crate) fn count(&self, key: Key, now: Timestamp) {

@@ -1,0 +1,9 @@
+{
+  "id": "cmd-26",
+  "payload": {
+    "crashReports": "denied",
+    "summaries": "granted"
+  },
+  "type": "telemetry.consent",
+  "v": 1
+}

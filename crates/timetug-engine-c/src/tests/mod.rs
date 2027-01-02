@@ -7,6 +7,7 @@
 
 pub(crate) mod engine_support;
 pub(crate) mod support;
+mod telemetry_tests;
 
 mod delivery_tests;
 mod lifecycle_tests;

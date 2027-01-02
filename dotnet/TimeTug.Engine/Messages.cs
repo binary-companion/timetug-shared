@@ -233,6 +233,11 @@ public sealed record EngineCapabilities
     /// when false.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool RemoteInference { get; init; }
+
+    /// <summary>True when the engine records telemetry (<see cref="EngineOptions.Telemetry"/>). Absent on the wire when
+    /// false.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Telemetry { get; init; }
 }
 
 /// <summary>Payload of <c>event.takeoverDue</c>.</summary>
@@ -307,6 +312,31 @@ public abstract record EngineEvent
     /// is <c>succeeded</c>, <c>unreachable</c>, <c>providerError</c>, <c>badReply</c>, <c>timedOut</c> or
     /// <c>notAllowed</c> (unknown provider or no consent).</summary>
     public sealed record ProviderTested(string ProviderID, string Outcome) : EngineEvent;
+
+    /// <summary><c>event.telemetryPreview</c>: what would be sent, as JSON texts to show to the user. Answers
+    /// <see cref="EngineCommand.PreviewTelemetry"/>.</summary>
+    /// <param name="Waiting">The waiting reports, exactly as they will be sent.</param>
+    /// <param name="CurrentWeekSoFar">The summary of the current week; <c>{}</c> when nothing was recorded.</param>
+    /// <param name="Error">Null, or <c>unavailable</c>: telemetry is off or in use by another copy of the app.</param>
+    public sealed record TelemetryPreview(IReadOnlyList<string> Waiting, string CurrentWeekSoFar, string? Error) : EngineEvent
+    {
+        /// <summary>The id the command was sent with.</summary>
+        [JsonIgnore]
+        public string? CommandId { get; init; }
+    }
+
+    /// <summary><c>event.telemetryResult</c>: answers <see cref="EngineCommand.SetTelemetryConsent"/>,
+    /// <see cref="EngineCommand.ExportTelemetry"/>, <see cref="EngineCommand.DeleteTelemetry"/> and
+    /// <see cref="EngineCommand.NoteCleanExit"/>.</summary>
+    /// <param name="Error">Null when it worked. <c>pending</c>: the disk refused some of it, and the engine tries again.
+    /// <c>unavailable</c>: telemetry is off or in use by another copy of the app. <c>failed</c>: the file could not be
+    /// written.</param>
+    public sealed record TelemetryResult(string? Error) : EngineEvent
+    {
+        /// <summary>The id the command was sent with.</summary>
+        [JsonIgnore]
+        public string? CommandId { get; init; }
+    }
 }
 
 // MARK: - Commands
@@ -432,6 +462,43 @@ public abstract record EngineCommand
     {
         internal override string WireType => "inference.provider.test";
     }
+
+    /// <summary>Applies the user's answers at once. Waiting reports that they no longer allow are deleted. The app keeps the
+    /// answers and passes them in <see cref="TelemetryOptions"/> at the next launch. Answered by
+    /// <see cref="EngineEvent.TelemetryResult"/>.</summary>
+    public sealed record SetTelemetryConsent(TelemetryConsent Summaries, TelemetryConsent CrashReports) : EngineCommand
+    {
+        internal override string WireType => "telemetry.consent";
+    }
+
+    /// <summary>Notes something the user did in the app. <paramref name="Key"/> is a name on TimeTug's fixed list, such as
+    /// <c>ui_menu_opened</c>; any other text is discarded with a diagnostic.</summary>
+    public sealed record RecordUiAction(string Key) : EngineCommand
+    {
+        internal override string WireType => "telemetry.uiAction";
+    }
+
+    /// <summary>Answered by <see cref="EngineEvent.TelemetryPreview"/>.</summary>
+    public sealed record PreviewTelemetry : EngineCommand { internal override string WireType => "telemetry.preview"; }
+
+    /// <summary>Writes the exact facts on this device, as JSON, to a file the user chose. Answered by
+    /// <see cref="EngineEvent.TelemetryResult"/>.</summary>
+    public sealed record ExportTelemetry(string Path) : EngineCommand
+    {
+        internal override string WireType => "telemetry.export";
+    }
+
+    /// <summary>Deletes everything telemetry recorded, and the waiting reports. Answered by
+    /// <see cref="EngineEvent.TelemetryResult"/>.</summary>
+    public sealed record DeleteTelemetry : EngineCommand { internal override string WireType => "telemetry.delete"; }
+
+    /// <summary>The device is online again, so that waiting reports go out at the next check.
+    /// <see cref="SystemEventKind.NetworkReturned"/> does this too.</summary>
+    public sealed record NetworkAvailable : EngineCommand { internal override string WireType => "telemetry.network"; }
+
+    /// <summary>The app is quitting as intended; without it, or disposing the engine, the next launch counts an unexpected
+    /// exit. <see cref="EngineEvent.TelemetryResult"/> says that it is on the disk.</summary>
+    public sealed record NoteCleanExit : EngineCommand { internal override string WireType => "telemetry.cleanExit"; }
 
     /// <summary><paramref name="Kind"/>: one of <see cref="SystemEventKind"/>. <paramref name="TimeZone"/>: an IANA
     /// zone id, with <see cref="SystemEventKind.TimeZoneChanged"/> only.</summary>
