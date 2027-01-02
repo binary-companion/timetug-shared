@@ -1173,30 +1173,29 @@ fn same_appointment_replay_rich_signals_mark_venue_traps() {
 #[test]
 fn same_appointment_replay_counts_errors() {
     let mut fixture = fixture();
-    let before = count_answers(&fixture)["pending"]["apple"]["five_field_baseline"].clone();
     let index = fixture["cases"]
         .as_array()
         .unwrap()
         .iter()
         .position(|case| case["id"] == "roster_extra_name")
         .unwrap();
-    let old = fixture["cases"][index]["answers"]["apple"]["five_field_baseline"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let old_char = old.chars().next().unwrap();
-    let mut chars: Vec<char> = old.chars().collect();
-    chars[0] = 'E';
-    fixture["cases"][index]["answers"]["apple"]["five_field_baseline"] =
-        Value::String(chars.into_iter().collect());
+    let set_answer = |fixture: &mut Value, first: char| {
+        let old = fixture["cases"][index]["answers"]["apple"]["five_field_baseline"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let mut chars: Vec<char> = old.chars().collect();
+        chars[0] = first;
+        fixture["cases"][index]["answers"]["apple"]["five_field_baseline"] =
+            Value::String(chars.into_iter().collect());
+    };
+    // Seed a known non-error answer so the test does not depend on live capture availability.
+    set_answer(&mut fixture, 'S');
+    let before = count_answers(&fixture)["pending"]["apple"]["five_field_baseline"].clone();
+    set_answer(&mut fixture, 'E');
     let after = count_answers(&fixture)["pending"]["apple"]["five_field_baseline"].clone();
     assert_eq!(after.errors, before.errors + 1);
-    match old_char {
-        'S' => assert_eq!(after.same, before.same - 1),
-        'D' => assert_eq!(after.different, before.different - 1),
-        'U' => assert_eq!(after.unsure, before.unsure - 1),
-        other => panic!("unexpected recorded answer {other}"),
-    }
+    assert_eq!(after.same, before.same - 1);
     assert_eq!(after.false_merges, before.false_merges);
 }
 

@@ -39,11 +39,14 @@ VARIANTS = ['five_field_baseline', 'wording_alone', 'description_mention_alone',
 ANSWER_CODES = {'same': 'S', 'different': 'D', 'unsure': 'U'}
 
 
-def choice_text(text):
-    doc = json.loads(text)
+def selector_choice(doc):
     if not isinstance(doc, dict) or set(doc) != {'choice'} or doc['choice'] not in VALID:
         raise ValueError('bad selector')
     return doc['choice']
+
+
+def choice_text(text):
+    return selector_choice(json.loads(text))
 
 
 def request_json(url, body, headers, timeout=90):
@@ -129,6 +132,9 @@ def claude_cli_call(trial):
     doc = json.loads(completed.stdout)
     if doc.get('is_error'):
         raise RuntimeError('claude is_error ' + str(doc.get('result'))[:120])
+    structured = doc.get('structured_output')
+    if structured is not None:
+        return selector_choice(structured)
     result = doc.get('result')
     if not isinstance(result, str):
         raise ValueError('missing result string')
