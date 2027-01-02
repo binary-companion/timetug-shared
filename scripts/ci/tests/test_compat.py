@@ -515,10 +515,27 @@ class Workflow(unittest.TestCase):
         self.assertIn('compat.py gate', by_id['gate']['run'])
         self.assertIn('compat.py swift-api "$BASELINE"', by_id['swift']['run'])
         self.assertIn("steps.gate.outputs.run == 'true'", by_id['swift']['if'])
-        diff = [step for step in steps if 'diagnose-api-breaking-changes' in step.get('run', '')]
+        diff = [step for step in steps if 'compat/swift-api.sh' in step.get('run', '')]
         self.assertEqual(len(diff), 1)
         self.assertIn("steps.swift.outputs.run == 'true'", diff[0]['if'])
         self.assertIn("steps.xcframework.outcome == 'success'", diff[0]['if'])
+        self.assertEqual(diff[0]['env'], {'BASELINE': '${{ steps.gate.outputs.baseline }}'})
+        self.assertEqual(diff[0]['run'], 'scripts/ci/compat/swift-api.sh "$BASELINE"')
+        self.assertNotIn('diagnose-api-breaking-changes', diff[0]['run'])
+
+    def test_the_swift_api_check_covers_both_modules_with_an_exact_allowlist(self):
+        script = (ROOT / 'scripts' / 'ci' / 'compat' / 'swift-api.sh').read_text()
+        self.assertIn('for module in TimeTugKit TimeTugKitGenerated; do', script)
+        self.assertIn('xcrun --find swift-api-digester', script)
+        allowlist = ROOT / 'scripts' / 'ci' / 'compat' / 'swift-api-allowlist.txt'
+        self.assertTrue(allowlist.is_file())
+        for line in allowlist.read_text().splitlines():
+            if line.strip():
+                self.assertTrue(line.startswith('API breakage: '), line)
+        agents = (ROOT / 'AGENTS.md').read_text()
+        self.assertIn('scripts/ci/compat/swift-api.sh', agents)
+        self.assertIn('TimeTugKitGenerated', agents)
+        self.assertIn('swift-api-allowlist.txt', agents)
 
     def test_the_macos_job_builds_the_apple_targets_and_runs_the_csharp_tests(self):
         runs = '\n'.join(step.get('run', '') for step in workflow()['jobs']['macos']['steps'])
@@ -564,6 +581,121 @@ class Workflow(unittest.TestCase):
         agents = (ROOT / 'AGENTS.md').read_text()
         self.assertIn('## Backward compatibility', agents)
         self.assertIn('semver:major', agents)
+
+
+SWIFT_STUB = '''#!/usr/bin/env bash
+pkg=""; show=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --package-path) pkg="$2"; shift 2 ;;
+    --show-bin-path) show=1; shift ;;
+    *) shift ;;
+  esac
+done
+if [ "${STUB_LAYOUT:-swiftbuild}" = native ]; then
+  bin="$pkg/.build/arm64-apple-macosx/debug"; modules="$bin/Modules"
+else
+  bin="$pkg/.build/out/Products/Debug"; modules="$bin"
+fi
+if [ "$show" = 1 ]; then printf '%s\\n' "$bin"; exit 0; fi
+mkdir -p "$modules/TimeTugKit.swiftmodule" "$modules/TimeTugKitGenerated.swiftmodule"
+headers="$pkg/.build/artifacts/TimeTugEngineFFI/TimeTugEngineFFI.xcframework/macos-arm64/Headers"
+mkdir -p "$headers"
+: > "$headers/module.modulemap"
+exit 0
+'''
+XCRUN_STUB = '''#!/usr/bin/env bash
+case "$1" in
+  --show-sdk-path) echo /sdk ;;
+  --find) printf '%s\\n' "$(dirname "$0")/digester" ;;
+esac
+'''
+DIGESTER_STUB = '''#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$DIGESTER_LOG"
+dump=0; module=""; out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -dump-sdk) dump=1; shift ;;
+    -module) module="$2"; shift 2 ;;
+    -o) out="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [ "$dump" = 1 ]; then
+  printf '{"ABIRoot":{"children":[{"kind":"TypeDecl","name":"Thing"}]}}\\n' > "$out"
+elif [ "${STUB_LOAD_FAIL:-}" = "$module" ]; then
+  echo "Failed to load module: $module"
+  echo "<unknown>:0: warning: API breakage: func x() has been removed [#api-digester-breaking-change]"
+elif [ "${STUB_BREAK:-}" = "$module" ]; then
+  echo "<unknown>:0: warning: API breakage: var Example.field has been removed [#api-digester-breaking-change]"
+fi
+exit 0
+'''
+
+
+class SwiftApiScript(unittest.TestCase):
+    """scripts/ci/compat/swift-api.sh, run against stub swift and swift-api-digester tools."""
+
+    def make_repo(self, directory):
+        root = Path(directory) / 'repo'
+        for source in (COMPAT.parent / 'swift-api.sh', COMPAT.parent / 'swift-api-allowlist.txt'):
+            dest = root / 'scripts' / 'ci' / 'compat' / source.name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(source.read_bytes())
+        (root / 'scripts' / 'ci' / 'compat' / 'swift-api.sh').chmod(0o755)
+        headers = root / 'build' / 'TimeTugEngineFFI.xcframework' / 'macos-arm64_x86_64' / 'Headers'
+        headers.mkdir(parents=True)
+        (headers / 'module.modulemap').write_text('')
+        (root / 'Package.swift').write_text('// fixture\n')
+        env = {**os.environ, **GIT_ENV}
+        for args in (['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'baseline'], ['tag', '1.0.0']):
+            subprocess.run(['git', *args], cwd=root, check=True, env=env)
+        stubs = Path(directory) / 'bin'
+        stubs.mkdir()
+        for name, text in (('swift', SWIFT_STUB), ('xcrun', XCRUN_STUB), ('digester', DIGESTER_STUB)):
+            path = stubs / name
+            path.write_text(text)
+            path.chmod(0o755)
+        return root, stubs, Path(directory) / 'digester.log'
+
+    def run_script(self, root, stubs, log, **extra_env):
+        env = {'PATH': f'{stubs}:{os.environ["PATH"]}', 'DIGESTER_LOG': str(log), **GIT_ENV, **extra_env}
+        result = subprocess.run(['bash', str(root / 'scripts' / 'ci' / 'compat' / 'swift-api.sh'), '1.0.0'],
+                                cwd=root, capture_output=True, text=True, env=env)
+        return result, (log.read_text() if log.exists() else '')
+
+    def test_clean_run_compares_both_modules_in_either_build_layout(self):
+        for layout, expected in (('swiftbuild', '.build/out/Products/Debug'),
+                                 ('native', '.build/arm64-apple-macosx/debug/Modules')):
+            with self.subTest(layout=layout), tempfile.TemporaryDirectory() as directory:
+                root, stubs, log = self.make_repo(directory)
+                result, calls = self.run_script(root, stubs, log, STUB_LAYOUT=layout)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('No breaking changes detected in TimeTugKit\n', result.stdout)
+                self.assertIn('No breaking changes detected in TimeTugKitGenerated', result.stdout)
+                lines = calls.splitlines()
+                for module in ('TimeTugKit', 'TimeTugKitGenerated'):
+                    self.assertEqual(len([l for l in lines if '-dump-sdk' in l and f'-module {module} ' in l]), 1, module)
+                    diagnose = [l for l in lines if '-diagnose-sdk' in l and f'-module {module} ' in l]
+                    self.assertEqual(len(diagnose), 1, module)
+                    self.assertIn(f'-I {root}/{expected}', diagnose[0])
+                    self.assertIn(f'-breakage-allowlist-path {root}/scripts/ci/compat/swift-api-allowlist.txt', diagnose[0])
+
+    def test_a_breaking_change_in_the_generated_module_fails_the_script(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, stubs, log = self.make_repo(directory)
+            result, _ = self.run_script(root, stubs, log, STUB_BREAK='TimeTugKitGenerated')
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('breaking change(s) detected in TimeTugKitGenerated', result.stdout)
+            self.assertIn('var Example.field has been removed', result.stdout)
+            self.assertIn('No breaking changes detected in TimeTugKit', result.stdout)
+
+    def test_a_module_that_fails_to_load_fails_instead_of_passing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, stubs, log = self.make_repo(directory)
+            result, _ = self.run_script(root, stubs, log, STUB_LOAD_FAIL='TimeTugKitGenerated')
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('could not compare the API of TimeTugKitGenerated', result.stderr)
 
 
 class ReleaseCommitBaseline(unittest.TestCase):
