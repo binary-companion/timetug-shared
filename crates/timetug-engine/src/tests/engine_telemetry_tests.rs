@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use calendar_core::source_types::SourceError;
 use calendar_core::time::add_seconds;
@@ -429,11 +430,14 @@ async fn with_hanging_request(setup: &Setup) -> EngineHarness {
     h.settle().await;
     setup.transport.hold(true);
     h.clock.advance(5.0 * DAY).await;
-    h.wait_until("the request", || {
+    // Not `wait_until`: it falls back to a tokio sleep, and paused time stands still while the request's thread runs.
+    let gives_up = Instant::now() + Duration::from_secs(30);
+    while setup.transport.posts().is_empty() {
+        assert!(Instant::now() < gives_up, "no request {}", h.dump());
         h.clock.advance_now(3_600.0);
-        setup.transport.posts().len() == 1
-    })
-    .await;
+        std::thread::sleep(Duration::from_millis(1));
+        tokio::task::yield_now().await;
+    }
     h
 }
 
