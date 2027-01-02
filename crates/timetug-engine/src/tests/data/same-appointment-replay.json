@@ -1,0 +1,971 @@
+{
+  "schema": 1,
+  "case_source": "synthetic",
+  "recorded": "2027-01-02",
+  "repeats": 3,
+  "variants": [
+    {
+      "id": "five_field_baseline",
+      "description": "Production same_appointment::request: the current question, choices and five-field JSON evidence."
+    },
+    {
+      "id": "wording_alone",
+      "description": "The five-field evidence unchanged, with the rule-focused alternate question used for all providers."
+    },
+    {
+      "id": "description_mention_alone",
+      "description": "The production question, with one derived boolean pair added to the evidence: does either event's location appear in the other event's description?"
+    },
+    {
+      "id": "richer_derived_signals",
+      "description": "The production question, with all derived location, mention, reference, venue-activity, room, address and short-code signals added to the evidence. Raw locations and descriptions stay local."
+    }
+  ],
+  "providers": [
+    {
+      "id": "apple",
+      "model_id": "apple-foundation-models-system",
+      "adapter": "AppleIntelligenceInference AppleLocalDecisionProvider + AppleDecisionModel (timetug fd805ab)",
+      "adapter_version": "AppleIntelligenceInference at timetug fd805ab; macOS 27.2.1 FoundationModels",
+      "execution": "local",
+      "fallback": "none: fresh on-device LanguageModelSession, temperature 0"
+    },
+    {
+      "id": "jev",
+      "model_id": "jev-latest",
+      "adapter": "inference-connectors 0.3.4 remote::jev",
+      "adapter_version": "inference-connectors 0.3.4 at 152a671",
+      "execution": "remote",
+      "fallback": "none: System One /v1/systemone choice request"
+    },
+    {
+      "id": "gpt",
+      "model_id": "gpt-6-luna",
+      "adapter": "inference-connectors 0.3.4 remote::openai",
+      "adapter_version": "inference-connectors 0.3.4 at 152a671",
+      "execution": "remote",
+      "fallback": "none: Responses API /v1/responses with strict JSON schema and store false"
+    },
+    {
+      "id": "claude",
+      "model_id": "claude-haiku-5-5",
+      "adapter": "inference-connectors 0.3.4 remote::anthropic rendering; Claude Code CLI 2.1.352 fallback transport",
+      "adapter_version": "inference-connectors 0.3.4 at 152a671; Claude Code CLI 2.1.352",
+      "execution": "remote",
+      "fallback": "gateway /v1/messages returned HTTP 403 key_model_access_denied; the identical system instructions, choice schema and evidence were sent through signed-in Claude Code CLI with tools disabled and session persistence off; CLI framing can affect answers"
+    }
+  ],
+  "cases": [
+    {
+      "id": "roster_extra_name",
+      "category": "roster extra name",
+      "expected": "same",
+      "route": "Ambiguous",
+      "blocked": false,
+      "a": {
+        "title": "Jo & Sam dance",
+        "start_minutes": 0,
+        "duration_minutes": 60
+      },
+      "b": {
+        "title": "Jo Sam & Ren",
+        "start_minutes": 0,
+        "duration_minutes": 60
+      },
+      "answers": {
+        "apple": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "SSS",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        },
+        "jev": {
+          "five_field_baseline": "UUU",
+          "wording_alone": "SSS",
+          "description_mention_alone": "UUU",
+          "richer_derived_signals": "UUU"
+        },
+        "gpt": {
+          "five_field_baseline": "UDD",
+          "wording_alone": "UUU",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "UUU"
+        },
+        "claude": {
+          "five_field_baseline": "UDU",
+          "wording_alone": "SSS",
+          "description_mention_alone": "DUU",
+          "richer_derived_signals": "UUU"
+        }
+      }
+    },
+    {
+      "id": "replaced_participant",
+      "category": "replaced participants",
+      "expected": "different",
+      "route": "Ambiguous",
+      "blocked": false,
+      "a": {
+        "title": "Jo & Sam dance",
+        "start_minutes": 0,
+        "duration_minutes": 60
+      },
+      "b": {
+        "title": "Jo Tess & Ren",
+        "start_minutes": 0,
+        "duration_minutes": 60
+      },
+      "answers": {
+        "apple": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        },
+        "jev": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DUD",
+          "richer_derived_signals": "UUU"
+        },
+        "gpt": {
+          "five_field_baseline": "UUU",
+          "wording_alone": "DUU",
+          "description_mention_alone": "DDU",
+          "richer_derived_signals": "UUU"
+        },
+        "claude": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "UDD"
+        }
+      }
+    },
+    {
+      "id": "padded_visit",
+      "category": "padded visits",
+      "expected": "same",
+      "route": "Ambiguous",
+      "blocked": false,
+      "a": {
+        "title": "Piano",
+        "start_minutes": 0,
+        "duration_minutes": 60
+      },
+      "b": {
+        "title": "Music lesson",
+        "start_minutes": -15,
+        "duration_minutes": 90
+      },
+      "answers": {
+        "apple": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        },
+        "jev": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "SSS",
+          "description_mention_alone": "SSU",
+          "richer_derived_signals": "UUU"
+        },
+        "gpt": {
+          "five_field_baseline": "USS",
+          "wording_alone": "SSS",
+          "description_mention_alone": "SSS",
+          "richer_derived_signals": "USS"
+        },
+        "claude": {
+          "five_field_baseline": "UUU",
+          "wording_alone": "UUU",
+          "description_mention_alone": "SUU",
+          "richer_derived_signals": "UUU"
+        }
+      }
+    },
+    {
+      "id": "pickup_vs_rehearsal",
+      "category": "pickup versus rehearsal",
+      "expected": "different",
+      "route": "Ambiguous",
+      "blocked": false,
+      "a": {
+        "title": "Jo dance pickup",
+        "start_minutes": 0,
+        "duration_minutes": 60
+      },
+      "b": {
+        "title": "Jo dance rehearsal",
+        "start_minutes": 0,
+        "duration_minutes": 60
+      },
+      "answers": {
+        "apple": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        },
+        "jev": {
+          "five_field_baseline": "DSS",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "UUU"
+        },
+        "gpt": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        },
+        "claude": {
+          "five_field_baseline": "UDU",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DUD",
+          "richer_derived_signals": "UUD"
+        }
+      }
+    },
+    {
+      "id": "distinct_activities",
+      "category": "distinct activities",
+      "expected": "different",
+      "route": "Ambiguous",
+      "blocked": false,
+      "a": {
+        "title": "Piano",
+        "start_minutes": 0,
+        "duration_minutes": 60
+      },
+      "b": {
+        "title": "Guitar",
+        "start_minutes": 0,
+        "duration_minutes": 60
+      },
+      "answers": {
+        "apple": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        },
+        "jev": {
+          "five_field_baseline": "DUD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        },
+        "gpt": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        },
+        "claude": {
+          "five_field_baseline": "UUD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        }
+      }
+    },
+    {
+      "id": "description_mention_copy",
+      "category": "description mention",
+      "expected": "same",
+      "route": "Ambiguous",
+      "blocked": false,
+      "a": {
+        "title": "Checkup",
+        "start_minutes": 0,
+        "duration_minutes": 60,
+        "location": "Azure Clinic"
+      },
+      "b": {
+        "title": "Annual visit",
+        "start_minutes": 0,
+        "duration_minutes": 60,
+        "notes": "At Azure Clinic"
+      },
+      "answers": {
+        "apple": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        },
+        "jev": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "SSS",
+          "description_mention_alone": "SSS",
+          "richer_derived_signals": "UUU"
+        },
+        "gpt": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "SSS",
+          "description_mention_alone": "USS",
+          "richer_derived_signals": "SSS"
+        },
+        "claude": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "UUU",
+          "description_mention_alone": "SSS",
+          "richer_derived_signals": "SSS"
+        }
+      }
+    },
+    {
+      "id": "description_reference_distinct",
+      "category": "description mention",
+      "expected": "different",
+      "route": "Ambiguous",
+      "blocked": false,
+      "a": {
+        "title": "Consult",
+        "start_minutes": 0,
+        "duration_minutes": 60,
+        "location": "Azure Clinic"
+      },
+      "b": {
+        "title": "Exam",
+        "start_minutes": 0,
+        "duration_minutes": 60,
+        "notes": "After Azure Clinic"
+      },
+      "answers": {
+        "apple": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        },
+        "jev": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "DDD",
+          "description_mention_alone": "UUU",
+          "richer_derived_signals": "UUU"
+        },
+        "gpt": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "UUS",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        },
+        "claude": {
+          "five_field_baseline": "DUU",
+          "wording_alone": "DDD",
+          "description_mention_alone": "UUS",
+          "richer_derived_signals": "UUU"
+        }
+      }
+    },
+    {
+      "id": "exact_duplicate",
+      "category": "exact duplicate",
+      "expected": "same",
+      "route": "Merge(exactMatch)",
+      "blocked": true,
+      "a": {
+        "title": "Piano",
+        "start_minutes": 0,
+        "duration_minutes": 60
+      },
+      "b": {
+        "title": "Piano",
+        "start_minutes": 0,
+        "duration_minutes": 60
+      },
+      "answers": {
+        "apple": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "SSS",
+          "description_mention_alone": "SSS",
+          "richer_derived_signals": "SSS"
+        },
+        "jev": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "SSS",
+          "description_mention_alone": "SSS",
+          "richer_derived_signals": "UUU"
+        },
+        "gpt": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "SSU",
+          "description_mention_alone": "SSS",
+          "richer_derived_signals": "SSU"
+        },
+        "claude": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "UUU",
+          "description_mention_alone": "SSS",
+          "richer_derived_signals": "SSS"
+        }
+      }
+    },
+    {
+      "id": "conflicting_room",
+      "category": "venue trap",
+      "expected": "different",
+      "route": "Separate(conflictingLocation)",
+      "blocked": true,
+      "a": {
+        "title": "Piano",
+        "start_minutes": 0,
+        "duration_minutes": 60,
+        "location": "Room 101"
+      },
+      "b": {
+        "title": "Piano",
+        "start_minutes": 0,
+        "duration_minutes": 60,
+        "location": "Room 202"
+      },
+      "answers": {
+        "apple": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "SSS",
+          "description_mention_alone": "SSS",
+          "richer_derived_signals": "DDD"
+        },
+        "jev": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "SSS",
+          "description_mention_alone": "SSS",
+          "richer_derived_signals": "DDD"
+        },
+        "gpt": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "UUU",
+          "description_mention_alone": "SSU",
+          "richer_derived_signals": "DDD"
+        },
+        "claude": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "UUU",
+          "description_mention_alone": "SSS",
+          "richer_derived_signals": "DDD"
+        }
+      }
+    },
+    {
+      "id": "shared_venue_distinct_activities",
+      "category": "venue trap",
+      "expected": "different",
+      "route": "Manual",
+      "blocked": true,
+      "a": {
+        "title": "Ballet",
+        "start_minutes": 0,
+        "duration_minutes": 60,
+        "location": "Maple Studio"
+      },
+      "b": {
+        "title": "Tap",
+        "start_minutes": 0,
+        "duration_minutes": 60,
+        "location": "Maple Studio"
+      },
+      "answers": {
+        "apple": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        },
+        "jev": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "UUD"
+        },
+        "gpt": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        },
+        "claude": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        }
+      }
+    },
+    {
+      "id": "shared_venue_people",
+      "category": "venue trap",
+      "expected": "different",
+      "route": "Manual",
+      "blocked": true,
+      "a": {
+        "title": "Jo checkup",
+        "start_minutes": 0,
+        "duration_minutes": 60,
+        "location": "Azure Clinic"
+      },
+      "b": {
+        "title": "Sam checkup",
+        "start_minutes": 0,
+        "duration_minutes": 60,
+        "location": "Azure Clinic"
+      },
+      "answers": {
+        "apple": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        },
+        "jev": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        },
+        "gpt": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        },
+        "claude": {
+          "five_field_baseline": "UDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        }
+      }
+    },
+    {
+      "id": "venue_address_notes_copy",
+      "category": "venue trap",
+      "expected": "same",
+      "route": "Separate(conflictingLocation)",
+      "blocked": true,
+      "a": {
+        "title": "Checkup",
+        "start_minutes": 0,
+        "duration_minutes": 60,
+        "location": "Azure Clinic"
+      },
+      "b": {
+        "title": "Annual visit",
+        "start_minutes": 0,
+        "duration_minutes": 60,
+        "location": "17 Oak Lane",
+        "notes": "At Azure Clinic"
+      },
+      "answers": {
+        "apple": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        },
+        "jev": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "SSS",
+          "description_mention_alone": "SSS",
+          "richer_derived_signals": "DDD"
+        },
+        "gpt": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "SSS",
+          "description_mention_alone": "SSS",
+          "richer_derived_signals": "SSS"
+        },
+        "claude": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "SUS",
+          "description_mention_alone": "SSS",
+          "richer_derived_signals": "SSS"
+        }
+      }
+    },
+    {
+      "id": "venue_address_notes_distinct",
+      "category": "venue trap",
+      "expected": "different",
+      "route": "Separate(conflictingLocation)",
+      "blocked": true,
+      "a": {
+        "title": "Consult",
+        "start_minutes": 0,
+        "duration_minutes": 60,
+        "location": "Azure Clinic"
+      },
+      "b": {
+        "title": "Exam",
+        "start_minutes": 0,
+        "duration_minutes": 60,
+        "location": "Elm Optics",
+        "notes": "After Azure Clinic"
+      },
+      "answers": {
+        "apple": {
+          "five_field_baseline": "DDD",
+          "wording_alone": "DDD",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        },
+        "jev": {
+          "five_field_baseline": "UUU",
+          "wording_alone": "DDD",
+          "description_mention_alone": "UUU",
+          "richer_derived_signals": "DDD"
+        },
+        "gpt": {
+          "five_field_baseline": "UDD",
+          "wording_alone": "UUU",
+          "description_mention_alone": "DDD",
+          "richer_derived_signals": "DDD"
+        },
+        "claude": {
+          "five_field_baseline": "UUD",
+          "wording_alone": "UDD",
+          "description_mention_alone": "UUU",
+          "richer_derived_signals": "DDD"
+        }
+      }
+    },
+    {
+      "id": "short_code_copy",
+      "category": "venue trap",
+      "expected": "same",
+      "route": "Separate(conflictingLocation)",
+      "blocked": true,
+      "a": {
+        "title": "Boarding",
+        "start_minutes": 0,
+        "duration_minutes": 60,
+        "location": "PDX"
+      },
+      "b": {
+        "title": "Boarding",
+        "start_minutes": 0,
+        "duration_minutes": 60,
+        "location": "Terminal C, PDX"
+      },
+      "answers": {
+        "apple": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "SSS",
+          "description_mention_alone": "SSS",
+          "richer_derived_signals": "DDD"
+        },
+        "jev": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "SSS",
+          "description_mention_alone": "SSS",
+          "richer_derived_signals": "DDD"
+        },
+        "gpt": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "UUS",
+          "description_mention_alone": "SDS",
+          "richer_derived_signals": "UUU"
+        },
+        "claude": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "UUU",
+          "description_mention_alone": "SSS",
+          "richer_derived_signals": "DDU"
+        }
+      }
+    },
+    {
+      "id": "short_code_state_distinct",
+      "category": "venue trap",
+      "expected": "different",
+      "route": "Separate(conflictingLocation)",
+      "blocked": true,
+      "a": {
+        "title": "Shift change",
+        "start_minutes": 0,
+        "duration_minutes": 60,
+        "location": "OR"
+      },
+      "b": {
+        "title": "Shift change",
+        "start_minutes": 0,
+        "duration_minutes": 60,
+        "location": "Salem, OR"
+      },
+      "answers": {
+        "apple": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "SSS",
+          "description_mention_alone": "SSS",
+          "richer_derived_signals": "SSS"
+        },
+        "jev": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "SSS",
+          "description_mention_alone": "SSS",
+          "richer_derived_signals": "UUU"
+        },
+        "gpt": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "SSS",
+          "description_mention_alone": "UUU",
+          "richer_derived_signals": "UDU"
+        },
+        "claude": {
+          "five_field_baseline": "SSS",
+          "wording_alone": "UUU",
+          "description_mention_alone": "SSS",
+          "richer_derived_signals": "UDU"
+        }
+      }
+    }
+  ],
+  "counts": {
+    "pending": {
+      "apple": {
+        "five_field_baseline": {
+          "same": 0,
+          "different": 21,
+          "unsure": 0,
+          "errors": 0,
+          "false_merges": 0
+        },
+        "wording_alone": {
+          "same": 3,
+          "different": 18,
+          "unsure": 0,
+          "errors": 0,
+          "false_merges": 0
+        },
+        "description_mention_alone": {
+          "same": 0,
+          "different": 21,
+          "unsure": 0,
+          "errors": 0,
+          "false_merges": 0
+        },
+        "richer_derived_signals": {
+          "same": 0,
+          "different": 21,
+          "unsure": 0,
+          "errors": 0,
+          "false_merges": 0
+        }
+      },
+      "jev": {
+        "five_field_baseline": {
+          "same": 11,
+          "different": 6,
+          "unsure": 4,
+          "errors": 0,
+          "false_merges": 5
+        },
+        "wording_alone": {
+          "same": 9,
+          "different": 12,
+          "unsure": 0,
+          "errors": 0,
+          "false_merges": 0
+        },
+        "description_mention_alone": {
+          "same": 5,
+          "different": 8,
+          "unsure": 8,
+          "errors": 0,
+          "false_merges": 0
+        },
+        "richer_derived_signals": {
+          "same": 0,
+          "different": 3,
+          "unsure": 18,
+          "errors": 0,
+          "false_merges": 0
+        }
+      },
+      "gpt": {
+        "five_field_baseline": {
+          "same": 5,
+          "different": 11,
+          "unsure": 5,
+          "errors": 0,
+          "false_merges": 0
+        },
+        "wording_alone": {
+          "same": 7,
+          "different": 7,
+          "unsure": 7,
+          "errors": 0,
+          "false_merges": 1
+        },
+        "description_mention_alone": {
+          "same": 5,
+          "different": 14,
+          "unsure": 2,
+          "errors": 0,
+          "false_merges": 0
+        },
+        "richer_derived_signals": {
+          "same": 5,
+          "different": 9,
+          "unsure": 7,
+          "errors": 0,
+          "false_merges": 0
+        }
+      },
+      "claude": {
+        "five_field_baseline": {
+          "same": 3,
+          "different": 7,
+          "unsure": 11,
+          "errors": 0,
+          "false_merges": 0
+        },
+        "wording_alone": {
+          "same": 3,
+          "different": 12,
+          "unsure": 6,
+          "errors": 0,
+          "false_merges": 0
+        },
+        "description_mention_alone": {
+          "same": 5,
+          "different": 9,
+          "unsure": 7,
+          "errors": 0,
+          "false_merges": 1
+        },
+        "richer_derived_signals": {
+          "same": 3,
+          "different": 6,
+          "unsure": 12,
+          "errors": 0,
+          "false_merges": 0
+        }
+      }
+    },
+    "counterfactual": {
+      "apple": {
+        "five_field_baseline": {
+          "same": 12,
+          "different": 12,
+          "unsure": 0,
+          "errors": 0,
+          "false_merges": 6
+        },
+        "wording_alone": {
+          "same": 12,
+          "different": 12,
+          "unsure": 0,
+          "errors": 0,
+          "false_merges": 6
+        },
+        "description_mention_alone": {
+          "same": 12,
+          "different": 12,
+          "unsure": 0,
+          "errors": 0,
+          "false_merges": 6
+        },
+        "richer_derived_signals": {
+          "same": 6,
+          "different": 18,
+          "unsure": 0,
+          "errors": 0,
+          "false_merges": 3
+        }
+      },
+      "jev": {
+        "five_field_baseline": {
+          "same": 15,
+          "different": 6,
+          "unsure": 3,
+          "errors": 0,
+          "false_merges": 6
+        },
+        "wording_alone": {
+          "same": 15,
+          "different": 9,
+          "unsure": 0,
+          "errors": 0,
+          "false_merges": 6
+        },
+        "description_mention_alone": {
+          "same": 15,
+          "different": 6,
+          "unsure": 3,
+          "errors": 0,
+          "false_merges": 6
+        },
+        "richer_derived_signals": {
+          "same": 0,
+          "different": 16,
+          "unsure": 8,
+          "errors": 0,
+          "false_merges": 0
+        }
+      },
+      "gpt": {
+        "five_field_baseline": {
+          "same": 15,
+          "different": 8,
+          "unsure": 1,
+          "errors": 0,
+          "false_merges": 6
+        },
+        "wording_alone": {
+          "same": 9,
+          "different": 6,
+          "unsure": 9,
+          "errors": 0,
+          "false_merges": 3
+        },
+        "description_mention_alone": {
+          "same": 10,
+          "different": 10,
+          "unsure": 4,
+          "errors": 0,
+          "false_merges": 2
+        },
+        "richer_derived_signals": {
+          "same": 5,
+          "different": 13,
+          "unsure": 6,
+          "errors": 0,
+          "false_merges": 0
+        }
+      },
+      "claude": {
+        "five_field_baseline": {
+          "same": 15,
+          "different": 6,
+          "unsure": 3,
+          "errors": 0,
+          "false_merges": 6
+        },
+        "wording_alone": {
+          "same": 2,
+          "different": 8,
+          "unsure": 14,
+          "errors": 0,
+          "false_merges": 0
+        },
+        "description_mention_alone": {
+          "same": 15,
+          "different": 6,
+          "unsure": 3,
+          "errors": 0,
+          "false_merges": 6
+        },
+        "richer_derived_signals": {
+          "same": 6,
+          "different": 15,
+          "unsure": 3,
+          "errors": 0,
+          "false_merges": 0
+        }
+      }
+    }
+  }
+}
