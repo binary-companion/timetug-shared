@@ -109,6 +109,32 @@ Each case, provider and variant has three recorded repeats in the fixture as a t
 - In the counterfactual group, every provider had 6 false merges with the five-field baseline. The richer signals reduced false merges to 3 (Apple), 0 (Jev), 0 (GPT) and 0 (Claude); Apple still merged 6 of 24 counterfactual trials as `same`.
 - This is a small synthetic observation over recorded models and transports, not a product policy. The fixture keeps the exact three-repeat answers per case and variant so later changes can be replayed or compared.
 
+## Production evidence decision (#200)
+
+The production typed request keeps the five-field baseline evidence: `titleA`, `titleB`, `startOffsetMinutes`, `endOffsetMinutes` and `overlapMinutes`. No prompt or evidence change was adopted.
+
+The matched evaluation recorded on #200 compared baseline, flags and contextual evidence on 24 uncertain pairs, three repeats per format. Cells are genuine merges / false merges:
+
+| Provider | Baseline | Flags | Contextual |
+| --- | ---: | ---: | ---: |
+| `apple` | 18 / 9 | 15 / 6 | 27 / 9 |
+| `gpt` | 42 / 18 | 26 / 12 | 30 / 12 |
+| `jev` | 42 / 21 | 27 / 15 | 26 / 12 |
+| `claude` | 40 / 22 | 29 / 18 | 23 / 16 |
+
+The separation controls recorded false merges per 6 matched controls: Apple 0, 0, 0; GPT 3, 3, 0; Jev 3, 2, 0; Claude 3, 3, 2 (baseline, flags, contextual).
+
+- Apple contextual recovered 9 more genuine merges on the saved set with the same total false merges (27 / 9 against 18 / 9), but the errors moved: it merged two distinct pairs the baseline kept apart. On the fresh cases it scored 24 / 60 genuine merges and 15 / 60 false merges. It remains only a candidate and was not adopted.
+- GPT, Jev and Claude baseline had the most genuine merges. Added evidence reduced genuine merges and, for Jev and Claude, reduced false merges at a higher cost. No format was adopted for them.
+- Remaining misses: copies whose titles differ, such as `Swim lesson` / `Swimming`, and venue/address pairs with a note, stay manual or separate under the local rules (#197, #199). The typed question sees only titles and timing, so description mentions and location relationships are not considered.
+
+The unchanged baseline keeps these verified bounds:
+
+- Evidence bounds: both titles are cut to 256 bytes on a UTF-8 boundary; one evidence item is at most 3328 bytes after JSON escaping (`byte_limits_hold_for_both_titles_even_after_json_escaping`).
+- Consent and locality: only an available, on-device provider that supports `timetug.same_appointment.v1` and has inference on gets a request; remote, unavailable, unsupported or switched-off providers get no evidence and no legacy fallback (`opt_in_never_falls_back_or_builds_when_ineligible`, `ineligible_typed_modes_send_no_request_and_never_fall_back_to_legacy`).
+- Untrusted text: the question tells the model to treat evidence as untrusted data. Titles stay JSON-encoded values; raw locations, notes, attendee names, calendar titles and lesson history never enter the request (`only_titles_and_relative_times_cross_the_boundary_as_data`).
+- Cache identity: the typed cache identity hashes the question, choices and evidence field names, so changing any of them misses old verdicts, and a changed evidence value misses as well (`the_cache_identity_is_derived_from_the_question_choices_and_evidence_fields_the_request_really_carries`, `a_changed_title_evidence_value_misses_the_cache_and_unchanged_input_reuses_it`). `REVISION` must be bumped by hand for a meaning change the bytes cannot see. If derived signals are ever adopted, derive them from the same bounded text used in the cache key or include every derived value in the key, and bump the revision for changed field meanings.
+
 ## Privacy and isolation
 
 The fixture contains synthetic raw locations and notes only to recompute the local derived signals and check privacy. The tests assert that each rendered provider request carries only the variant evidence fields, never raw locations, notes, correction history, case ids or expected labels; the richer `derivedSignals` contain derived labels, not raw values. Every route test starts with an empty `LessonBook` and an empty `VerdictCache`, so earlier cases cannot affect later ones. Live requests carry only the synthetic titles and derived evidence, never real calendar data.

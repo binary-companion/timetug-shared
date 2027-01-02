@@ -1007,6 +1007,8 @@ let engine = try Engine.newWithLocalDecisionProvider(
 - The request carries one decision (`timetug.same_appointment.v1`, choices `same`, `different`, `unsure`), one JSON evidence item
   with the keys `titleA`, `titleB`, `startOffsetMinutes`, `endOffsetMinutes`, `overlapMinutes`, and the milliseconds left of a
   30 s budget per pass (at most 20 pairs). The provider returns exactly one choice id or `nil`; any other answer is no vote.
+  The two titles and the three relative-time fields are the only evidence. Derived location, description, room or short-code
+  signals stay in the offline replay (`docs/same-appointment-replay.md`); the #200 decision keeps them out of production.
 - Trust: the host asserts `onDevice`; the library cannot verify it, and the two titles go wherever the host's provider sends
   them. There are no credentials and no fallback to another provider. Providers must honour `Task` cancellation; one that does
   not is not waited for. Verdicts are cached per provider, model and decision revision. This does not imply any device or OS
