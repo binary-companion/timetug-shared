@@ -374,6 +374,11 @@ implements it as an empty body). Consequences:
 default parameter and Swift a default argument. A new field without a default breaks every host that constructs the record
 (`EngineConfig`, `EngineHostInterfaces`, and every record a host returns from a callback: `CalendarDescriptor`,
 `SourceCapabilities`, `HttpResponse`, `EngineSettings`, the events and series). Removing, renaming or retyping a field is major.
+The Swift API check (`scripts/ci/compat/swift-api.sh`, AGENTS.md check 6) reports an appended defaulted field as the old
+initializer being removed from the generated module; that is accepted as additive, with the exact diagnostic line added
+to `scripts/ci/compat/swift-api-allowlist.txt` in the same pull request (a reviewer checks that only the appended defaulted
+parameter changed). Code that stores an initializer such as `EngineConfig.init` as a function value does break; normal calls
+still compile.
 
 **Enums, sealed classes and error enums.** UniFFI's Swift and Kotlin generators ignore `#[non_exhaustive]`, so these are
 closed in the host language. A variant the host *passes in* (`EngineCommand`, `ProvidedField`, `HostError`, `CalendarChange`, the

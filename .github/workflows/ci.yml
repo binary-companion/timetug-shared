@@ -33,8 +33,9 @@
 #   rust-lint      rustfmt, clippy, cargo-deny, the crate architecture, tokio feature, no-clock and Rust test count checks, and their tests.
 #   swift-bindings the generated Swift and Kotlin are current (regenerating changes nothing), the XCFramework builds, the
 #                  Swift package builds and its tests pass (release, with the test clock), and the iOS simulator slice links.
-#                  Then the Swift API of TimeTugKit is compared (swift package diagnose-api-breaking-changes) against the
-#                  latest release that contains the package, on pull requests only, under the same rule as compat.
+#                  Then the Swift API of TimeTugKit and its re-exported generated module TimeTugKitGenerated is compared
+#                  (scripts/ci/compat/swift-api.sh, swift-api-digester) against the latest release that contains the
+#                  package, on pull requests only, under the same rule as compat.
 # The hosted macOS runners are often not assigned, so all macOS work is in two jobs: macos and swift-bindings.
 # macos also runs the C# tests against libTimeTugEngineC.dylib, builds the benchmark harness (dotnet/TimeTug.Engine.Bench,
 # run by hand through bench.yml) and makes release builds for x86_64-apple-darwin, aarch64-apple-ios and
@@ -550,7 +551,9 @@ jobs:
         run: scripts/dev/swift-test.sh --release
       - name: The iOS simulator slice links
         run: scripts/dev/swift-test.sh --ios-sim-link
-      # The Swift API of TimeTugKit against the latest release that contains the package (skipped before the first one).
+      # The Swift API of TimeTugKit and TimeTugKitGenerated against the latest release that contains the package
+      # (skipped before the first one). The script runs swift-api-digester on both modules because
+      # `swift package diagnose-api-breaking-changes` skips targets that were not in a library product in the baseline.
       - name: Decide whether the checks apply
         id: gate
         if: ${{ !cancelled() }}
@@ -567,16 +570,7 @@ jobs:
         if: ${{ !cancelled() && steps.swift.outputs.run == 'true' && steps.xcframework.outcome == 'success' }}
         env:
           BASELINE: ${{ steps.gate.outputs.baseline }}
-        # On a fresh runner the first run's API digester cannot load the binary target's C module ("missing required module
-        # 'TimeTugEngineFFI'") and reports no baseline symbols; every later run passes (seen on every Xcode of macos-26, Swift 6.2
-        # to 6.3.3). So that one error, and only that one, gets a single second run.
-        run: |
-          set -o pipefail
-          log="$RUNNER_TEMP/api-diff.txt"
-          if swift package diagnose-api-breaking-changes "$BASELINE" --products TimeTugKit 2>&1 | tee "$log"; then exit 0; fi
-          if ! grep -q "missing required module 'TimeTugEngineFFI'" "$log"; then exit 1; fi
-          echo "::notice::the first API digester run could not load TimeTugEngineFFI; running it once more"
-          swift package diagnose-api-breaking-changes "$BASELINE" --products TimeTugKit
+        run: scripts/ci/compat/swift-api.sh "$BASELINE"
 
   kotlin-bindings:
     runs-on: ubuntu-latest

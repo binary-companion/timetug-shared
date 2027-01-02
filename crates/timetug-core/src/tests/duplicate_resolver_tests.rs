@@ -826,6 +826,152 @@ fn lesson_same_still_respects_the_time_gate() {
     );
 }
 
+const TYPED_ROUTE_ID: &str = "typed:27:timetug.same_appointment.v1:r1:fe6c6f978dfd960cd:1:p:1:m";
+
+#[test]
+fn exact_corrections_decide_before_cached_verdicts_for_legacy_and_typed_routes() {
+    for engine_id in ["apple", TYPED_ROUTE_ID] {
+        let asking = DuplicateResolver::resolve_with_engine(
+            &[doctor(), official()],
+            &[],
+            &LessonBook::default(),
+            Some(&VerdictCache::default()),
+            engine_id,
+        );
+        assert_eq!(asking.pending.len(), 1);
+        let stale_verdict = asking.pending[0].id.clone();
+        let cached = |answer: VerdictAnswer| {
+            let mut verdicts = VerdictCache::default();
+            verdicts.store(
+                &AdjudicationVerdict::new(stale_verdict.clone(), answer),
+                &EngineInfo::new(engine_id, "Engine", true),
+                add_seconds(t0(), 86_400.0),
+                t0(),
+            );
+            verdicts
+        };
+        let mut same = LessonBook::default();
+        same.record(
+            &member(&doctor()),
+            &member(&official()),
+            LessonDecision::Same,
+            t0(),
+        );
+        let mut different = LessonBook::default();
+        different.record(
+            &member(&doctor()),
+            &member(&official()),
+            LessonDecision::Different,
+            t0(),
+        );
+        for pair in [[doctor(), official()], [official(), doctor()]] {
+            // A stale cached "different" verdict from before the correction cannot stop it.
+            let result = DuplicateResolver::resolve_with_engine(
+                &pair,
+                &[],
+                &same,
+                Some(&cached(VerdictAnswer::Different)),
+                engine_id,
+            );
+            assert_eq!(result.events.len(), 1);
+            assert_eq!(
+                result.events[0].merge_provenance,
+                Some(MergeProvenance::UserConfirmed)
+            );
+            assert_eq!(result.used_lesson_keys.len(), 1);
+            assert!(result.pending.is_empty());
+
+            // A cached "same" verdict cannot override a "different" correction.
+            let result = DuplicateResolver::resolve_with_engine(
+                &pair,
+                &[],
+                &different,
+                Some(&cached(VerdictAnswer::Same)),
+                engine_id,
+            );
+            assert_eq!(result.events.len(), 2);
+            assert!(result.pending.is_empty());
+            assert!(
+                result
+                    .events
+                    .iter()
+                    .all(|event| event.merged_members.is_empty())
+            );
+            assert_eq!(ids(&result.candidates[&pair[0].id()]), [pair[1].id()]);
+            assert_eq!(ids(&result.candidates[&pair[1].id()]), [pair[0].id()]);
+        }
+    }
+}
+
+#[test]
+fn similar_future_pairs_get_the_relevant_lesson_and_its_change_misses_the_cache() {
+    let lesson_for = |decision: LessonDecision| {
+        let mut book = LessonBook::default();
+        book.record(
+            &MergedMember::new(
+                "Doctor visit",
+                "fake/personal",
+                "visit",
+                "location+notes",
+                t0(),
+                add_seconds(t0(), 3600.0),
+            ),
+            &MergedMember::new(
+                "Clinic",
+                "fake/work",
+                "clinic",
+                "bare",
+                t0(),
+                add_seconds(t0(), 3600.0),
+            ),
+            decision,
+            t0(),
+        );
+        book
+    };
+    let same = lesson_for(LessonDecision::Same);
+    let different = lesson_for(LessonDecision::Different);
+    for engine_id in ["apple", TYPED_ROUTE_ID] {
+        let resolving = |lessons: &LessonBook| {
+            DuplicateResolver::resolve_with_engine(
+                &[doctor(), official()],
+                &[],
+                lessons,
+                Some(&VerdictCache::default()),
+                engine_id,
+            )
+        };
+        let untaught = resolving(&LessonBook::default());
+        let taught_same = resolving(&same);
+        let taught_different = resolving(&different);
+        for result in [&untaught, &taught_same, &taught_different] {
+            assert_eq!(
+                result.pending.len(),
+                1,
+                "{engine_id}: similar pair stays pending"
+            );
+        }
+        assert!(untaught.pending[0].lessons.is_empty());
+        assert_eq!(taught_same.pending[0].lessons.len(), 1);
+        assert_eq!(
+            taught_same.pending[0].lessons[0].decision,
+            LessonDecision::Same
+        );
+        assert_eq!(
+            taught_different.pending[0].lessons[0].decision,
+            LessonDecision::Different
+        );
+        // Core supplies the relevant lesson and keeps it in the shared cache key for both routes.
+        assert_ne!(taught_same.pending[0].id, untaught.pending[0].id);
+        assert_ne!(taught_different.pending[0].id, taught_same.pending[0].id);
+        // Prior event details stay out of the lesson copy: only the details summary is kept.
+        let lesson = serde_json::to_string(&taught_same.pending[0].lessons).unwrap();
+        assert!(lesson.contains("location+notes"));
+        assert!(!lesson.contains("1234 Main St"));
+        assert!(!lesson.contains("Bring insurance card"));
+    }
+}
+
 #[test]
 fn merge_is_skipped_when_any_group_member_blocks_it() {
     let zoom = "https://acme.zoom.us/j/9";

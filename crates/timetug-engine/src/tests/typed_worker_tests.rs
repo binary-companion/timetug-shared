@@ -368,6 +368,59 @@ async fn a_manual_unmerge_still_wins_over_a_cached_same_verdict() {
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn exact_lessons_override_typed_decisions_and_forgetting_clears_lesson_and_verdict() {
+    use timetug_core::model::merge_types::MergeProvenance;
+
+    let fake = Fake::new(descriptor(), chose("same"));
+    let h = run(&fake, 2, None, false).await;
+    h.wait_for_state(|s| s.events.len() == 2).await;
+    let events = h.engine.current_state().events;
+    h.engine
+        .send(EngineCommand::Merge(events[0].clone(), events[1].clone()))
+        .await;
+    h.settle().await;
+    let merged = h.engine.current_state();
+    assert_eq!(merged.events.len(), 1);
+    assert_eq!(
+        merged.events[0].merge_provenance,
+        Some(MergeProvenance::UserConfirmed)
+    );
+    assert_eq!(
+        fake.requests.get(),
+        0,
+        "the exact Same lesson decided without a model request"
+    );
+
+    // Turning inference on keeps the exact correction and sends nothing.
+    h.engine.send(set_inference(true)).await;
+    h.settle().await;
+    assert_eq!(h.engine.current_state().events.len(), 1);
+    assert_eq!(fake.requests.get(), 0);
+
+    // Forgetting clears the lesson and cached verdicts, so the provider is asked and decides again.
+    h.engine.send(EngineCommand::ForgetCorrections).await;
+    h.wait_until("the provider after forget", || fake.requests.get() == 1)
+        .await;
+    h.wait_for_state(|s| s.events.len() == 1).await;
+    h.settle().await;
+    assert_eq!(fake.requests.get(), 1);
+
+    // A Different correction from unmerge wins over that cached Same verdict and asks nothing new.
+    let merged = h.engine.current_state().events[0].clone();
+    h.engine.send(EngineCommand::Unmerge(merged)).await;
+    h.settle().await;
+    assert_eq!(h.engine.current_state().events.len(), 2);
+    h.engine.send(EngineCommand::Refresh).await;
+    h.settle().await;
+    assert_eq!(h.engine.current_state().events.len(), 2);
+    assert_eq!(
+        fake.requests.get(),
+        1,
+        "the cached Same verdict neither merged nor was asked again"
+    );
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn the_existing_pass_bounds_limit_requests_per_round() {
     // 25 look-alikes make 300 pairs; ten passes of twenty judge at most 200 in one round.
     let fake = Fake::new(descriptor(), chose("different"));
@@ -1416,6 +1469,67 @@ mod isolation {
         assert_eq!(again.requests.get(), 0);
         finish(&h).await;
         assert_eq!(entries(&first).len(), 3, "nothing was rewritten or added");
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_changed_title_evidence_value_misses_the_cache_and_unchanged_input_reuses_it() {
+        let original = look_alikes(2);
+        let first_fake = Switch::new("fixture", "synthetic");
+        let first = start(None, Some(first_fake.registration()), None, 2).await;
+        first.wait_for_state(|s| s.events.len() == 1).await;
+        first.settle().await;
+        assert_eq!(first_fake.requests.get(), 1);
+        finish(&first).await;
+        let before = entries(&first);
+        assert_eq!(before.len(), 1);
+
+        let mut changed_accounts = original;
+        changed_accounts.get_mut("c2").unwrap()[0].title = "Meeting a2 renamed".into();
+        let changed = Switch::new("fixture", "synthetic");
+        let second = EngineHarness::with(HarnessOptions {
+            accounts: changed_accounts.clone(),
+            directory: Some(first.directory.clone()),
+            typed: Some(changed.registration()),
+            inference_enabled: true,
+            ..HarnessOptions::default()
+        })
+        .await;
+        second.engine.send(EngineCommand::Start).await;
+        second.wait_for_state(|s| s.statuses.len() == 2).await;
+        second.wait_for_state(|s| s.events.len() == 1).await;
+        second.settle().await;
+        assert_eq!(
+            changed.requests.get(),
+            1,
+            "changed title evidence misses the cache"
+        );
+        finish(&second).await;
+        let after = entries(&second);
+        assert_eq!(after.len(), 2);
+        for (key, value) in &before {
+            assert_eq!(after.get(key), Some(value), "the old entry is untouched");
+        }
+
+        let again_fake = Switch::new("fixture", "synthetic");
+        let third = EngineHarness::with(HarnessOptions {
+            accounts: changed_accounts,
+            directory: Some(second.directory.clone()),
+            typed: Some(again_fake.registration()),
+            inference_enabled: true,
+            ..HarnessOptions::default()
+        })
+        .await;
+        third.engine.send(EngineCommand::Start).await;
+        third.wait_for_state(|s| s.statuses.len() == 2).await;
+        third.wait_for_state(|s| s.events.len() == 1).await;
+        third.settle().await;
+        assert_eq!(
+            again_fake.requests.get(),
+            0,
+            "unchanged evidence reuses its entry"
+        );
+        finish(&third).await;
+        assert_eq!(entries(&third).len(), 2);
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]

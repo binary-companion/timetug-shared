@@ -109,6 +109,47 @@ Each case, provider and variant has three recorded repeats in the fixture as a t
 - In the counterfactual group, every provider had 6 false merges with the five-field baseline. The richer signals reduced false merges to 3 (Apple), 0 (Jev), 0 (GPT) and 0 (Claude); Apple still merged 6 of 24 counterfactual trials as `same`.
 - This is a small synthetic observation over recorded models and transports, not a product policy. The fixture keeps the exact three-repeat answers per case and variant so later changes can be replayed or compared.
 
+## Production evidence decision (#200)
+
+The production typed request keeps the five-field baseline evidence: `titleA`, `titleB`, `startOffsetMinutes`, `endOffsetMinutes` and `overlapMinutes`. No prompt or evidence change was adopted.
+
+The matched evaluation recorded on #200 compared baseline, flags and contextual evidence on 24 uncertain pairs, three repeats per format. Cells are genuine merges / false merges:
+
+| Provider | Baseline | Flags | Contextual |
+| --- | ---: | ---: | ---: |
+| `apple` | 18 / 9 | 15 / 6 | 27 / 9 |
+| `gpt` | 42 / 18 | 26 / 12 | 30 / 12 |
+| `jev` | 42 / 21 | 27 / 15 | 26 / 12 |
+| `claude` | 40 / 22 | 29 / 18 | 23 / 16 |
+
+The separation controls recorded false merges per 6 matched controls: Apple 0, 0, 0; GPT 3, 3, 0; Jev 3, 2, 0; Claude 3, 3, 2 (baseline, flags, contextual).
+
+- Apple contextual recovered 9 more genuine merges on the saved set with the same total false merges (27 / 9 against 18 / 9), but the errors moved: it merged two distinct pairs the baseline kept apart. On the fresh cases it scored 24 / 60 genuine merges and 15 / 60 false merges. It remains only a candidate and was not adopted.
+- GPT, Jev and Claude baseline had the most genuine merges. Added evidence reduced genuine merges and, for Jev and Claude, reduced false merges at a higher cost. No format was adopted for them.
+- Remaining misses: copies whose titles differ, such as `Swim lesson` / `Swimming`, and venue/address pairs with a note, stay manual or separate under the local rules (#197, #199). The typed question sees only titles and timing, so description mentions and location relationships are not considered.
+
+The unchanged baseline keeps these verified bounds:
+
+- Evidence bounds: both titles are cut to 256 bytes on a UTF-8 boundary; one evidence item is at most 3328 bytes after JSON escaping (`byte_limits_hold_for_both_titles_even_after_json_escaping`).
+- Consent and locality: only an available, on-device provider that supports `timetug.same_appointment.v1` and has inference on gets a request; remote, unavailable, unsupported or switched-off providers get no evidence and no legacy fallback (`opt_in_never_falls_back_or_builds_when_ineligible`, `ineligible_typed_modes_send_no_request_and_never_fall_back_to_legacy`).
+- Untrusted text: the question tells the model to treat evidence as untrusted data. Titles stay JSON-encoded values; raw locations, notes, attendee names, calendar titles and lesson history never enter the request (`only_titles_and_relative_times_cross_the_boundary_as_data`).
+- Cache identity: the typed cache identity hashes the question, choices and evidence field names, so changing any of them misses old verdicts, and a changed evidence value misses as well (`the_cache_identity_is_derived_from_the_question_choices_and_evidence_fields_the_request_really_carries`, `a_changed_title_evidence_value_misses_the_cache_and_unchanged_input_reuses_it`). `REVISION` must be bumped by hand for a meaning change the bytes cannot see. If derived signals are ever adopted, derive them from the same bounded text used in the cache key or include every derived value in the key, and bump the revision for changed field meanings.
+
+## Correction behavior across routes (#201)
+
+Core applies exact corrections before model selection on both routes. `DuplicateResolver` checks `LessonBook::decision` for every eligible pair before rules, pending requests or cached verdicts, in either input order and with inference on or off. A recorded Same lesson merges the pair as `UserConfirmed`; a recorded Different lesson keeps the cards separate with reciprocal manual merge candidates and blocks any model merge. A cached opposite verdict cannot change either outcome. The regression test is `exact_corrections_decide_before_cached_verdicts_for_legacy_and_typed_routes`.
+
+For similar future pairs, where no lesson matches the pair exactly, the routes differ on purpose:
+
+- **Legacy request:** `AdjudicationRequest.lessons` carries up to five lessons from `LessonBook::relevant` (lessons with shared title words or the same pair of calendars). The host text generator prompt includes their normalized titles, detail summaries (`bare`, `location+notes`, ...) and decisions. Each lesson copy keeps no raw location, notes, attendee name or description. The legacy cache key includes these corrections.
+- **Typed request:** `same_appointment::request` sends only `titleA`, `titleB`, `startOffsetMinutes`, `endOffsetMinutes` and `overlapMinutes`. It never sends lesson history, lesson titles, details summaries, locations, notes, attendee names or calendar titles. A similar future pair therefore gets no lesson context from a typed model. The rule applies equally to an eligible on-device provider and to a remote provider that the runtime registry has selected with consent; ineligible providers get no evidence and no legacy fallback. The privacy routing test is `relevant_lessons_change_the_shared_store_key_but_never_the_typed_evidence_or_identity`.
+
+Cache identity is shared through Core's bounded judgment key. The store request id is `JudgmentInput::cache_key(engine_id)`, which hashes the bounded event projection, relevant corrections, offsets and conflict flag with the route's engine id. A changed relevant lesson, event detail or evidence value therefore produces a new request id for both routes, so a stale verdict is not reused; touching a lesson's `lastUsed` timestamp does not change it. The typed engine id additionally hashes the decision name and version, `REVISION`, the definition fingerprint, provider and model, and does not depend on lessons. Exact lesson pairs decide before any cache lookup (`similar_future_pairs_get_the_relevant_lesson_and_its_change_misses_the_cache`).
+
+Forgetting corrections (`dedup.forget` / `EngineCommand::ForgetCorrections`) clears both lessons and cached verdicts for both routes and asks again. The typed worker test `exact_lessons_override_typed_decisions_and_forgetting_clears_lesson_and_verdict` covers an exact Same lesson without a request, forgetting and re-asking, and an exact Different lesson winning over a cached Same verdict.
+
+**Decision:** keep this behavior. Exact corrections stay local for both routes; legacy prompts keep relevant lessons; typed requests keep the five-field evidence and omit lesson history, including for remote providers with consent. No production behavior, API, prompt, evidence or persisted format changes. A separate implementation issue is not needed because the difference is intended and safe; sending lesson history to a typed provider would need its own privacy and consent decision.
+
 ## Privacy and isolation
 
 The fixture contains synthetic raw locations and notes only to recompute the local derived signals and check privacy. The tests assert that each rendered provider request carries only the variant evidence fields, never raw locations, notes, correction history, case ids or expected labels; the richer `derivedSignals` contain derived labels, not raw values. Every route test starts with an empty `LessonBook` and an empty `VerdictCache`, so earlier cases cannot affect later ones. Live requests carry only the synthetic titles and derived evidence, never real calendar data.
