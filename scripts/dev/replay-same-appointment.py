@@ -16,10 +16,10 @@ Provider access:
   claude    The gateway's Anthropic /v1/messages route when it accepts the request, otherwise
             a signed-in `claude` CLI fallback (tools off, session persistence off).
   apple     `swiftc` plus macOS FoundationModels; compiles replay-same-appointment-apple.swift.
-Missing access is printed and skipped. Skipped or failed trials are recorded as errors (`E`) when
---fixture is given. Only the synthetic titles and derived evidence leave the machine, never raw
-locations, notes or correction history. Review provider metadata in the fixture when models,
-adapters or fallbacks change.
+Missing access is printed and skipped. Every skipped or failed trial is written as an error row
+and counts as `E` when --fixture is given. Only the synthetic titles and derived evidence leave the
+machine, never raw locations, notes or correction history. Review provider metadata in the fixture
+when models, adapters or fallbacks change.
 """
 import argparse
 import concurrent.futures
@@ -31,9 +31,7 @@ import sys
 import tempfile
 import threading
 import time
-import urllib.error
 import urllib.request
-from collections import OrderedDict
 
 VALID = {'same', 'different', 'unsure'}
 PROVIDERS = ['apple', 'jev', 'gpt', 'claude']
@@ -119,8 +117,12 @@ def claude_cli_call(trial):
         '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
         '--tools', '', '--', evidence,
     ]
+    # Run outside the repository and without replay credentials so project hooks cannot affect
+    # the capture or inherit the gateway key.
+    environment = {name: value for name, value in os.environ.items() if not name.startswith('TT_REPLAY_')}
     completed = subprocess.run(
-        command, capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
+        command, capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL,
+        cwd=tempfile.gettempdir(), env=environment)
     if completed.returncode != 0:
         raise RuntimeError(
             'claude rc=' + str(completed.returncode) + ' ' + completed.stderr[:160].replace('\n', ' '))
@@ -133,13 +135,35 @@ def claude_cli_call(trial):
     return choice_text(result.strip())
 
 
-def claude_call(gateway, key, trial):
+def claude_call(gateway, key, trial, state):
     fallback_error = None
     if gateway and key:
-        try:
-            return claude_gateway_call(gateway, key, trial), 'gateway'
-        except Exception as error:  # noqa: BLE001 - keep the fallback reason
-            fallback_error = 'gateway failed: ' + str(error)[:120]
+        with state['lock']:
+            if not state['checked']:
+                try:
+                    answer = claude_gateway_call(gateway, key, trial)
+                except Exception as error:  # noqa: BLE001 - keep the fallback reason
+                    state['checked'] = True
+                    state['available'] = False
+                    state['error'] = 'gateway failed: ' + str(error)[:120]
+                    print(f"claude: gateway route failed ({state['error']})", flush=True)
+                else:
+                    state['checked'] = True
+                    state['available'] = True
+                    return answer, 'gateway'
+            available = state['available']
+            fallback_error = state['error']
+        if available:
+            try:
+                return claude_gateway_call(gateway, key, trial), 'gateway'
+            except Exception as error:  # noqa: BLE001 - disable later gateway attempts
+                fallback_error = 'gateway failed: ' + str(error)[:120]
+                with state['lock']:
+                    state['available'] = False
+                    state['error'] = fallback_error
+                if shutil.which('claude'):
+                    print('claude: gateway route stopped working; continuing with Claude Code CLI fallback',
+                          flush=True)
     if shutil.which('claude'):
         try:
             return claude_cli_call(trial), 'claude-cli'
@@ -148,29 +172,40 @@ def claude_call(gateway, key, trial):
     raise RuntimeError(fallback_error or 'no Claude gateway key and no claude CLI')
 
 
-def call_remote(provider, gateway, key, trial):
+def call_remote(provider, gateway, key, trial, claude_gateway):
     if provider == 'gpt':
         return gpt_call(gateway, key, trial)
     if provider == 'jev':
         return jev_call(gateway, key, trial)
     if provider == 'claude':
-        return claude_call(gateway, key, trial)
+        return claude_call(gateway, key, trial, claude_gateway)
     raise ValueError(provider)
+
+
+def apple_failure(trials, repeats, outwriter, message):
+    for trial in trials:
+        for repeat in range(1, repeats + 1):
+            outwriter({'provider': 'apple', 'case': trial['case'], 'variant': trial['variant'],
+                       'repeat': repeat, 'error': 'unavailable: ' + message})
 
 
 def run_apple(trials, repeats, outwriter):
     swift_source = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'replay-same-appointment-apple.swift')
     swiftc = shutil.which('swiftc')
     if not swiftc or not os.path.isfile(swift_source):
-        print('apple: unavailable (needs swiftc and replay-same-appointment-apple.swift)', flush=True)
+        message = 'needs swiftc and replay-same-appointment-apple.swift'
+        print(f'apple: unavailable ({message})', flush=True)
+        apple_failure(trials, repeats, outwriter, message)
         return
     with tempfile.TemporaryDirectory(prefix='tt198-apple-') as work:
         runner = os.path.join(work, 'apple_runner')
         compile_result = subprocess.run(
             [swiftc, swift_source, '-o', runner], capture_output=True, text=True, timeout=300)
         if compile_result.returncode != 0:
-            print('apple: unavailable (FoundationModels compile failed: '
-                  + compile_result.stderr.strip()[-300:] + ')', flush=True)
+            detail = compile_result.stderr.strip()[-300:]
+            message = 'FoundationModels compile failed: ' + detail
+            print(f'apple: unavailable ({message})', flush=True)
+            apple_failure(trials, repeats, outwriter, message)
             return
         todo = []
         for trial in trials:
@@ -212,12 +247,11 @@ def run_apple(trials, repeats, outwriter):
         print('apple: done', flush=True)
 
 
-def update_fixture(fixture_path, fixture, rows, providers_run):
+def update_fixture(fixture_path, fixture, rows):
     answers = {}
     for row in rows:
-        if row['provider'] not in providers_run or 'answer' not in row:
-            continue
-        answers[(row['provider'], row['case'], row['variant'], row['repeat'])] = row['answer']
+        if 'answer' in row:
+            answers[(row['provider'], row['case'], row['variant'], row['repeat'])] = row['answer']
     counts = {}
     for group in ['pending', 'counterfactual']:
         counts[group] = {}
@@ -244,8 +278,9 @@ def update_fixture(fixture_path, fixture, rows, providers_run):
                         counts[group][provider][variant]['false_merges'] += 1
                 case['answers'][provider][variant] = ''.join(letters)
     fixture['counts'] = counts
+    fixture['recorded'] = time.strftime('%Y-%m-%d', time.gmtime())
     order = ['schema', 'case_source', 'recorded', 'repeats', 'variants', 'providers', 'cases', 'counts']
-    output = OrderedDict((key, fixture[key]) for key in order if key in fixture)
+    output = {key: fixture[key] for key in order if key in fixture}
     with open(fixture_path, 'w') as handle:
         json.dump(output, handle, indent=2, ensure_ascii=False)
         handle.write('\n')
@@ -274,25 +309,6 @@ def main():
         parser.error('the replay needs at least three repeats')
     gateway, key = gateway_access(args)
 
-    available = set()
-    if gateway and key:
-        available.update({'gpt', 'jev', 'claude'})
-    else:
-        missing = 'missing TT_REPLAY_GATEWAY_URL or TT_REPLAY_API_KEY'
-        print(f'gpt: unavailable ({missing})', flush=True)
-        print(f'jev: unavailable ({missing})', flush=True)
-        if shutil.which('claude'):
-            available.add('claude')
-            print('claude: gateway unavailable; using signed-in Claude Code CLI fallback', flush=True)
-        else:
-            print(f'claude: unavailable ({missing}; no claude CLI)', flush=True)
-    if 'claude' in selected and 'claude' not in available:
-        pass
-    elif 'claude' in selected and gateway and key and not shutil.which('claude'):
-        print('claude: gateway route will be tried; no claude CLI fallback available', flush=True)
-    if 'apple' in selected:
-        available.add('apple')
-
     fixture = None
     if args.fixture:
         with open(args.fixture) as handle:
@@ -303,28 +319,50 @@ def main():
         if selected != set(PROVIDERS):
             print('note: partial provider selection rewrites unselected provider answers as errors (E)', flush=True)
 
-    with open(args.out, 'w'):
-        pass
-
     lock = threading.Lock()
     rows = []
+    out = open(args.out, 'w')
 
     def write_row(row):
         with lock:
             rows.append(row)
-            with open(args.out, 'a') as handle:
-                handle.write(json.dumps(row, sort_keys=True) + '\n')
-                handle.flush()
+            out.write(json.dumps(row, sort_keys=True) + '\n')
+            out.flush()
 
-    remote_tasks = []
-    for provider in ['gpt', 'jev', 'claude']:
-        if provider not in selected or provider not in available:
-            continue
+    def unavailable(provider, message):
         for trial in manifest['trials']:
             if trial['provider'] != provider:
                 continue
             for repeat in range(1, repeats + 1):
-                remote_tasks.append((provider, trial, repeat))
+                write_row({'provider': provider, 'case': trial['case'], 'variant': trial['variant'],
+                           'repeat': repeat, 'error': 'unavailable: ' + message})
+
+    remote_tasks = []
+    claude_gateway = {'checked': False, 'available': False, 'error': None, 'lock': threading.Lock()}
+    gateway_ready = bool(gateway and key)
+    for provider in ['gpt', 'jev', 'claude']:
+        if provider not in selected:
+            continue
+        if not gateway_ready:
+            if provider == 'claude':
+                if shutil.which('claude'):
+                    print('claude: gateway unavailable; using signed-in Claude Code CLI fallback', flush=True)
+                else:
+                    message = 'missing TT_REPLAY_GATEWAY_URL or TT_REPLAY_API_KEY, and no claude CLI'
+                    print(f'claude: unavailable ({message})', flush=True)
+                    unavailable(provider, message)
+                    continue
+            else:
+                message = 'missing TT_REPLAY_GATEWAY_URL or TT_REPLAY_API_KEY'
+                print(f'{provider}: unavailable ({message})', flush=True)
+                unavailable(provider, message)
+                continue
+        elif provider == 'claude' and not shutil.which('claude'):
+            print('claude: gateway route will be tried; no claude CLI fallback available', flush=True)
+        for trial in manifest['trials']:
+            if trial['provider'] == provider:
+                for repeat in range(1, repeats + 1):
+                    remote_tasks.append((provider, trial, repeat))
     print(f'remote trials: {len(remote_tasks)}', flush=True)
 
     def work(task):
@@ -332,7 +370,7 @@ def main():
         last = None
         for attempt in range(4):
             try:
-                answer, via = call_remote(provider, gateway, key, trial)
+                answer, via = call_remote(provider, gateway, key, trial, claude_gateway)
                 return {'provider': provider, 'case': trial['case'], 'variant': trial['variant'],
                         'repeat': repeat, 'answer': answer, 'via': via}
             except Exception as error:  # noqa: BLE001 - recorded as an error row
@@ -359,11 +397,19 @@ def main():
     if 'apple' in selected:
         apple_trials = [trial for trial in manifest['trials'] if trial['provider'] == 'apple']
         run_apple(apple_trials, repeats, write_row)
+    out.close()
 
     errors = sum(1 for row in rows if 'error' in row)
+    transports = {}
+    for row in rows:
+        if 'answer' in row:
+            via = row.get('via', 'unknown')
+            transports[via] = transports.get(via, 0) + 1
     print(f'rows: {len(rows)} errors: {errors}', flush=True)
+    if transports:
+        print('transports: ' + ', '.join(f'{name}={count}' for name, count in sorted(transports.items())), flush=True)
     if fixture is not None:
-        counts = update_fixture(args.fixture, fixture, rows, available & selected)
+        counts = update_fixture(args.fixture, fixture, rows)
         print(f'updated fixture: {args.fixture}', flush=True)
         for group in ['pending', 'counterfactual']:
             for provider in PROVIDERS:

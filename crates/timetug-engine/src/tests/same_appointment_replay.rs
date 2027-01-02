@@ -2,8 +2,9 @@
 //!
 //! The replay is offline and uses only synthetic pairs. It checks the resolver route and expected label for every
 //! case with an empty `LessonBook` and an empty `VerdictCache`, builds the production `same_appointment::request`,
-//! renders the four request variants through the actual OpenAI, Anthropic, Jev and local adapters, and replays the
-//! recorded provider answers in `data/same-appointment-replay.json` over three repeats.
+//! renders the four request variants through the actual OpenAI, Anthropic and Jev adapters plus the local decision
+//! boundary with the Apple wrapper rendering, and replays the recorded provider answers in
+//! `data/same-appointment-replay.json` over three repeats.
 //!
 //! Replay command:
 //!
@@ -338,174 +339,41 @@ fn reference_kind(location: Option<&str>, notes: Option<&str>) -> &'static str {
     }
 }
 
-fn title_and_location_tokens(event: &AdjudicationEvent) -> (BTreeSet<String>, BTreeSet<String>) {
-    let title: BTreeSet<String> = normalize(&event.title)
+fn title_tokens(event: &AdjudicationEvent) -> BTreeSet<String> {
+    normalize(&event.title)
         .split_whitespace()
         .map(str::to_string)
-        .collect();
-    let location: BTreeSet<String> = nonempty_location(event.location.as_deref())
-        .map(|loc| loc.split_whitespace().map(str::to_string).collect())
-        .unwrap_or_default();
-    (title, location)
+        .collect()
 }
 
-const VENUE_DOMAINS: [(&str, &[&str]); 8] = [
-    ("dance", &["dance", "ballet", "tap", "jazz", "choreography"]),
-    (
-        "music",
-        &[
-            "music",
-            "piano",
-            "guitar",
-            "violin",
-            "choir",
-            "band",
-            "orchestra",
-            "conservatory",
-        ],
-    ),
+// Small deterministic vocabularies for this synthetic replay; these labels stay local and are test-only.
+const VENUE_DOMAINS: [(&str, &[&str]); 2] = [
     (
         "medical",
         &[
-            "dental",
-            "dentist",
-            "orthodontics",
-            "orthodontic",
-            "orthodontist",
-            "clinic",
-            "medical",
-            "health",
-            "pediatric",
-            "doctor",
-            "surgery",
-            "hospital",
-            "wellness",
+            "clinic", "medical", "dental", "dentist", "doctor", "health", "hospital",
         ],
     ),
-    ("veterinary", &["veterinary", "vet", "animal"]),
     ("travel", &["airport", "terminal", "station", "transit"]),
-    (
-        "learning",
-        &[
-            "school",
-            "academy",
-            "college",
-            "university",
-            "learning",
-            "tutoring",
-            "library",
-        ],
-    ),
-    (
-        "dining",
-        &[
-            "restaurant",
-            "cafe",
-            "coffee",
-            "bistro",
-            "grill",
-            "pizzeria",
-            "diner",
-            "bakery",
-        ],
-    ),
-    (
-        "sports",
-        &[
-            "gym", "fitness", "yoga", "pilates", "pool", "aquatic", "sports", "arena", "field",
-            "court",
-        ],
-    ),
 ];
-const ACTIVITY_DOMAINS: [(&str, &[&str]); 8] = [
-    (
-        "dance",
-        &[
-            "dance",
-            "dancing",
-            "ballet",
-            "tap",
-            "jazz",
-            "recital",
-            "choreography",
-        ],
-    ),
-    (
-        "music",
-        &[
-            "piano",
-            "guitar",
-            "violin",
-            "music",
-            "choir",
-            "band",
-            "orchestra",
-        ],
-    ),
+const ACTIVITY_DOMAINS: [(&str, &[&str]); 2] = [
     (
         "medical",
         &[
-            "dentist",
-            "dental",
-            "orthodontist",
-            "orthodontics",
-            "braces",
             "checkup",
-            "doctor",
-            "appointment",
-            "clinic",
-            "medical",
-            "adjustment",
             "visit",
+            "appointment",
+            "doctor",
+            "dental",
+            "dentist",
+            "medical",
+            "clinic",
             "surgery",
-            "cleaning",
         ],
-    ),
-    (
-        "veterinary",
-        &["vet", "veterinary", "vaccine", "vaccination"],
     ),
     (
         "travel",
-        &[
-            "flight",
-            "airport",
-            "pickup",
-            "dropoff",
-            "departure",
-            "arrival",
-            "terminal",
-        ],
-    ),
-    (
-        "dining",
-        &[
-            "dinner",
-            "lunch",
-            "breakfast",
-            "brunch",
-            "coffee",
-            "restaurant",
-        ],
-    ),
-    (
-        "learning",
-        &["tutoring", "math", "reading", "study", "homework"],
-    ),
-    (
-        "sports",
-        &[
-            "gymnastics",
-            "soccer",
-            "basketball",
-            "football",
-            "swim",
-            "swimming",
-            "tennis",
-            "baseball",
-            "yoga",
-            "workout",
-        ],
+        &["flight", "pickup", "dropoff", "departure", "arrival"],
     ),
 ];
 const GENERIC_ACTIVITY: &[&str] = &[
@@ -553,8 +421,10 @@ fn venue_activity_match(first: &AdjudicationEvent, second: &AdjudicationEvent) -
     }
     let mut relations = Vec::new();
     for event in [first, second] {
-        let (title_tokens, _) = title_and_location_tokens(event);
-        let tokens: BTreeSet<String> = title_tokens.difference(&location_tokens).cloned().collect();
+        let tokens: BTreeSet<String> = title_tokens(event)
+            .difference(&location_tokens)
+            .cloned()
+            .collect();
         let specific = domains_in(&tokens, &ACTIVITY_DOMAINS);
         if !specific.is_empty() {
             relations.push(if specific.intersection(&venue_domains).next().is_some() {
@@ -1180,22 +1050,29 @@ fn structured_instructions(request: &DecisionRequest) -> String {
     )
 }
 
-type Counts = BTreeMap<String, BTreeMap<String, BTreeMap<String, BTreeMap<String, i64>>>>;
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Tally {
+    same: i64,
+    different: i64,
+    unsure: i64,
+    errors: i64,
+    false_merges: i64,
+}
+
+type Counts = BTreeMap<String, BTreeMap<String, BTreeMap<String, Tally>>>;
 
 fn count_answers(fixture: &Value) -> Counts {
     let repeats = fixture["repeats"].as_u64().unwrap() as usize;
-    let mut counts: Counts = BTreeMap::new();
-    for provider in PROVIDERS {
-        for variant in VARIANTS {
-            for group in ["pending", "counterfactual"] {
-                counts
-                    .entry(group.to_string())
-                    .or_default()
-                    .entry(provider.to_string())
-                    .or_default()
-                    .entry(variant.to_string())
-                    .or_default()
-                    .insert("same".to_string(), 0);
+    let mut counts = Counts::new();
+    for group in ["pending", "counterfactual"] {
+        for provider in PROVIDERS {
+            let variants = counts
+                .entry(group.to_string())
+                .or_default()
+                .entry(provider.to_string())
+                .or_default();
+            for variant in VARIANTS {
+                variants.insert(variant.to_string(), Tally::default());
             }
         }
     }
@@ -1217,7 +1094,7 @@ fn count_answers(fixture: &Value) -> Counts {
                     .unwrap_or_else(|| panic!("{id} {provider} {variant}: missing answer string"));
                 let chars: Vec<char> = answer.chars().collect();
                 assert_eq!(chars.len(), repeats, "{id} {provider} {variant}: repeats");
-                let entry = counts
+                let tally = counts
                     .get_mut(group)
                     .unwrap()
                     .get_mut(provider)
@@ -1225,20 +1102,18 @@ fn count_answers(fixture: &Value) -> Counts {
                     .get_mut(variant)
                     .unwrap();
                 for c in chars {
-                    let key = match c {
-                        'S' => "same",
-                        'D' => "different",
-                        'U' => "unsure",
-                        'E' => "errors",
+                    match c {
+                        'S' => {
+                            tally.same += 1;
+                            if expected == "different" {
+                                tally.false_merges += 1;
+                            }
+                        }
+                        'D' => tally.different += 1,
+                        'U' => tally.unsure += 1,
+                        'E' => tally.errors += 1,
                         other => panic!("{id} {provider} {variant}: bad answer {other}"),
-                    };
-                    *entry.entry(key.to_string()).or_insert(0) += 1;
-                    if c == 'S' && expected == "different" {
-                        *entry.entry("false_merges".to_string()).or_insert(0) += 1;
                     }
-                }
-                for key in ["same", "different", "unsure", "errors", "false_merges"] {
-                    entry.entry(key.to_string()).or_insert(0);
                 }
             }
         }
@@ -1298,7 +1173,7 @@ fn same_appointment_replay_rich_signals_mark_venue_traps() {
 #[test]
 fn same_appointment_replay_counts_errors() {
     let mut fixture = fixture();
-    let before = count_answers(&fixture);
+    let before = count_answers(&fixture)["pending"]["apple"]["five_field_baseline"].clone();
     let index = fixture["cases"]
         .as_array()
         .unwrap()
@@ -1314,25 +1189,15 @@ fn same_appointment_replay_counts_errors() {
     chars[0] = 'E';
     fixture["cases"][index]["answers"]["apple"]["five_field_baseline"] =
         Value::String(chars.into_iter().collect());
-    let after = count_answers(&fixture);
-    let metric = match old_char {
-        'S' => "same",
-        'D' => "different",
-        'U' => "unsure",
+    let after = count_answers(&fixture)["pending"]["apple"]["five_field_baseline"].clone();
+    assert_eq!(after.errors, before.errors + 1);
+    match old_char {
+        'S' => assert_eq!(after.same, before.same - 1),
+        'D' => assert_eq!(after.different, before.different - 1),
+        'U' => assert_eq!(after.unsure, before.unsure - 1),
         other => panic!("unexpected recorded answer {other}"),
-    };
-    assert_eq!(
-        after["pending"]["apple"]["five_field_baseline"]["errors"],
-        before["pending"]["apple"]["five_field_baseline"]["errors"] + 1
-    );
-    assert_eq!(
-        after["pending"]["apple"]["five_field_baseline"][metric],
-        before["pending"]["apple"]["five_field_baseline"][metric] - 1
-    );
-    assert_eq!(
-        after["pending"]["apple"]["five_field_baseline"]["false_merges"],
-        before["pending"]["apple"]["five_field_baseline"]["false_merges"]
-    );
+    }
+    assert_eq!(after.false_merges, before.false_merges);
 }
 
 #[test]
@@ -1346,16 +1211,33 @@ fn same_appointment_replay_counts_match_fixture() {
     for (group, providers) in recorded {
         for (provider, variants) in providers.as_object().unwrap() {
             for (variant, totals) in variants.as_object().unwrap() {
-                for (metric, value) in totals.as_object().unwrap() {
-                    expected
-                        .entry(group.clone())
-                        .or_default()
-                        .entry(provider.clone())
-                        .or_default()
-                        .entry(variant.clone())
-                        .or_default()
-                        .insert(metric.clone(), value.as_i64().unwrap());
+                let metrics = totals.as_object().unwrap();
+                let keys: BTreeSet<&str> = metrics.keys().map(String::as_str).collect();
+                assert_eq!(
+                    keys,
+                    ["same", "different", "unsure", "errors", "false_merges"]
+                        .into_iter()
+                        .collect(),
+                    "{group}/{provider}/{variant}: metric keys"
+                );
+                let mut tally = Tally::default();
+                for (metric, value) in metrics {
+                    let value = value.as_i64().unwrap();
+                    match metric.as_str() {
+                        "same" => tally.same = value,
+                        "different" => tally.different = value,
+                        "unsure" => tally.unsure = value,
+                        "errors" => tally.errors = value,
+                        "false_merges" => tally.false_merges = value,
+                        other => panic!("unexpected metric {other}"),
+                    }
                 }
+                expected
+                    .entry(group.clone())
+                    .or_default()
+                    .entry(provider.clone())
+                    .or_default()
+                    .insert(variant.clone(), tally);
             }
         }
     }
