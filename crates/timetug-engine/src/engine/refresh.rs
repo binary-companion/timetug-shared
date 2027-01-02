@@ -66,6 +66,7 @@ impl Engine {
         if inner.stopped || new_snapshot.revision <= inner.snapshot.revision {
             return;
         }
+        self.record_failures(inner, &new_snapshot);
         inner.snapshot = new_snapshot;
         let now = self.host.clock.now();
         if inner.ledger.prune(now) {
@@ -321,6 +322,7 @@ impl Engine {
                 self.refresh(None).await;
             }
             SystemEvent::NetworkReturned => {
+                self.network_available();
                 // A source poll backs off after a failure, so refresh as soon as the network returns.
                 // await point (Engine.swift:667)
                 self.refresh(None).await;

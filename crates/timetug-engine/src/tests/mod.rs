@@ -21,6 +21,7 @@ mod engine_settings_command_tests;
 mod engine_settings_tests;
 mod engine_system_event_tests;
 mod engine_takeover_tests;
+mod engine_telemetry_tests;
 mod engine_types_tests;
 mod engine_wake_tests;
 mod file_settings_storage_tests;

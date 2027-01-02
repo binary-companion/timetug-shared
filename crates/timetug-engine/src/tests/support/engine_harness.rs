@@ -82,6 +82,7 @@ pub(crate) struct HarnessOptions {
     pub(crate) system_access_gate: Option<Arc<Gate>>,
     pub(crate) extra_kinds: Vec<Arc<FakeConnectorKind>>,
     pub(crate) unconfigured_kind_ids: Vec<String>,
+    pub(crate) telemetry: Option<crate::telemetry::TelemetryHost>,
 }
 
 type DrainCheck = Arc<dyn Fn() -> bool + Send + Sync>;
@@ -233,6 +234,7 @@ impl EngineHarness {
                 })
             }));
         }
+        host.telemetry = options.telemetry;
         host.text_generator = options.text_generator;
         host.diagnostics = Arc::new(move |event| sink.mutate(|list| list.push(event)));
         host.clock = clock.clone() as Arc<dyn EngineClock>;

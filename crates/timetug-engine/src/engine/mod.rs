@@ -86,7 +86,9 @@ use crate::persistence::ledger_store::LedgerStore;
 use crate::scheduling::launch_acknowledgement::LaunchAcknowledgement;
 use crate::settings::EngineSettings;
 use crate::state::{AccountKindInfo, EngineState};
+use crate::telemetry::Recorder;
 use inference_connectors::DecisionProvider;
+use telemetry::TakeoverTiming;
 
 mod commands;
 mod dedup;
@@ -94,6 +96,7 @@ mod providers;
 mod publish;
 mod refresh;
 mod takeover;
+mod telemetry;
 
 /// The platform-neutral "what and when" of TimeTug: sources, the merged calendar, the takeover ledger and the state every
 /// front end renders. Front ends send `EngineCommand`s and observe `states` and `events`; presentation is theirs. Ported
@@ -116,6 +119,8 @@ pub struct Engine {
     dedup_store: DedupStateStore,
     account_manager: Arc<AccountManager>,
     reconciler: Arc<SourceReconciler>,
+    /// `None` unless the host asked for telemetry.
+    telemetry: Option<Arc<Recorder>>,
     /// In-flight work, for tests that wait for quiescence.
     activity: Arc<EngineActivity>,
     /// Delivers the account manager's status changes in order (Swift's `statusTask` and `statusContinuation`).
@@ -174,10 +179,14 @@ pub(crate) struct EngineInner {
     outstanding_alert_copies: Vec<TimeTugCalendarEvent>,
     /// True while the outstanding takeover is the test tug's sample.
     outstanding_is_test: bool,
+    /// For the lateness telemetry; `None` for the test tug.
+    takeover_timing: Option<TakeoverTiming>,
 
     // Background work
     started: bool,
     periodic_task: Option<TaskSlot>,
+    /// Writes and sends telemetry. Set once the accounts are loaded.
+    telemetry_task: Option<TaskSlot>,
     /// Inference resolution off the refresh path; at most one runs at a time.
     resolve_task: Option<TaskSlot>,
     /// Set when resolution is asked for; a running resolution runs once more when it is set again.
@@ -672,8 +681,10 @@ impl Engine {
             outstanding_takeover: None,
             outstanding_alert_copies: Vec::new(),
             outstanding_is_test: false,
+            takeover_timing: None,
             started: false,
             periodic_task: None,
+            telemetry_task: None,
             resolve_task: None,
             resolve_requested: false,
             resolve_generation: 0,
@@ -687,8 +698,10 @@ impl Engine {
             state_tx: Some(state_tx),
             event_senders: Vec::new(),
         };
+        let telemetry = host.telemetry.clone().map(Recorder::new);
         Engine {
             host,
+            telemetry,
             store: Arc::new(store),
             inference_flag,
             adjudicator,
@@ -837,6 +850,7 @@ impl Engine {
             }
             inner.dedup_starting = false;
         }
+        self.open_telemetry().await;
         if let Some(adjudicator) = &self.adjudicator {
             // await point (Engine.swift:197): no lock is held.
             adjudicator.refresh_availability().await;
@@ -854,6 +868,7 @@ impl Engine {
         self.account_manager.start().await;
         // await point (Engine.swift:203)
         self.accounts_changed().await;
+        self.arm_telemetry(&mut self.lock());
     }
 
     /// Runs one command to completion. While it runs it counts as `Kind::Command` activity.
@@ -951,6 +966,7 @@ impl Drop for Engine {
         let inner = self.inner.get_mut().unwrap_or_else(PoisonError::into_inner);
         for slot in [
             inner.periodic_task.take(),
+            inner.telemetry_task.take(),
             inner.fire_task.take(),
             inner.resolve_task.take(),
             inner.tick_task.take(),
