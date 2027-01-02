@@ -17,6 +17,7 @@ fn good() -> EngineConfig {
         time_zone: "Europe/Berlin".into(),
         ical_days_back: 3,
         ical_days_ahead: 7,
+        telemetry: None,
     }
 }
 

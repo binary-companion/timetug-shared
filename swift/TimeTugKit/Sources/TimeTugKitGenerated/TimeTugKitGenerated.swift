@@ -1789,10 +1789,39 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func currentSummary()  -> EngineStateSummary
     
     /**
+     * Deletes everything telemetry recorded, and the waiting reports.
+     */
+    func deleteTelemetry() async  -> TelemetryPersisted
+    
+    /**
+     * Writes the exact facts on this device, as JSON, to a file the user chose. Throws `FfiError.Host` when telemetry is
+     * off or the file cannot be written.
+     */
+    func exportTelemetry(path: String) async throws 
+    
+    /**
      * Retries the write of a pending purge and reports what the disk holds: `durable` only when the saved state
      * equals the purged state. After `stop` it never writes and reports whether the last write caught up.
      */
     func flushRuntimeProviderPurge() throws  -> RuntimeProviderChange
+    
+    /**
+     * The device is online again, so that waiting reports go out at the next check. `send(.system(.networkReturned))` does
+     * this too.
+     */
+    func networkAvailable() 
+    
+    /**
+     * The app is quitting as intended; without it, or `shutdown()`, the next launch counts an unexpected exit. It writes
+     * to the disk before it returns.
+     */
+    func noteCleanExit() 
+    
+    /**
+     * Notes something the user did in the app. Only a name on TimeTug's fixed list is accepted, such as
+     * `ui_menu_opened`; any other text is discarded and false is returned.
+     */
+    func recordUiAction(key: String)  -> Bool
     
     /**
      * Adds a remote provider (OpenAI, Anthropic or Jev) with its one model. It starts without consent: it cannot
@@ -1845,6 +1874,12 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func setRemoteProviderConsent(providerId: String, granted: Bool) throws 
     
     /**
+     * Applies the user's answers at once. Waiting reports that they no longer allow are deleted, and a request in
+     * flight is dropped. The app keeps the answers and passes them in `TelemetryOptions` at the next launch.
+     */
+    func setTelemetryConsent(summaries: TelemetryConsent, crashReports: TelemetryConsent) async  -> TelemetryPersisted
+    
+    /**
      * Records the current time zone identifier. Follow it with `send(.system(.timeZoneChanged))` so the engine
      * republishes. Throws `FfiError.InvalidConfig` for an identifier the engine does not know (the zone is unchanged).
      */
@@ -1862,6 +1897,11 @@ public protocol EngineProtocol: AnyObject, Sendable {
      * observer's first call, a state summary, comes with it.
      */
     func start() async 
+    
+    /**
+     * What would be sent. Empty while telemetry is off.
+     */
+    func telemetryPreview() async  -> TelemetryPreview
     
     /**
      * Sends one made-up question (no calendar data) to a consented remote provider and reports how it went.
@@ -2069,6 +2109,46 @@ open func currentSummary() -> EngineStateSummary  {
 }
     
     /**
+     * Deletes everything telemetry recorded, and the waiting reports.
+     */
+open func deleteTelemetry()async  -> TelemetryPersisted  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_timetug_engine_ffi_fn_method_engine_delete_telemetry(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_timetug_engine_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_timetug_engine_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_timetug_engine_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeTelemetryPersisted_lift,
+            errorHandler: nil
+            
+        )
+}
+    
+    /**
+     * Writes the exact facts on this device, as JSON, to a file the user chose. Throws `FfiError.Host` when telemetry is
+     * off or the file cannot be written.
+     */
+open func exportTelemetry(path: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_timetug_engine_ffi_fn_method_engine_export_telemetry(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(path)
+                )
+            },
+            pollFunc: ffi_timetug_engine_ffi_rust_future_poll_void,
+            completeFunc: ffi_timetug_engine_ffi_rust_future_complete_void,
+            freeFunc: ffi_timetug_engine_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+    
+    /**
      * Retries the write of a pending purge and reports what the disk holds: `durable` only when the saved state
      * equals the purged state. After `stop` it never writes and reports whether the last write caught up.
      */
@@ -2077,6 +2157,44 @@ open func flushRuntimeProviderPurge()throws  -> RuntimeProviderChange  {
         uniffiCallStatus in
     uniffi_timetug_engine_ffi_fn_method_engine_flush_runtime_provider_purge(
             self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The device is online again, so that waiting reports go out at the next check. `send(.system(.networkReturned))` does
+     * this too.
+     */
+open func networkAvailable()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_timetug_engine_ffi_fn_method_engine_network_available(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * The app is quitting as intended; without it, or `shutdown()`, the next launch counts an unexpected exit. It writes
+     * to the disk before it returns.
+     */
+open func noteCleanExit()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_timetug_engine_ffi_fn_method_engine_note_clean_exit(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Notes something the user did in the app. Only a name on TimeTug's fixed list is accepted, such as
+     * `ui_menu_opened`; any other text is discarded and false is returned.
+     */
+open func recordUiAction(key: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_timetug_engine_ffi_fn_method_engine_record_ui_action(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(key),uniffiCallStatus
     )
 })
 }
@@ -2203,6 +2321,27 @@ open func setRemoteProviderConsent(providerId: String, granted: Bool)throws   {t
 }
     
     /**
+     * Applies the user's answers at once. Waiting reports that they no longer allow are deleted, and a request in
+     * flight is dropped. The app keeps the answers and passes them in `TelemetryOptions` at the next launch.
+     */
+open func setTelemetryConsent(summaries: TelemetryConsent, crashReports: TelemetryConsent)async  -> TelemetryPersisted  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_timetug_engine_ffi_fn_method_engine_set_telemetry_consent(
+                        self.uniffiCloneHandle(),FfiConverterTypeTelemetryConsent_lower(summaries),FfiConverterTypeTelemetryConsent_lower(crashReports)
+                )
+            },
+            pollFunc: ffi_timetug_engine_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_timetug_engine_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_timetug_engine_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeTelemetryPersisted_lift,
+            errorHandler: nil
+            
+        )
+}
+    
+    /**
      * Records the current time zone identifier. Follow it with `send(.system(.timeZoneChanged))` so the engine
      * republishes. Throws `FfiError.InvalidConfig` for an identifier the engine does not know (the zone is unchanged).
      */
@@ -2244,6 +2383,26 @@ open func start()async   {
             completeFunc: ffi_timetug_engine_ffi_rust_future_complete_void,
             freeFunc: ffi_timetug_engine_ffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: nil
+            
+        )
+}
+    
+    /**
+     * What would be sent. Empty while telemetry is off.
+     */
+open func telemetryPreview()async  -> TelemetryPreview  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_timetug_engine_ffi_fn_method_engine_telemetry_preview(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_timetug_engine_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_timetug_engine_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_timetug_engine_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeTelemetryPreview_lift,
             errorHandler: nil
             
         )
@@ -7699,6 +7858,11 @@ public struct EngineConfig: Equatable, Hashable {
      * How many days ahead an iCalendar subscription keeps events.
      */
     public var icalDaysAhead: UInt32
+    /**
+     * Telemetry; without it nothing is recorded, written or sent. Options that are not valid turn it off and are
+     * reported as a diagnostic: they never stop the engine.
+     */
+    public var telemetry: TelemetryOptions?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7723,7 +7887,11 @@ public struct EngineConfig: Equatable, Hashable {
          */icalDaysBack: UInt32 = UInt32(3), 
         /**
          * How many days ahead an iCalendar subscription keeps events.
-         */icalDaysAhead: UInt32 = UInt32(7)) {
+         */icalDaysAhead: UInt32 = UInt32(7), 
+        /**
+         * Telemetry; without it nothing is recorded, written or sent. Options that are not valid turn it off and are
+         * reported as a diagnostic: they never stop the engine.
+         */telemetry: TelemetryOptions? = nil) {
         self.dataDirectory = dataDirectory
         self.platform = platform
         self.googleClient = googleClient
@@ -7731,6 +7899,7 @@ public struct EngineConfig: Equatable, Hashable {
         self.timeZone = timeZone
         self.icalDaysBack = icalDaysBack
         self.icalDaysAhead = icalDaysAhead
+        self.telemetry = telemetry
     }
 
     
@@ -7755,7 +7924,8 @@ public struct FfiConverterTypeEngineConfig: FfiConverterRustBuffer {
                 microsoftClient: FfiConverterOptionTypeMicrosoftClient.read(from: &buf), 
                 timeZone: FfiConverterString.read(from: &buf), 
                 icalDaysBack: FfiConverterUInt32.read(from: &buf), 
-                icalDaysAhead: FfiConverterUInt32.read(from: &buf)
+                icalDaysAhead: FfiConverterUInt32.read(from: &buf), 
+                telemetry: FfiConverterOptionTypeTelemetryOptions.read(from: &buf)
         )
     }
 
@@ -7767,6 +7937,7 @@ public struct FfiConverterTypeEngineConfig: FfiConverterRustBuffer {
         FfiConverterString.write(value.timeZone, into: &buf)
         FfiConverterUInt32.write(value.icalDaysBack, into: &buf)
         FfiConverterUInt32.write(value.icalDaysAhead, into: &buf)
+        FfiConverterOptionTypeTelemetryOptions.write(value.telemetry, into: &buf)
     }
 }
 
@@ -10744,6 +10915,194 @@ public func FfiConverterTypeTakeoverSettings_lift(_ buf: RustBuffer) throws -> T
 #endif
 @Sendable public func FfiConverterTypeTakeoverSettings_lower(_ value: TakeoverSettings) -> RustBuffer {
     return FfiConverterTypeTakeoverSettings.lower(value)
+}
+
+
+/**
+ * Turns telemetry on. Facts are kept in `directory` from the start; they are sent only with the user's consent.
+ */
+public struct TelemetryOptions: Equatable, Hashable {
+    /**
+     * The telemetry folder, used for nothing else. Pass the same one to `installCrashHook`. Created if missing.
+     */
+    public var directory: String
+    /**
+     * The app's version, such as `2.3.0`.
+     */
+    public var appVersion: String
+    /**
+     * The system's version in numbers only, such as `27.3`.
+     */
+    public var osVersion: String
+    /**
+     * Where the build came from.
+     */
+    public var channel: TelemetryChannel
+    /**
+     * The user's answer about weekly summaries, which the app keeps and passes at every launch.
+     */
+    public var summariesConsent: TelemetryConsent
+    /**
+     * The user's answer about crash reports, kept in the same way.
+     */
+    public var crashConsent: TelemetryConsent
+    /**
+     * For test builds: an `https` address without a path that gets the reports instead.
+     */
+    public var endpointOverride: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The telemetry folder, used for nothing else. Pass the same one to `installCrashHook`. Created if missing.
+         */directory: String, 
+        /**
+         * The app's version, such as `2.3.0`.
+         */appVersion: String, 
+        /**
+         * The system's version in numbers only, such as `27.3`.
+         */osVersion: String, 
+        /**
+         * Where the build came from.
+         */channel: TelemetryChannel, 
+        /**
+         * The user's answer about weekly summaries, which the app keeps and passes at every launch.
+         */summariesConsent: TelemetryConsent, 
+        /**
+         * The user's answer about crash reports, kept in the same way.
+         */crashConsent: TelemetryConsent, 
+        /**
+         * For test builds: an `https` address without a path that gets the reports instead.
+         */endpointOverride: String? = nil) {
+        self.directory = directory
+        self.appVersion = appVersion
+        self.osVersion = osVersion
+        self.channel = channel
+        self.summariesConsent = summariesConsent
+        self.crashConsent = crashConsent
+        self.endpointOverride = endpointOverride
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TelemetryOptions: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTelemetryOptions: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TelemetryOptions {
+        return
+            try TelemetryOptions(
+                directory: FfiConverterString.read(from: &buf), 
+                appVersion: FfiConverterString.read(from: &buf), 
+                osVersion: FfiConverterString.read(from: &buf), 
+                channel: FfiConverterTypeTelemetryChannel.read(from: &buf), 
+                summariesConsent: FfiConverterTypeTelemetryConsent.read(from: &buf), 
+                crashConsent: FfiConverterTypeTelemetryConsent.read(from: &buf), 
+                endpointOverride: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TelemetryOptions, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.directory, into: &buf)
+        FfiConverterString.write(value.appVersion, into: &buf)
+        FfiConverterString.write(value.osVersion, into: &buf)
+        FfiConverterTypeTelemetryChannel.write(value.channel, into: &buf)
+        FfiConverterTypeTelemetryConsent.write(value.summariesConsent, into: &buf)
+        FfiConverterTypeTelemetryConsent.write(value.crashConsent, into: &buf)
+        FfiConverterOptionString.write(value.endpointOverride, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTelemetryOptions_lift(_ buf: RustBuffer) throws -> TelemetryOptions {
+    return try FfiConverterTypeTelemetryOptions.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTelemetryOptions_lower(_ value: TelemetryOptions) -> RustBuffer {
+    return FfiConverterTypeTelemetryOptions.lower(value)
+}
+
+
+/**
+ * What would be sent, as JSON texts to show to the user.
+ */
+public struct TelemetryPreview: Equatable, Hashable {
+    /**
+     * The waiting reports, exactly as they will be sent.
+     */
+    public var waiting: [String]
+    /**
+     * The summary of the current week so far. `{}` when nothing was recorded.
+     */
+    public var currentWeekSoFar: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The waiting reports, exactly as they will be sent.
+         */waiting: [String], 
+        /**
+         * The summary of the current week so far. `{}` when nothing was recorded.
+         */currentWeekSoFar: String) {
+        self.waiting = waiting
+        self.currentWeekSoFar = currentWeekSoFar
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TelemetryPreview: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTelemetryPreview: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TelemetryPreview {
+        return
+            try TelemetryPreview(
+                waiting: FfiConverterSequenceString.read(from: &buf), 
+                currentWeekSoFar: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TelemetryPreview, into buf: inout [UInt8]) {
+        FfiConverterSequenceString.write(value.waiting, into: &buf)
+        FfiConverterString.write(value.currentWeekSoFar, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTelemetryPreview_lift(_ buf: RustBuffer) throws -> TelemetryPreview {
+    return try FfiConverterTypeTelemetryPreview.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTelemetryPreview_lower(_ value: TelemetryPreview) -> RustBuffer {
+    return FfiConverterTypeTelemetryPreview.lower(value)
 }
 
 
@@ -15700,6 +16059,281 @@ public func FfiConverterTypeSystemEvent_lift(_ buf: RustBuffer) throws -> System
 
 
 /**
+ * Where the running build came from.
+ */
+
+public enum TelemetryChannel: Equatable, Hashable {
+    
+    /**
+     * Downloaded from the website.
+     */
+    case direct
+    /**
+     * A beta build.
+     */
+    case beta
+    /**
+     * Apple's App Store.
+     */
+    case appStore
+    /**
+     * The Microsoft Store.
+     */
+    case microsoftStore
+    /**
+     * A developer's build. It never sends anything.
+     */
+    case development
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TelemetryChannel: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTelemetryChannel: FfiConverterRustBuffer {
+    typealias SwiftType = TelemetryChannel
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TelemetryChannel {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .direct
+        
+        case 2: return .beta
+        
+        case 3: return .appStore
+        
+        case 4: return .microsoftStore
+        
+        case 5: return .development
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TelemetryChannel, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .direct:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .beta:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .appStore:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .microsoftStore:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .development:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTelemetryChannel_lift(_ buf: RustBuffer) throws -> TelemetryChannel {
+    return try FfiConverterTypeTelemetryChannel.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTelemetryChannel_lower(_ value: TelemetryChannel) -> RustBuffer {
+    return FfiConverterTypeTelemetryChannel.lower(value)
+}
+
+
+
+/**
+ * What the user answered about one kind of report.
+ */
+
+public enum TelemetryConsent: Equatable, Hashable {
+    
+    /**
+     * The user has not answered. Nothing is sent.
+     */
+    case notAsked
+    /**
+     * Nothing is sent, and waiting reports are deleted.
+     */
+    case denied
+    /**
+     * Reports are sent.
+     */
+    case granted
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TelemetryConsent: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTelemetryConsent: FfiConverterRustBuffer {
+    typealias SwiftType = TelemetryConsent
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TelemetryConsent {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .notAsked
+        
+        case 2: return .denied
+        
+        case 3: return .granted
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TelemetryConsent, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .notAsked:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .denied:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .granted:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTelemetryConsent_lift(_ buf: RustBuffer) throws -> TelemetryConsent {
+    return try FfiConverterTypeTelemetryConsent.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTelemetryConsent_lower(_ value: TelemetryConsent) -> RustBuffer {
+    return FfiConverterTypeTelemetryConsent.lower(value)
+}
+
+
+
+/**
+ * Whether a change reached the disk.
+ */
+
+public enum TelemetryPersisted: Equatable, Hashable {
+    
+    /**
+     * It is on the disk.
+     */
+    case durable
+    /**
+     * The disk refused some of it. The engine tries again. Tell the user.
+     */
+    case pending
+    /**
+     * Telemetry is off, not open yet, already stopped, or in use by another copy of the app.
+     */
+    case unavailable
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TelemetryPersisted: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTelemetryPersisted: FfiConverterRustBuffer {
+    typealias SwiftType = TelemetryPersisted
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TelemetryPersisted {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .durable
+        
+        case 2: return .pending
+        
+        case 3: return .unavailable
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TelemetryPersisted, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .durable:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .pending:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .unavailable:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTelemetryPersisted_lift(_ buf: RustBuffer) throws -> TelemetryPersisted {
+    return try FfiConverterTypeTelemetryPersisted.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTelemetryPersisted_lower(_ value: TelemetryPersisted) -> RustBuffer {
+    return FfiConverterTypeTelemetryPersisted.lower(value)
+}
+
+
+
+/**
  * Whether the host's text model can be used.
  */
 
@@ -16765,6 +17399,30 @@ fileprivate struct FfiConverterOptionTypeScheduledTakeover: FfiConverterRustBuff
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeScheduledTakeover.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeTelemetryOptions: FfiConverterRustBuffer {
+    typealias SwiftType = TelemetryOptions?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeTelemetryOptions.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeTelemetryOptions.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -18631,6 +19289,22 @@ public func validateRecurrenceRule(rule: RecurrenceRule)throws   {try rustCallWi
     )
 }
 }
+/**
+ * Leaves a file in `directory`, the telemetry folder, when the engine crashes; the next engine started with
+ * `TelemetryOptions` picks it up. Call it once at launch, before the first engine is made. Returns false when a version
+ * is not valid or the hook is already installed.
+ */
+public func installCrashHook(directory: String, appVersion: String, osVersion: String, channel: TelemetryChannel) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_timetug_engine_ffi_fn_func_install_crash_hook(
+        FfiConverterString.lower(directory),
+        FfiConverterString.lower(appVersion),
+        FfiConverterString.lower(osVersion),
+        FfiConverterTypeTelemetryChannel_lower(channel),uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -18698,6 +19372,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_timetug_engine_ffi_checksum_func_validate_recurrence_rule() != 19152) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_timetug_engine_ffi_checksum_func_install_crash_hook() != 54839) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_timetug_engine_ffi_checksum_method_engine_clear_runtime_selection() != 477) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -18716,7 +19393,22 @@ private let initializationResult: InitializationResult = {
     if (uniffi_timetug_engine_ffi_checksum_method_engine_current_summary() != 5470) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_delete_telemetry() != 51880) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_export_telemetry() != 17696) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_timetug_engine_ffi_checksum_method_engine_flush_runtime_provider_purge() != 4323) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_network_available() != 32272) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_note_clean_exit() != 6860) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_record_ui_action() != 65052) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_timetug_engine_ffi_checksum_method_engine_register_remote_provider() != 23002) {
@@ -18743,6 +19435,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_timetug_engine_ffi_checksum_method_engine_set_remote_provider_consent() != 15316) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_set_telemetry_consent() != 15825) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_timetug_engine_ffi_checksum_method_engine_set_time_zone() != 39098) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -18750,6 +19445,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_timetug_engine_ffi_checksum_method_engine_start() != 47114) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_telemetry_preview() != 43581) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_timetug_engine_ffi_checksum_method_engine_test_remote_provider() != 56833) {

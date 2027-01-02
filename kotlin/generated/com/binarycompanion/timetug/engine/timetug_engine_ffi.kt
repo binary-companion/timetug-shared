@@ -1226,6 +1226,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_func_validate_recurrence_rule(
     ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_func_install_crash_hook(
+    ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_clear_runtime_selection(
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_current_agenda(
@@ -1238,7 +1240,17 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_current_summary(
     ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_engine_delete_telemetry(
+    ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_engine_export_telemetry(
+    ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_flush_runtime_provider_purge(
+    ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_engine_network_available(
+    ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_engine_note_clean_exit(
+    ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_engine_record_ui_action(
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_register_remote_provider(
     ): Int
@@ -1256,11 +1268,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_set_remote_provider_consent(
     ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_engine_set_telemetry_consent(
+    ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_set_time_zone(
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_shutdown(
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_start(
+    ): Int
+    external fun uniffi_timetug_engine_ffi_checksum_method_engine_telemetry_preview(
     ): Int
     external fun uniffi_timetug_engine_ffi_checksum_method_engine_test_remote_provider(
     ): Int
@@ -1415,8 +1431,18 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_timetug_engine_ffi_fn_method_engine_current_summary(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_delete_telemetry(`ptr`: Long,
+    ): Long
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_export_telemetry(`ptr`: Long,`path`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_timetug_engine_ffi_fn_method_engine_flush_runtime_provider_purge(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_network_available(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_note_clean_exit(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_record_ui_action(`ptr`: Long,`key`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_timetug_engine_ffi_fn_method_engine_register_remote_provider(`ptr`: Long,`provider`: RustBuffer.ByValue,`transport`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_method_engine_register_runtime_provider(`ptr`: Long,`provider`: RustBuffer.ByValue,`callback`: Long,uniffi_out_err: Pointer, 
@@ -1433,11 +1459,15 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_timetug_engine_ffi_fn_method_engine_set_remote_provider_consent(`ptr`: Long,`providerId`: RustBuffer.ByValue,`granted`: Byte,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_set_telemetry_consent(`ptr`: Long,`summaries`: RustBuffer.ByValue,`crashReports`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_timetug_engine_ffi_fn_method_engine_set_time_zone(`ptr`: Long,`identifier`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_method_engine_shutdown(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_method_engine_start(`ptr`: Long,
+    ): Long
+    external fun uniffi_timetug_engine_ffi_fn_method_engine_telemetry_preview(`ptr`: Long,
     ): Long
     external fun uniffi_timetug_engine_ffi_fn_method_engine_test_remote_provider(`ptr`: Long,`providerId`: RustBuffer.ByValue,
     ): Long
@@ -1647,6 +1677,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_timetug_engine_ffi_fn_func_validate_recurrence_rule(`rule`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_timetug_engine_ffi_fn_func_install_crash_hook(`directory`: RustBuffer.ByValue,`appVersion`: RustBuffer.ByValue,`osVersion`: RustBuffer.ByValue,`channel`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
     external fun ffi_timetug_engine_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_timetug_engine_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: Pointer, 
@@ -1817,6 +1849,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_timetug_engine_ffi_checksum_func_validate_recurrence_rule() and 0xFFFF) != 19152) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_func_install_crash_hook() and 0xFFFF) != 54839) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_clear_runtime_selection() and 0xFFFF) != 477) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1835,7 +1870,22 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_current_summary() and 0xFFFF) != 5470) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_delete_telemetry() and 0xFFFF) != 51880) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_export_telemetry() and 0xFFFF) != 17696) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_flush_runtime_provider_purge() and 0xFFFF) != 4323) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_network_available() and 0xFFFF) != 32272) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_note_clean_exit() and 0xFFFF) != 6860) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_record_ui_action() and 0xFFFF) != 65052) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_register_remote_provider() and 0xFFFF) != 23002) {
@@ -1862,6 +1912,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_set_remote_provider_consent() and 0xFFFF) != 15316) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_set_telemetry_consent() and 0xFFFF) != 15825) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_set_time_zone() and 0xFFFF) != 39098) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1869,6 +1922,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_start() and 0xFFFF) != 47114) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_telemetry_preview() and 0xFFFF) != 43581) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_test_remote_provider() and 0xFFFF) != 56833) {
@@ -4103,10 +4159,39 @@ public interface EngineInterface {
     fun `currentSummary`(): EngineStateSummary
     
     /**
+     * Deletes everything telemetry recorded, and the waiting reports.
+     */
+    suspend fun `deleteTelemetry`(): TelemetryPersisted
+    
+    /**
+     * Writes the exact facts on this device, as JSON, to a file the user chose. Throws `FfiError.Host` when telemetry is
+     * off or the file cannot be written.
+     */
+    suspend fun `exportTelemetry`(`path`: kotlin.String)
+    
+    /**
      * Retries the write of a pending purge and reports what the disk holds: `durable` only when the saved state
      * equals the purged state. After `stop` it never writes and reports whether the last write caught up.
      */
     fun `flushRuntimeProviderPurge`(): RuntimeProviderChange
+    
+    /**
+     * The device is online again, so that waiting reports go out at the next check. `send(.system(.networkReturned))` does
+     * this too.
+     */
+    fun `networkAvailable`()
+    
+    /**
+     * The app is quitting as intended; without it, or `shutdown()`, the next launch counts an unexpected exit. It writes
+     * to the disk before it returns.
+     */
+    fun `noteCleanExit`()
+    
+    /**
+     * Notes something the user did in the app. Only a name on TimeTug's fixed list is accepted, such as
+     * `ui_menu_opened`; any other text is discarded and false is returned.
+     */
+    fun `recordUiAction`(`key`: kotlin.String): kotlin.Boolean
     
     /**
      * Adds a remote provider (OpenAI, Anthropic or Jev) with its one model. It starts without consent: it cannot
@@ -4159,6 +4244,12 @@ public interface EngineInterface {
     fun `setRemoteProviderConsent`(`providerId`: kotlin.String, `granted`: kotlin.Boolean)
     
     /**
+     * Applies the user's answers at once. Waiting reports that they no longer allow are deleted, and a request in
+     * flight is dropped. The app keeps the answers and passes them in `TelemetryOptions` at the next launch.
+     */
+    suspend fun `setTelemetryConsent`(`summaries`: TelemetryConsent, `crashReports`: TelemetryConsent): TelemetryPersisted
+    
+    /**
      * Records the current time zone identifier. Follow it with `send(.system(.timeZoneChanged))` so the engine
      * republishes. Throws `FfiError.InvalidConfig` for an identifier the engine does not know (the zone is unchanged).
      */
@@ -4176,6 +4267,11 @@ public interface EngineInterface {
      * observer's first call, a state summary, comes with it.
      */
     suspend fun `start`()
+    
+    /**
+     * What would be sent. Empty while telemetry is off.
+     */
+    suspend fun `telemetryPreview`(): TelemetryPreview
     
     /**
      * Sends one made-up question (no calendar data) to a consented remote provider and reports how it went.
@@ -4413,6 +4509,56 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
+     * Deletes everything telemetry recorded, and the waiting reports.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `deleteTelemetry`() : TelemetryPersisted {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_delete_telemetry(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_timetug_engine_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_timetug_engine_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_timetug_engine_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeTelemetryPersisted.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Writes the exact facts on this device, as JSON, to a file the user chose. Throws `FfiError.Host` when telemetry is
+     * off or the file cannot be written.
+     */
+    @Throws(FfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `exportTelemetry`(`path`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_export_telemetry(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`path`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_timetug_engine_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_timetug_engine_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_timetug_engine_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        FfiException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * Retries the write of a pending purge and reports what the disk holds: `durable` only when the saved state
      * equals the purged state. After `stop` it never writes and reports whether the last write caught up.
      */
@@ -4423,6 +4569,56 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
     UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_flush_runtime_provider_purge(
         it,
         _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The device is online again, so that waiting reports go out at the next check. `send(.system(.networkReturned))` does
+     * this too.
+     */override fun `networkAvailable`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_network_available(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The app is quitting as intended; without it, or `shutdown()`, the next launch counts an unexpected exit. It writes
+     * to the disk before it returns.
+     */override fun `noteCleanExit`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_note_clean_exit(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Notes something the user did in the app. Only a name on TimeTug's fixed list is accepted, such as
+     * `ui_menu_opened`; any other text is discarded and false is returned.
+     */override fun `recordUiAction`(`key`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_record_ui_action(
+        it,
+        
+        FfiConverterString.lower(`key`),_status)
 }
     }
     )
@@ -4592,6 +4788,32 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
+     * Applies the user's answers at once. Waiting reports that they no longer allow are deleted, and a request in
+     * flight is dropped. The app keeps the answers and passes them in `TelemetryOptions` at the next launch.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setTelemetryConsent`(`summaries`: TelemetryConsent, `crashReports`: TelemetryConsent) : TelemetryPersisted {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_set_telemetry_consent(
+                uniffiHandle,
+                
+        FfiConverterTypeTelemetryConsent.lower(`summaries`),
+        FfiConverterTypeTelemetryConsent.lower(`crashReports`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_timetug_engine_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_timetug_engine_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_timetug_engine_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeTelemetryPersisted.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
      * Records the current time zone identifier. Follow it with `send(.system(.timeZoneChanged))` so the engine
      * republishes. Throws `FfiError.InvalidConfig` for an identifier the engine does not know (the zone is unchanged).
      */
@@ -4645,6 +4867,29 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
         // lift function
         { },
         
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
+     * What would be sent. Empty while telemetry is off.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `telemetryPreview`() : TelemetryPreview {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_timetug_engine_ffi_fn_method_engine_telemetry_preview(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_timetug_engine_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_timetug_engine_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_timetug_engine_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeTelemetryPreview.lift(it) },
         // Error FFI converter
         UniffiNullRustCallStatusErrorHandler,
     )
@@ -11217,6 +11462,12 @@ data class EngineConfig (
      * How many days ahead an iCalendar subscription keeps events.
      */
     val `icalDaysAhead`: kotlin.UInt = 7u 
+    , 
+    /**
+     * Telemetry; without it nothing is recorded, written or sent. Options that are not valid turn it off and are
+     * reported as a diagnostic: they never stop the engine.
+     */
+    val `telemetry`: TelemetryOptions? = null 
     
 ){
     
@@ -11240,6 +11491,7 @@ public object FfiConverterTypeEngineConfig: FfiConverterRustBuffer<EngineConfig>
             FfiConverterString.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
+            FfiConverterOptionalTypeTelemetryOptions.read(buf),
         )
     }
 
@@ -11250,7 +11502,8 @@ public object FfiConverterTypeEngineConfig: FfiConverterRustBuffer<EngineConfig>
             FfiConverterOptionalTypeMicrosoftClient.allocationSize(value.`microsoftClient`) +
             FfiConverterString.allocationSize(value.`timeZone`) +
             FfiConverterUInt.allocationSize(value.`icalDaysBack`) +
-            FfiConverterUInt.allocationSize(value.`icalDaysAhead`)
+            FfiConverterUInt.allocationSize(value.`icalDaysAhead`) +
+            FfiConverterOptionalTypeTelemetryOptions.allocationSize(value.`telemetry`)
     )
 
     override fun write(value: EngineConfig, buf: ByteBuffer) {
@@ -11261,6 +11514,7 @@ public object FfiConverterTypeEngineConfig: FfiConverterRustBuffer<EngineConfig>
             FfiConverterString.write(value.`timeZone`, buf)
             FfiConverterUInt.write(value.`icalDaysBack`, buf)
             FfiConverterUInt.write(value.`icalDaysAhead`, buf)
+            FfiConverterOptionalTypeTelemetryOptions.write(value.`telemetry`, buf)
     }
 }
 
@@ -13612,6 +13866,140 @@ public object FfiConverterTypeTakeoverSettings: FfiConverterRustBuffer<TakeoverS
             FfiConverterBoolean.write(value.`requireOtherAttendees`, buf)
             FfiConverterBoolean.write(value.`skipAllDayEvents`, buf)
             FfiConverterBoolean.write(value.`enabled`, buf)
+    }
+}
+
+
+
+/**
+ * Turns telemetry on. Facts are kept in `directory` from the start; they are sent only with the user's consent.
+ */
+data class TelemetryOptions (
+    /**
+     * The telemetry folder, used for nothing else. Pass the same one to `installCrashHook`. Created if missing.
+     */
+    val `directory`: kotlin.String
+    , 
+    /**
+     * The app's version, such as `2.3.0`.
+     */
+    val `appVersion`: kotlin.String
+    , 
+    /**
+     * The system's version in numbers only, such as `27.3`.
+     */
+    val `osVersion`: kotlin.String
+    , 
+    /**
+     * Where the build came from.
+     */
+    val `channel`: TelemetryChannel
+    , 
+    /**
+     * The user's answer about weekly summaries, which the app keeps and passes at every launch.
+     */
+    val `summariesConsent`: TelemetryConsent
+    , 
+    /**
+     * The user's answer about crash reports, kept in the same way.
+     */
+    val `crashConsent`: TelemetryConsent
+    , 
+    /**
+     * For test builds: an `https` address without a path that gets the reports instead.
+     */
+    val `endpointOverride`: kotlin.String? = null 
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTelemetryOptions: FfiConverterRustBuffer<TelemetryOptions> {
+    override fun read(buf: ByteBuffer): TelemetryOptions {
+        return TelemetryOptions(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeTelemetryChannel.read(buf),
+            FfiConverterTypeTelemetryConsent.read(buf),
+            FfiConverterTypeTelemetryConsent.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TelemetryOptions) = (
+            FfiConverterString.allocationSize(value.`directory`) +
+            FfiConverterString.allocationSize(value.`appVersion`) +
+            FfiConverterString.allocationSize(value.`osVersion`) +
+            FfiConverterTypeTelemetryChannel.allocationSize(value.`channel`) +
+            FfiConverterTypeTelemetryConsent.allocationSize(value.`summariesConsent`) +
+            FfiConverterTypeTelemetryConsent.allocationSize(value.`crashConsent`) +
+            FfiConverterOptionalString.allocationSize(value.`endpointOverride`)
+    )
+
+    override fun write(value: TelemetryOptions, buf: ByteBuffer) {
+            FfiConverterString.write(value.`directory`, buf)
+            FfiConverterString.write(value.`appVersion`, buf)
+            FfiConverterString.write(value.`osVersion`, buf)
+            FfiConverterTypeTelemetryChannel.write(value.`channel`, buf)
+            FfiConverterTypeTelemetryConsent.write(value.`summariesConsent`, buf)
+            FfiConverterTypeTelemetryConsent.write(value.`crashConsent`, buf)
+            FfiConverterOptionalString.write(value.`endpointOverride`, buf)
+    }
+}
+
+
+
+/**
+ * What would be sent, as JSON texts to show to the user.
+ */
+data class TelemetryPreview (
+    /**
+     * The waiting reports, exactly as they will be sent.
+     */
+    val `waiting`: List<kotlin.String>
+    , 
+    /**
+     * The summary of the current week so far. `{}` when nothing was recorded.
+     */
+    val `currentWeekSoFar`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTelemetryPreview: FfiConverterRustBuffer<TelemetryPreview> {
+    override fun read(buf: ByteBuffer): TelemetryPreview {
+        return TelemetryPreview(
+            FfiConverterSequenceString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TelemetryPreview) = (
+            FfiConverterSequenceString.allocationSize(value.`waiting`) +
+            FfiConverterString.allocationSize(value.`currentWeekSoFar`)
+    )
+
+    override fun write(value: TelemetryPreview, buf: ByteBuffer) {
+            FfiConverterSequenceString.write(value.`waiting`, buf)
+            FfiConverterString.write(value.`currentWeekSoFar`, buf)
     }
 }
 
@@ -17912,6 +18300,155 @@ public object FfiConverterTypeSystemEvent: FfiConverterRustBuffer<SystemEvent> {
 
 
 /**
+ * Where the running build came from.
+ */
+
+enum class TelemetryChannel {
+    
+    /**
+     * Downloaded from the website.
+     */
+    DIRECT,
+    /**
+     * A beta build.
+     */
+    BETA,
+    /**
+     * Apple's App Store.
+     */
+    APP_STORE,
+    /**
+     * The Microsoft Store.
+     */
+    MICROSOFT_STORE,
+    /**
+     * A developer's build. It never sends anything.
+     */
+    DEVELOPMENT;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTelemetryChannel: FfiConverterRustBuffer<TelemetryChannel> {
+    override fun read(buf: ByteBuffer) = try {
+        TelemetryChannel.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: TelemetryChannel) = 4UL
+
+    override fun write(value: TelemetryChannel, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * What the user answered about one kind of report.
+ */
+
+enum class TelemetryConsent {
+    
+    /**
+     * The user has not answered. Nothing is sent.
+     */
+    NOT_ASKED,
+    /**
+     * Nothing is sent, and waiting reports are deleted.
+     */
+    DENIED,
+    /**
+     * Reports are sent.
+     */
+    GRANTED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTelemetryConsent: FfiConverterRustBuffer<TelemetryConsent> {
+    override fun read(buf: ByteBuffer) = try {
+        TelemetryConsent.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: TelemetryConsent) = 4UL
+
+    override fun write(value: TelemetryConsent, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Whether a change reached the disk.
+ */
+
+enum class TelemetryPersisted {
+    
+    /**
+     * It is on the disk.
+     */
+    DURABLE,
+    /**
+     * The disk refused some of it. The engine tries again. Tell the user.
+     */
+    PENDING,
+    /**
+     * Telemetry is off, not open yet, already stopped, or in use by another copy of the app.
+     */
+    UNAVAILABLE;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTelemetryPersisted: FfiConverterRustBuffer<TelemetryPersisted> {
+    override fun read(buf: ByteBuffer) = try {
+        TelemetryPersisted.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: TelemetryPersisted) = 4UL
+
+    override fun write(value: TelemetryPersisted, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * Whether the host's text model can be used.
  */
 sealed class TextGeneratorAvailability {
@@ -19090,6 +19627,38 @@ public object FfiConverterOptionalTypeScheduledTakeover: FfiConverterRustBuffer<
         } else {
             buf.put(1)
             FfiConverterTypeScheduledTakeover.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeTelemetryOptions: FfiConverterRustBuffer<TelemetryOptions?> {
+    override fun read(buf: ByteBuffer): TelemetryOptions? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeTelemetryOptions.read(buf)
+    }
+
+    override fun allocationSize(value: TelemetryOptions?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeTelemetryOptions.allocationSize(value)
+        }
+    }
+
+    override fun write(value: TelemetryOptions?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeTelemetryOptions.write(value, buf)
         }
     }
 }
@@ -21080,6 +21649,25 @@ public typealias FfiConverterTypeZone = FfiConverterString
         FfiConverterTypeRecurrenceRule.lower(`rule`),_status)
 }
     
+    
+
+        /**
+         * Leaves a file in `directory`, the telemetry folder, when the engine crashes; the next engine started with
+         * `TelemetryOptions` picks it up. Call it once at launch, before the first engine is made. Returns false when a version
+         * is not valid or the hook is already installed.
+         */ fun `installCrashHook`(`directory`: kotlin.String, `appVersion`: kotlin.String, `osVersion`: kotlin.String, `channel`: TelemetryChannel): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_timetug_engine_ffi_fn_func_install_crash_hook(
+    
+        
+        FfiConverterString.lower(`directory`),
+        FfiConverterString.lower(`appVersion`),
+        FfiConverterString.lower(`osVersion`),
+        FfiConverterTypeTelemetryChannel.lower(`channel`),_status)
+}
+    )
+    }
     
 
 
