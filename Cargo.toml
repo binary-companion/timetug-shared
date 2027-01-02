@@ -34,9 +34,9 @@ calendar-test-support = { git = "https://github.com/binary-companion/calendar-co
 inference-connectors = { git = "https://github.com/binary-companion/inference-connectors", tag = "0.3.4", version = "=0.3.4", default-features = false, features = ["remote"] }
 
 # Crash reports and weekly summaries. A revision until the first release; a release of this repository needs a tag.
-telemetry-core = { git = "https://github.com/binary-companion/telemetry-connectors", rev = "8df95cc827eb8f02308399b707633b66cc61e756" }
-telemetry-crash = { git = "https://github.com/binary-companion/telemetry-connectors", rev = "8df95cc827eb8f02308399b707633b66cc61e756" }
-telemetry-test-support = { git = "https://github.com/binary-companion/telemetry-connectors", rev = "8df95cc827eb8f02308399b707633b66cc61e756" }
+telemetry-core = { git = "https://github.com/binary-companion/telemetry-connectors", tag = "1.0.0" }
+telemetry-crash = { git = "https://github.com/binary-companion/telemetry-connectors", tag = "1.0.0" }
+telemetry-test-support = { git = "https://github.com/binary-companion/telemetry-connectors", tag = "1.0.0" }
 
 serde = { version = "=1.0.230", default-features = false, features = ["derive", "std"] }
 serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
