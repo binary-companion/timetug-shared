@@ -16,6 +16,7 @@ timetug-core = { path = "crates/timetug-core" }
 timetug-bridge = { path = "crates/timetug-bridge" }
 timetug-engine = { path = "crates/timetug-engine" }
 timetug-engine-protocol = { path = "crates/timetug-engine-protocol" }
+timetug-telemetry-catalogue = { path = "crates/timetug-telemetry-catalogue" }
 
 # The connector library, by released git tag (2.0.0 since the phase 4 cutover; scripts/ci/bump-cargo-dependency.py
 # moves it, and the bump workflow runs that script for every connector release). To build against a local checkout instead,
@@ -31,6 +32,11 @@ calendar-test-support = { git = "https://github.com/binary-companion/calendar-co
 
 # #135: engine-only typed decisions; no provider, fake or runtime features.
 inference-connectors = { git = "https://github.com/binary-companion/inference-connectors", tag = "0.3.4", version = "=0.3.4", default-features = false, features = ["remote"] }
+
+# Crash reports and weekly summaries. A revision until the first release; a release of this repository needs a tag.
+telemetry-core = { git = "https://github.com/binary-companion/telemetry-connectors", rev = "1ce2fbc36670c2d85f87463ec012f66bf6df4eea" }
+telemetry-crash = { git = "https://github.com/binary-companion/telemetry-connectors", rev = "1ce2fbc36670c2d85f87463ec012f66bf6df4eea" }
+telemetry-test-support = { git = "https://github.com/binary-companion/telemetry-connectors", rev = "1ce2fbc36670c2d85f87463ec012f66bf6df4eea" }
 
 serde = { version = "=1.0.230", default-features = false, features = ["derive", "std"] }
 serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
