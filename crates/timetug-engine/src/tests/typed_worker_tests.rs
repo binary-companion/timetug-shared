@@ -368,6 +368,59 @@ async fn a_manual_unmerge_still_wins_over_a_cached_same_verdict() {
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn exact_lessons_override_typed_decisions_and_forgetting_clears_lesson_and_verdict() {
+    use timetug_core::model::merge_types::MergeProvenance;
+
+    let fake = Fake::new(descriptor(), chose("same"));
+    let h = run(&fake, 2, None, false).await;
+    h.wait_for_state(|s| s.events.len() == 2).await;
+    let events = h.engine.current_state().events;
+    h.engine
+        .send(EngineCommand::Merge(events[0].clone(), events[1].clone()))
+        .await;
+    h.settle().await;
+    let merged = h.engine.current_state();
+    assert_eq!(merged.events.len(), 1);
+    assert_eq!(
+        merged.events[0].merge_provenance,
+        Some(MergeProvenance::UserConfirmed)
+    );
+    assert_eq!(
+        fake.requests.get(),
+        0,
+        "the exact Same lesson decided without a model request"
+    );
+
+    // Turning inference on keeps the exact correction and sends nothing.
+    h.engine.send(set_inference(true)).await;
+    h.settle().await;
+    assert_eq!(h.engine.current_state().events.len(), 1);
+    assert_eq!(fake.requests.get(), 0);
+
+    // Forgetting clears the lesson and cached verdicts, so the provider is asked and decides again.
+    h.engine.send(EngineCommand::ForgetCorrections).await;
+    h.wait_until("the provider after forget", || fake.requests.get() == 1)
+        .await;
+    h.wait_for_state(|s| s.events.len() == 1).await;
+    h.settle().await;
+    assert_eq!(fake.requests.get(), 1);
+
+    // A Different correction from unmerge wins over that cached Same verdict and asks nothing new.
+    let merged = h.engine.current_state().events[0].clone();
+    h.engine.send(EngineCommand::Unmerge(merged)).await;
+    h.settle().await;
+    assert_eq!(h.engine.current_state().events.len(), 2);
+    h.engine.send(EngineCommand::Refresh).await;
+    h.settle().await;
+    assert_eq!(h.engine.current_state().events.len(), 2);
+    assert_eq!(
+        fake.requests.get(),
+        1,
+        "the cached Same verdict neither merged nor was asked again"
+    );
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn the_existing_pass_bounds_limit_requests_per_round() {
     // 25 look-alikes make 300 pairs; ten passes of twenty judge at most 200 in one round.
     let fake = Fake::new(descriptor(), chose("different"));

@@ -152,6 +152,73 @@ fn only_titles_and_relative_times_cross_the_boundary_as_data() {
 }
 
 #[test]
+fn relevant_lessons_change_the_shared_store_key_but_never_the_typed_evidence_or_identity() {
+    use crate::inference::same_appointment::worker::engine_id;
+
+    let local = local();
+    let typed_id = engine_id(&local.identity);
+    let base = pair("synthetic A");
+    let mut no_lessons = base.clone();
+    no_lessons.lessons.clear();
+    let mut different_lesson = base.clone();
+    different_lesson.lessons[0].decision = LessonDecision::Different;
+
+    for id in ["apple", typed_id.as_str()] {
+        let base_key = no_lessons.input().cache_key(id);
+        let same_key = base.input().cache_key(id);
+        let different_key = different_lesson.input().cache_key(id);
+        assert_ne!(
+            base_key, same_key,
+            "{id}: a relevant lesson changes the key"
+        );
+        assert_ne!(
+            same_key, different_key,
+            "{id}: a changed correction misses the cache"
+        );
+    }
+
+    let evidence: Vec<String> = [&no_lessons, &base, &different_lesson]
+        .into_iter()
+        .flat_map(|pair| capture(pair).evidence.into_iter().map(|item| item.0))
+        .collect();
+    assert_eq!(evidence.len(), 3);
+    for item in &evidence {
+        assert_eq!(item, &evidence[0], "typed evidence ignores the lessons");
+        let data: serde_json::Value = serde_json::from_str(item).unwrap();
+        assert_eq!(
+            data,
+            serde_json::json!({
+                "titleA": "synthetic A",
+                "titleB": "synthetic B",
+                "startOffsetMinutes": 7,
+                "endOffsetMinutes": 9,
+                "overlapMinutes": 11
+            })
+        );
+    }
+    for forbidden in [
+        "excluded-history",
+        "excluded-signal",
+        "excluded-content",
+        "excluded-calendar-key",
+        "excluded-location",
+        "excluded-notes",
+        "excluded-name",
+        "excluded-calendar",
+    ] {
+        assert!(
+            evidence.iter().all(|item| !item.contains(forbidden)),
+            "{forbidden} crossed the typed boundary"
+        );
+    }
+    assert_eq!(
+        engine_id(&local.identity),
+        typed_id,
+        "identity ignores the lessons"
+    );
+}
+
+#[test]
 fn byte_limits_hold_for_both_titles_even_after_json_escaping() {
     for (text, expected) in [
         ("🪐".repeat(5000), "🪐".repeat(64)),
