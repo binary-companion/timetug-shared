@@ -408,7 +408,7 @@ configuration; `ready.capabilities.telemetry` confirms it.
 | `appVersion`, `osVersion` | Such as `2.3.0` and `10.0.26100` (numbers only; the first two are kept). |
 | `channel` | `direct`, `beta`, `appStore`, `microsoftStore` or `development`, which never sends. |
 | `summariesConsent`, `crashConsent` | The user's answers, which the host keeps: `notAsked`, `denied` or `granted`. |
-| `endpointOverride` | For test builds: an `https` address without a path that gets the reports. |
+| `endpointOverride` | For test builds: an `https` address without a path that gets the reports instead of TimeTug's own server, `https://telemetry.binarycompanion.com`. |
 
 A member of the wrong type refuses the whole configuration. A version or an address that is not valid only turns telemetry
 off, with an `event.diagnostic` of category `telemetry`. `tt_engine_create` also installs the hook that leaves a file in

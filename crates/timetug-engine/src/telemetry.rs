@@ -41,8 +41,8 @@ pub struct TelemetryHost {
     pub transport: Arc<dyn PostTransport>,
 }
 
-/// The address reports go to. Nothing can be sent while there is none: the server does not exist yet.
-const SERVER: Option<&str> = None;
+/// The address reports go to. Released apps keep it for years: when the server moves, its DNS record changes, not this.
+const SERVER: &str = "https://telemetry.binarycompanion.com";
 
 /// What an app says about telemetry, in plain values.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,13 +90,13 @@ impl TelemetryOptions {
         if self.directory.trim().is_empty() {
             return Err(InvalidTelemetry::Directory);
         }
-        let server = self.endpoint_override.as_deref().or(SERVER);
+        let server = self.endpoint_override.as_deref().unwrap_or(SERVER);
         Ok(TelemetryHost {
             directory: PathBuf::from(&self.directory),
             app: app_info(&self.app_version, &self.os_version, self.channel)?,
             summaries: self.summaries,
             crash_reports: self.crash_reports,
-            endpoints: server.map(endpoints).transpose()?,
+            endpoints: Some(endpoints(server)?),
             transport: Arc::new(HttpPost(http)),
         })
     }

@@ -51,13 +51,21 @@ fn checked(options: TelemetryOptions) -> Result<TelemetryHost, InvalidTelemetry>
 }
 
 #[test]
-fn without_another_server_there_is_no_address() {
+fn without_another_server_reports_go_to_timetugs_own() {
     let host = checked(TelemetryOptions {
         endpoint_override: None,
         ..options()
     })
     .unwrap();
-    assert!(host.endpoints.is_none());
+    let endpoints = host.endpoints.unwrap();
+    assert_eq!(
+        endpoints.summaries.as_str(),
+        "https://telemetry.binarycompanion.com/v1/summary"
+    );
+    assert_eq!(
+        endpoints.crash_reports.as_str(),
+        "https://telemetry.binarycompanion.com/v1/crash"
+    );
 }
 
 #[test]
