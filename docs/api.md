@@ -229,6 +229,15 @@ merging automatically under these rules include different wording at a shared ve
 `Swimming`), `(copy)` titles, expanded venue addresses and date/wording variants such as `Doctor` / `Intermountain
 Health`. Strong identifiers, shared attendees, existing AI referrals and group conflict checks are preserved.
 
+Location conflicts are never referred to inference. The synthetic venue and address evaluation for #199 found no safe
+referral, so the location veto stays in the local rules. Venue and street-address pairs, conflicting rooms or clinics,
+short venue codes and unrelated note mentions stay `Separate(ConflictingLocation)` with or without a corroborating
+mention, and shared venues with different activities stay `Manual`. A cached verdict or third event cannot join a
+blocked pair, and inference off, unsure or unavailable leaves the two cards separate with reciprocal manual merge
+candidates. Only a shared scoped UID or recognized conference identity, or an explicit user Same lesson, can bypass
+the location conflict itself; shared attendees and equal nonempty titles still merge at a shared venue when nothing
+else conflicts. The offline venue-trap cases in `docs/same-appointment-replay.md` pin these routes.
+
 Compatibility for legacy callers: `PairDecision` gains the `Manual` variant, so Rust code that matches it exhaustively
 must add an arm and treat `Manual` as blocked (keep the cards separate and do not request a model judgment). Existing
 merge reasons, separate reasons, persisted content keys, resolver candidate output, wire types and the C interface are

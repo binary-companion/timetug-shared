@@ -659,6 +659,131 @@ fn shared_venue_does_not_accept_copy_markers_or_expanded_addresses() {
 }
 
 #[test]
+fn venue_address_and_clinic_conflicts_keep_the_location_veto_in_both_orders() {
+    let pairs = [
+        // Venue name and street address, with and without a corroborating mention.
+        (
+            ev("1")
+                .title("Checkup")
+                .location("Azure Clinic")
+                .minutes(60)
+                .build(),
+            ev("2")
+                .title("Annual visit")
+                .cal("o")
+                .location("17 Oak Lane")
+                .notes("At Azure Clinic")
+                .minutes(60)
+                .build(),
+        ),
+        (
+            ev("1")
+                .title("Eye exam")
+                .location("Elm Optics")
+                .minutes(60)
+                .build(),
+            ev("2")
+                .title("Vision visit")
+                .cal("o")
+                .location("42 Pine Way")
+                .minutes(60)
+                .build(),
+        ),
+        // Conflicting rooms, clinics and an unrelated note mention.
+        (
+            ev("1").title("Piano").location("Room 101").build(),
+            ev("2")
+                .title("Guitar")
+                .cal("o")
+                .location("Room 202")
+                .build(),
+        ),
+        (
+            ev("1").title("Consult").location("Azure Clinic").build(),
+            ev("2")
+                .title("Exam")
+                .cal("o")
+                .location("Elm Optics")
+                .notes("After Azure Clinic")
+                .build(),
+        ),
+        (
+            ev("1").title("Checkup").location("Azure Clinic").build(),
+            ev("2")
+                .title("Checkup")
+                .cal("o")
+                .location("Summit Imaging")
+                .build(),
+        ),
+    ];
+    for (a, b) in pairs {
+        for (x, y) in [(&a, &b), (&b, &a)] {
+            assert_eq!(
+                decide(x, y),
+                PairDecision::Separate(SeparateReason::ConflictingLocation),
+                "{} / {}",
+                a.title(),
+                b.title()
+            );
+        }
+    }
+}
+
+#[test]
+fn shared_venue_conflicts_keep_their_vetoes_in_both_orders() {
+    let venue = "Maple Studio";
+    let ballet = ev("1").title("Ballet").location(venue).minutes(60).build();
+    let tap = ev("2")
+        .title("Tap")
+        .cal("o")
+        .location(venue)
+        .minutes(60)
+        .build();
+    let with_guest = ev("3")
+        .title("Ballet")
+        .location(venue)
+        .attendees(vec![attendee("a@x.com")])
+        .minutes(60)
+        .build();
+    let other_guest = ev("4")
+        .title("Ballet")
+        .cal("o")
+        .location(venue)
+        .attendees(vec![attendee("b@x.com")])
+        .minutes(60)
+        .build();
+    let zoom_a = ev("5")
+        .title("Ballet")
+        .location(venue)
+        .conf("https://acme.zoom.us/j/1")
+        .minutes(60)
+        .build();
+    let zoom_b = ev("6")
+        .title("Ballet")
+        .cal("o")
+        .location(venue)
+        .conf("https://acme.zoom.us/j/2")
+        .minutes(60)
+        .build();
+    for (a, b, expected) in [
+        (&ballet, &tap, PairDecision::Manual),
+        (
+            &with_guest,
+            &other_guest,
+            PairDecision::Separate(SeparateReason::ConflictingAttendees),
+        ),
+        (
+            &zoom_a,
+            &zoom_b,
+            PairDecision::Separate(SeparateReason::ConflictingConference),
+        ),
+    ] {
+        assert_eq!(decide(a, b), expected);
+        assert_eq!(decide(b, a), expected);
+    }
+}
+
+#[test]
 fn short_venue_codes_remain_conflicting_locations() {
     let a = ev("1")
         .title("Boarding")

@@ -442,6 +442,130 @@ fn a_copy_of_one_manual_side_does_not_join_the_other_side() {
     }
 }
 
+fn location_conflict_pair() -> (TimeTugCalendarEvent, TimeTugCalendarEvent) {
+    let a = ev("a")
+        .title("Checkup")
+        .cal("personal")
+        .location("Azure Clinic")
+        .minutes(60)
+        .build();
+    let b = ev("b")
+        .title("Annual visit")
+        .cal("family")
+        .location("17 Oak Lane")
+        .notes("At Azure Clinic")
+        .minutes(60)
+        .build();
+    (a, b)
+}
+
+#[test]
+fn location_conflict_pairs_are_never_referred_to_inference() {
+    let (a, b) = location_conflict_pair();
+    assert_eq!(
+        DuplicateRules::decide(&a, &b),
+        PairDecision::Separate(SeparateReason::ConflictingLocation)
+    );
+    for pair in [[a.clone(), b.clone()], [b.clone(), a.clone()]] {
+        // Inference off, on with an unanswered cache, and a cached Same still keep the pair apart.
+        for verdicts in [None, Some(VerdictCache::default())] {
+            let result = resolve_with(&pair, &LessonBook::default(), verdicts.as_ref());
+            assert_eq!(result.events.len(), 2);
+            assert!(result.pending.is_empty());
+            assert!(result.events.iter().all(|e| e.merged_members.is_empty()));
+            assert_eq!(ids(&result.candidates[&pair[0].id()]), [pair[1].id()]);
+            assert_eq!(ids(&result.candidates[&pair[1].id()]), [pair[0].id()]);
+        }
+        for answer in [
+            VerdictAnswer::Same,
+            VerdictAnswer::Different,
+            VerdictAnswer::Unsure,
+        ] {
+            let verdicts = cached_request_verdict(&a, &b, answer);
+            let result = resolve_with(&pair, &LessonBook::default(), Some(&verdicts));
+            assert_eq!(result.events.len(), 2, "{answer:?}");
+            assert!(result.pending.is_empty(), "{answer:?}");
+            assert!(result.events.iter().all(|e| e.merged_members.is_empty()));
+        }
+    }
+}
+
+#[test]
+fn a_third_event_cannot_bridge_a_location_conflict_pair() {
+    let a = ev("a")
+        .title("Checkup")
+        .cal("personal")
+        .location("Azure Clinic")
+        .minutes(60)
+        .uid("shared-199")
+        .scope(UidScope::Global)
+        .build();
+    let b = ev("b")
+        .title("Annual visit")
+        .cal("family")
+        .location("17 Oak Lane")
+        .notes("At Azure Clinic")
+        .minutes(60)
+        .conf("https://acme.zoom.us/j/555")
+        .build();
+    let bridge = ev("c")
+        .title("Follow-up")
+        .cal("work")
+        .location("Azure Clinic")
+        .minutes(60)
+        .uid("shared-199")
+        .scope(UidScope::Global)
+        .conf("https://acme.zoom.us/j/555")
+        .build();
+    assert_eq!(
+        DuplicateRules::decide(&a, &b),
+        PairDecision::Separate(SeparateReason::ConflictingLocation)
+    );
+    assert_eq!(
+        DuplicateRules::decide(&a, &bridge),
+        PairDecision::Merge(MergeReason::ExternalUid)
+    );
+    assert_eq!(
+        DuplicateRules::decide(&b, &bridge),
+        PairDecision::Merge(MergeReason::ConferenceLink)
+    );
+    let mut verdicts = VerdictCache::default();
+    for (x, y) in [(&a, &b), (&a, &bridge), (&b, &bridge)] {
+        let request = DuplicateResolver::make_request(
+            x,
+            y,
+            &BTreeMap::new(),
+            &LessonBook::default(),
+            "unknown",
+        );
+        verdicts.store(
+            &AdjudicationVerdict::new(request.id, VerdictAnswer::Same),
+            &engine(),
+            add_seconds(t0(), 86_400.0),
+            t0(),
+        );
+    }
+    let pool = [a, b, bridge];
+    for order in permutations(&pool) {
+        for use_cache in [false, true] {
+            let result = resolve_with(
+                &order,
+                &LessonBook::default(),
+                use_cache.then_some(&verdicts),
+            );
+            assert_eq!(result.events.len(), 2, "{order:?} cache={use_cache}");
+            assert!(result.pending.is_empty());
+            let sets: Vec<_> = result.events.iter().map(card_titles).collect();
+            assert!(sets.iter().any(|s| s.contains("Checkup")));
+            assert!(sets.iter().any(|s| s.contains("Annual visit")));
+            assert!(
+                sets.iter()
+                    .all(|s| !(s.contains("Checkup") && s.contains("Annual visit")))
+            );
+        }
+    }
+}
+
 #[test]
 fn manual_venue_pair_honors_explicit_same_and_different_lessons_in_both_orders() {
     let (a, b) = manual_venue_pair();
