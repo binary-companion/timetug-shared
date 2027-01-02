@@ -7,8 +7,10 @@ use calendar_core::url_string::UrlString;
 use timetug_core::TimeTugCalendarEvent;
 use timetug_core::takeover::guard::{Decision, Reason, TakeoverGuard};
 use timetug_core::takeover::request::TakeoverRequest;
-use timetug_core::takeover::scheduler::Scheduler;
+use timetug_core::takeover::scheduler::{ScheduledTakeover, Scheduler};
+use timetug_telemetry_catalogue::{TAKEOVER_DISMISSED, TAKEOVER_JOINED, TAKEOVER_SNOOZED};
 
+use super::telemetry::TakeoverTiming;
 use super::{Engine, EngineInner, TaskSlot, sleep_until_cancellable};
 use crate::diagnostic::Level;
 use crate::event::EngineEvent;
@@ -84,7 +86,7 @@ impl Engine {
             }
             if let Some(engine) = weak.upgrade() {
                 // await point (Engine.swift:389): `fire_armed` is one lock hold.
-                engine.fire_armed(next.event, generation);
+                engine.fire_armed(next, generation);
             }
             activity.wake_handled();
         }));
@@ -115,18 +117,18 @@ impl Engine {
 
     /// Runs `fire` only for the sleep armed last: a re-armed (cancelled) sleep that already woke does nothing, as an
     /// invalidated Mac timer never fired.
-    fn fire_armed(&self, event: TimeTugCalendarEvent, generation: u64) {
+    fn fire_armed(&self, armed: ScheduledTakeover, generation: u64) {
         let mut inner = self.lock();
         if inner.stopped || generation != inner.fire_generation {
             return;
         }
         inner.fire_task = None;
-        self.fire(&mut inner, &event);
+        self.fire(&mut inner, &armed.event, armed.fire_at);
     }
 
     /// Re-checks the ledger and the current snapshot before anything is emitted (port of the Mac `fire`): the event
     /// captured when the sleep was armed may be stale. Diagnostics carry the reason only, never the title.
-    fn fire(&self, inner: &mut EngineInner, event: &TimeTugCalendarEvent) {
+    fn fire(&self, inner: &mut EngineInner, event: &TimeTugCalendarEvent, due: Timestamp) {
         if inner.stopped {
             return;
         }
@@ -197,6 +199,7 @@ impl Engine {
                 inner.outstanding_takeover = Some(current.clone());
                 inner.outstanding_alert_copies = fired_copies;
                 inner.outstanding_is_test = false;
+                inner.takeover_timing = Some(TakeoverTiming { due, asked: now });
                 let calendar_key = current.calendar_key();
                 let calendar_title = inner
                     .snapshot
@@ -241,6 +244,7 @@ impl Engine {
             );
             return;
         }
+        self.record_shown(inner);
         inner.takeover_visible = true;
         self.diagnose(
             inner,
@@ -267,6 +271,7 @@ impl Engine {
         if !self.matches_outstanding(inner, event_id, "join") {
             return;
         }
+        self.record_answer(inner, TAKEOVER_JOINED);
         if !inner.outstanding_is_test
             && let Some(url) = inner
                 .outstanding_takeover
@@ -283,6 +288,7 @@ impl Engine {
         if !self.matches_outstanding(inner, event_id, "snooze") {
             return;
         }
+        self.record_answer(inner, TAKEOVER_SNOOZED);
         if !inner.outstanding_is_test
             && let Some(event) = inner.outstanding_takeover.clone()
         {
@@ -301,6 +307,7 @@ impl Engine {
         if !self.matches_outstanding(inner, event_id, "dismiss") {
             return;
         }
+        self.record_answer(inner, TAKEOVER_DISMISSED);
         self.close_takeover(inner);
     }
 
@@ -330,6 +337,7 @@ impl Engine {
         inner.outstanding_takeover = None;
         inner.outstanding_alert_copies.clear();
         inner.outstanding_is_test = false;
+        inner.takeover_timing = None;
         if !was_test {
             self.persist_ledger(inner);
         }
@@ -362,6 +370,7 @@ impl Engine {
         inner.outstanding_takeover = Some(sample.clone());
         inner.outstanding_alert_copies.clear();
         inner.outstanding_is_test = true;
+        inner.takeover_timing = None;
         self.diagnose(inner, Level::Info, "takeover", "test takeover due");
         self.emit(
             inner,

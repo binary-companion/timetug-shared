@@ -20,7 +20,7 @@ pub use model::calendar_info::CalendarInfo;
 pub use model::event::TimeTugCalendarEvent;
 pub use model::merge_types::{MergeProvenance, MergedMember};
 pub use model::takeover_settings::TakeoverSettings;
-pub use sources::{CalendarSource, SourceChange, SourceError, SourceStatus};
+pub use sources::{CalendarSource, SourceChange, SourceError, SourceFailureKind, SourceStatus};
 pub use store::calendar_store::{
     CalendarSnapshot, CalendarStore, DedupState, InferenceStatus, OnPublication,
 };

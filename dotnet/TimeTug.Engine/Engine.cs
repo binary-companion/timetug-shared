@@ -63,6 +63,9 @@ public sealed class EngineOptions
     /// <summary>With <see cref="Testing"/>: the manual clock's first instant (default: now).</summary>
     public DateTimeOffset? TestClockStart { get; init; }
 
+    /// <summary>Telemetry; without it nothing is recorded, written or sent.</summary>
+    public TelemetryOptions? Telemetry { get; init; }
+
     /// <summary>The host services.</summary>
     public required IEngineHost Host { get; init; }
 }
@@ -144,6 +147,7 @@ internal sealed class NativeEngine : IEngine
             TimeZone = options.TimeZone,
             Testing = options.Testing,
             TestClockStart = options.TestClockStart,
+            Telemetry = options.Telemetry,
         };
         var engine = new NativeEngine(options, tap);
         engine._self = GCHandle.Alloc(engine);
@@ -298,6 +302,12 @@ internal sealed class NativeEngine : IEngine
                 break;
             case "event.providerTest":
                 _events.Writer.TryWrite(Read(envelope.Payload, WireJson.Default.EventProviderTested));
+                break;
+            case "event.telemetryPreview":
+                _events.Writer.TryWrite(Read(envelope.Payload, WireJson.Default.EventTelemetryPreview) with { CommandId = IdText(envelope.Id) });
+                break;
+            case "event.telemetryResult":
+                _events.Writer.TryWrite(Read(envelope.Payload, WireJson.Default.EventTelemetryResult) with { CommandId = IdText(envelope.Id) });
                 break;
             case "event.diagnostic":
                 var diagnostic = Read(envelope.Payload, WireJson.Default.EngineDiagnostic) with { CommandId = IdText(envelope.Id) };

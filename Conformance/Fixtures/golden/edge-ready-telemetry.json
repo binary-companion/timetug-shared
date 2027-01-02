@@ -1,0 +1,16 @@
+{
+  "payload": {
+    "capabilities": {
+      "systemCalendar": false,
+      "telemetry": true,
+      "textGeneration": false
+    },
+    "engineVersion": "2.0.0",
+    "platform": "windows",
+    "protocolVersions": [
+      1
+    ]
+  },
+  "type": "ready",
+  "v": 1
+}

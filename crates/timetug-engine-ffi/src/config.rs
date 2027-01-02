@@ -6,6 +6,7 @@ use calendar_core::time::Zone;
 use timetug_engine::connector_setup::ConnectorSetupConfig;
 
 use crate::errors::FfiError;
+use crate::telemetry::TelemetryOptions;
 use crate::values::accounts::Platform;
 
 /// Google's desktop OAuth client (the token exchange needs the secret as well as the id).
@@ -48,6 +49,10 @@ pub struct EngineConfig {
     /// How many days ahead an iCalendar subscription keeps events.
     #[uniffi(default = 7)]
     pub ical_days_ahead: u32,
+    /// Telemetry; without it nothing is recorded, written or sent. Options that are not valid turn it off and are
+    /// reported as a diagnostic: they never stop the engine.
+    #[uniffi(default = None)]
+    pub telemetry: Option<TelemetryOptions>,
 }
 
 /// A configuration that passed [`EngineConfig::validate`], in the engine's own types.

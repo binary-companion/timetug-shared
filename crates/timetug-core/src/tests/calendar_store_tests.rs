@@ -18,7 +18,7 @@ use crate::agenda::day_agenda::DayAgenda;
 use crate::model::calendar_info::CalendarInfo;
 use crate::model::event::TimeTugCalendarEvent;
 use crate::model::takeover_settings::TakeoverSettings;
-use crate::sources::{CalendarSource, SourceChange, SourceError, SourceStatus};
+use crate::sources::{CalendarSource, SourceChange, SourceError, SourceFailureKind, SourceStatus};
 use crate::store::calendar_store::CalendarStore;
 use crate::widget::snapshot::WidgetSnapshot;
 
@@ -376,6 +376,52 @@ async fn permission_and_auth_errors_map_to_statuses() {
             .get("fake"),
         Some(&SourceStatus::AuthExpired)
     );
+}
+
+/// Telemetry counts failures by kind; the status keeps only a text, which must never be recorded.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_snapshot_says_what_kind_of_failure_each_source_has() {
+    use calendar_core::source_types::SourceError as Library;
+    let source = FakeSource::fake();
+    let store = new_store(sources![source], "UTC");
+    for (failure, kind) in [
+        (Library::AuthExpired.into(), SourceFailureKind::Auth),
+        (
+            Library::NeedsPermission.into(),
+            SourceFailureKind::Permission,
+        ),
+        (
+            Library::Network("x".to_string()).into(),
+            SourceFailureKind::Network,
+        ),
+        (
+            Library::RateLimited { retry_after: None }.into(),
+            SourceFailureKind::RateLimited,
+        ),
+        (
+            Library::Server { status: 503 }.into(),
+            SourceFailureKind::Server,
+        ),
+        (
+            Library::InvalidResponse("x".to_string()).into(),
+            SourceFailureKind::InvalidResponse,
+        ),
+        (Library::NotFound.into(), SourceFailureKind::Other),
+        (Failure::Host("x".to_string()), SourceFailureKind::Other),
+    ] {
+        source.set_events(Err(failure));
+        let snapshot = store.refresh(now(), 60.0, None, None).await;
+        assert_eq!(snapshot.failure_kinds.get("fake"), Some(&kind));
+    }
+    source.set_events(Ok(Vec::new()));
+    let recovered = store.refresh(now(), 60.0, None, None).await;
+    assert!(recovered.failure_kinds.is_empty());
+
+    source.set_events(Err(SourceError::AuthExpired.into()));
+    store.refresh(now(), 60.0, None, None).await;
+    store.set_sources(Vec::new());
+    let removed = store.refresh(now(), 60.0, None, None).await;
+    assert!(removed.failure_kinds.is_empty());
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]

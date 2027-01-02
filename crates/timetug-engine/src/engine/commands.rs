@@ -202,6 +202,7 @@ impl Engine {
         }
         // await point (Engine.swift:723)
         self.account_manager.stop().await;
+        self.stop_telemetry().await;
         let mut inner = self.lock();
         // Dropping the senders ends every `states()` and `events()` receiver (after it has read what is queued).
         inner.state_tx = None;

@@ -16,6 +16,7 @@ use crate::command_mapping::{CommandDecoder, CommandOutcome};
 use crate::envelope::{Envelope, MessageId};
 use crate::message_catalog::{MessageCatalog, WireReady, WireReadyCapabilities};
 use crate::service_messages::*;
+use crate::telemetry::{WireTelemetryPreview, WireTelemetryResult};
 use crate::wire_types::*;
 
 fn payload_of(name: &str) -> Value {
@@ -100,6 +101,16 @@ fn payload_types() -> Vec<(&'static str, RoundTrip)> {
         ("event.widgetSnapshot", round_trip::<WireWidgetSnapshot>),
         ("event.diagnostic", round_trip::<WireDiagnostic>),
         ("edge-event-diagnostic-", round_trip::<WireDiagnostic>),
+        ("event.telemetryResult", round_trip::<WireTelemetryResult>),
+        (
+            "edge-event-telemetry-result-",
+            round_trip::<WireTelemetryResult>,
+        ),
+        ("event.telemetryPreview", round_trip::<WireTelemetryPreview>),
+        (
+            "edge-event-telemetry-preview-",
+            round_trip::<WireTelemetryPreview>,
+        ),
         ("edge-settings-patch-", round_trip::<WireSettingsPatch>),
         (
             "service.credentials.get",
@@ -638,14 +649,14 @@ fn all_golden_fixtures_round_trip_to_equal_json_values() {
     }
     assert_eq!(envelopes + replies, files.len());
     if !conformance::is_baseline() {
-        assert_eq!(files.len(), 83);
-        assert_eq!((envelopes, replies), (62, 21));
-        assert_eq!(typed, 43);
+        assert_eq!(files.len(), 95);
+        assert_eq!((envelopes, replies), (74, 21));
+        assert_eq!(typed, 48);
     }
 }
 
 #[test]
-fn the_catalog_lists_fifty_two_distinct_types() {
+fn the_catalog_lists_sixty_one_distinct_types() {
     let all = MessageCatalog::all();
     assert_eq!(
         (
@@ -654,7 +665,7 @@ fn the_catalog_lists_fifty_two_distinct_types() {
             MessageCatalog::services().len(),
             all.len()
         ),
-        (25, 8, 19, 52)
+        (32, 10, 19, 61)
     );
-    assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), 52);
+    assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), 61);
 }

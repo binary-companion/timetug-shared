@@ -953,6 +953,39 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c447be3a2abfa84b2d91680c56600bd6b2873866de27b36ec911be705e291da"
 
 [[package]]
+name = "telemetry-core"
+version = "1.0.0"
+source = "git+https://github.com/binary-companion/telemetry-connectors?tag=1.0.0#33b83f877e24013f216ff4c314bfe28dbb818b70"
+dependencies = [
+ "async-trait",
+ "getrandom",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "telemetry-crash"
+version = "1.0.0"
+source = "git+https://github.com/binary-companion/telemetry-connectors?tag=1.0.0#33b83f877e24013f216ff4c314bfe28dbb818b70"
+dependencies = [
+ "getrandom",
+ "serde",
+ "serde_json",
+ "telemetry-core",
+ "thiserror",
+]
+
+[[package]]
+name = "telemetry-test-support"
+version = "1.0.0"
+source = "git+https://github.com/binary-companion/telemetry-connectors?tag=1.0.0#33b83f877e24013f216ff4c314bfe28dbb818b70"
+dependencies = [
+ "async-trait",
+ "telemetry-core",
+]
+
+[[package]]
 name = "tempfile"
 version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1044,9 +1077,13 @@ dependencies = [
  "jiff",
  "serde",
  "serde_json",
+ "telemetry-core",
+ "telemetry-crash",
+ "telemetry-test-support",
  "thiserror",
  "timetug-bridge",
  "timetug-core",
+ "timetug-telemetry-catalogue",
  "tokio",
  "url",
  "uuid",
@@ -1108,6 +1145,14 @@ dependencies = [
  "timetug-core",
  "timetug-engine",
  "tokio",
+]
+
+[[package]]
+name = "timetug-telemetry-catalogue"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "telemetry-core",
 ]
 
 [[package]]

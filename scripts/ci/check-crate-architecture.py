@@ -23,18 +23,21 @@ CONNECTORS = [
     'calendar-core', 'calendar-oauth', 'calendar-ical', 'calendar-google', 'calendar-microsoft', 'calendar-caldav',
     'calendar-ical-subscription',
 ]
+# The telemetry crates of telemetry-connectors, recognised by name in the same way.
+TELEMETRY = ['telemetry-core', 'telemetry-crash']
 # crate -> the workspace and connector crates it may depend on (any kind, except where TEST_SUPPORT says otherwise).
 ALLOWED = {
     'timetug-core': {'calendar-core'},
     'timetug-bridge': {'timetug-core', 'calendar-core'},
-    'timetug-engine': {'timetug-core', 'timetug-bridge', 'calendar-core', 'calendar-caldav', 'calendar-google', 'calendar-ical-subscription', 'calendar-microsoft'},
+    'timetug-engine': {'timetug-core', 'timetug-bridge', 'calendar-core', 'calendar-caldav', 'calendar-google', 'calendar-ical-subscription', 'calendar-microsoft', 'timetug-telemetry-catalogue', *TELEMETRY},
+    'timetug-telemetry-catalogue': {'telemetry-core'},
     'timetug-engine-protocol': {'timetug-engine', 'timetug-core', 'timetug-bridge', 'calendar-core'},
     'timetug-engine-c': {'timetug-engine-protocol', 'timetug-engine', 'timetug-core', *CONNECTORS},
     'timetug-engine-ffi': {'timetug-engine-protocol', 'timetug-engine', 'timetug-core', 'timetug-bridge', *CONNECTORS},
     'dedup-benchmark': {'timetug-core', 'calendar-core'},
 }
-# Allowed as a dev-dependency of every crate (from calendar-connectors).
-TEST_SUPPORT = 'calendar-test-support'
+# Allowed as a dev-dependency of every crate (from calendar-connectors and telemetry-connectors).
+TEST_SUPPORT = {'calendar-test-support', 'telemetry-test-support'}
 # External crates (conventions section 3).
 EXTERNAL = {
     'serde', 'serde_json', 'quick-xml', 'sha2', 'getrandom', 'uuid', 'url', 'thiserror', 'async-trait',
@@ -50,7 +53,7 @@ def check(metadata):
     problems = []
     members = set(metadata.get('workspace_members', []))
     workspace = [p for p in metadata.get('packages', []) if p.get('id') in members]
-    internal = {p['name'] for p in workspace} | set(CONNECTORS) | {TEST_SUPPORT}
+    internal = {p['name'] for p in workspace} | set(CONNECTORS) | set(TELEMETRY) | TEST_SUPPORT
     for pkg in sorted(workspace, key=lambda p: p['name']):
         name = pkg['name']
         if name not in ALLOWED:
@@ -59,7 +62,7 @@ def check(metadata):
         for dep in pkg.get('dependencies', []):
             dep_name, kind = dep['name'], dep.get('kind')
             if dep_name in internal:
-                if dep_name == TEST_SUPPORT and kind == 'dev':
+                if dep_name in TEST_SUPPORT and kind == 'dev':
                     continue
                 if dep_name not in ALLOWED[name]:
                     problems.append(f'{name} -> {dep_name}: dependency edge is not allowed')

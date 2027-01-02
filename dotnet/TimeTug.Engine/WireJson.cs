@@ -95,6 +95,7 @@ internal sealed record WireConfig
     public string? TimeZone { get; init; }
     public bool Testing { get; init; }
     public DateTimeOffset? TestClockStart { get; init; }
+    public TelemetryOptions? Telemetry { get; init; }
 }
 
 internal sealed record WireConnectorClient(string ClientID, string? ClientSecret);
@@ -190,6 +191,11 @@ internal sealed class WireInstantConverter : JsonConverter<DateTimeOffset>
 [JsonSerializable(typeof(EngineCommand.SetProviderConsent), TypeInfoPropertyName = "CommandSetProviderConsent")]
 [JsonSerializable(typeof(EngineCommand.SelectProvider), TypeInfoPropertyName = "CommandSelectProvider")]
 [JsonSerializable(typeof(EngineCommand.TestProvider), TypeInfoPropertyName = "CommandTestProvider")]
+[JsonSerializable(typeof(EngineEvent.TelemetryPreview), TypeInfoPropertyName = "EventTelemetryPreview")]
+[JsonSerializable(typeof(EngineEvent.TelemetryResult), TypeInfoPropertyName = "EventTelemetryResult")]
+[JsonSerializable(typeof(EngineCommand.SetTelemetryConsent), TypeInfoPropertyName = "CommandSetTelemetryConsent")]
+[JsonSerializable(typeof(EngineCommand.RecordUiAction), TypeInfoPropertyName = "CommandRecordUiAction")]
+[JsonSerializable(typeof(EngineCommand.ExportTelemetry), TypeInfoPropertyName = "CommandExportTelemetry")]
 internal sealed partial class WireJson : JsonSerializerContext
 {
 }
@@ -223,6 +229,13 @@ internal static class WireCatalog
         ["inference.provider.select"] = WireJson.Default.CommandSelectProvider,
         ["inference.provider.test"] = WireJson.Default.CommandTestProvider,
         ["dedup.forget"] = null,
+        ["telemetry.consent"] = WireJson.Default.CommandSetTelemetryConsent,
+        ["telemetry.uiAction"] = WireJson.Default.CommandRecordUiAction,
+        ["telemetry.preview"] = null,
+        ["telemetry.export"] = WireJson.Default.CommandExportTelemetry,
+        ["telemetry.delete"] = null,
+        ["telemetry.network"] = null,
+        ["telemetry.cleanExit"] = null,
         ["system.event"] = WireJson.Default.CommandSystemEvent,
         ["test.advanceClock"] = WireJson.Default.CommandAdvanceTestClock,
     };
@@ -237,6 +250,8 @@ internal static class WireCatalog
         ["event.joinRequested"] = WireJson.Default.EventJoinRequested,
         ["event.diagnostic"] = WireJson.Default.EngineDiagnostic,
         ["event.providerTest"] = WireJson.Default.EventProviderTested,
+        ["event.telemetryPreview"] = WireJson.Default.EventTelemetryPreview,
+        ["event.telemetryResult"] = WireJson.Default.EventTelemetryResult,
     };
 
     public static readonly IReadOnlyDictionary<string, JsonTypeInfo?> Services = new Dictionary<string, JsonTypeInfo?>

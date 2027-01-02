@@ -298,6 +298,7 @@ NuGet package); the end-to-end scripts are `Conformance/Scenarios/`.
 | `textGeneration` | `true` when the host answers `service.text.*`; lets the engine use the host's text model to judge duplicates. Default `false`. |
 | `externalTokens` | `true` when the host answers `service.token.*` (access tokens from the operating system's account service). Enables the `microsoft-brokered` account kind. Default `false`. |
 | `timeZone` | An IANA zone id; default: the process zone. Later changes are sent as `system.event`. |
+| `telemetry` | Turns telemetry on; see [Telemetry](#telemetry). Default: none, and nothing is recorded, written or sent. |
 | `testing`, `testClockStart` | Test mode: a manual clock moved by `test.advanceClock`. Not for production. |
 
 ### 4.3 Messages from the host (commands)
@@ -393,6 +394,50 @@ Reply with a `network` error when the destination cannot be reached. In .NET, im
 The typed request carries only the five evidence fields of section 3.6 (`titleA`, `titleB`, `startOffsetMinutes`,
 `endOffsetMinutes`, `overlapMinutes`) and never lesson history or raw event details. The same request rules apply to
 local and consented remote providers.
+
+#### Telemetry
+
+The engine counts a fixed list of facts (`crates/timetug-telemetry-catalogue`) and keeps the exact numbers on the device.
+Weekly summaries and crash reports are sent only with the user's consent, and through `service.http.send` like any other
+request. No free text is recorded: no titles, names, addresses or error messages. Opt in with a `telemetry` object in the
+configuration; `ready.capabilities.telemetry` confirms it.
+
+| Member | Meaning |
+|---|---|
+| `directory` | A folder for telemetry alone, one per app. Created if needed. |
+| `appVersion`, `osVersion` | Such as `2.3.0` and `10.0.26100` (numbers only; the first two are kept). |
+| `channel` | `direct`, `beta`, `appStore`, `microsoftStore` or `development`, which never sends. |
+| `summariesConsent`, `crashConsent` | The user's answers, which the host keeps: `notAsked`, `denied` or `granted`. |
+| `endpointOverride` | For test builds: an `https` address without a path that gets the reports instead of TimeTug's own server, `https://telemetry.binarycompanion.com`. |
+
+A member of the wrong type refuses the whole configuration. A version or an address that is not valid only turns telemetry
+off, with an `event.diagnostic` of category `telemetry`. `tt_engine_create` also installs the hook that leaves a file in
+`directory` when the engine crashes, once per process; the next engine picks the file up.
+
+| Command | Payload | Effect |
+|---|---|---|
+| `telemetry.consent` | `summaries`, `crashReports` | Applies new answers at once. Waiting reports that they no longer allow are deleted. |
+| `telemetry.uiAction` | `key` | Notes something the user did, by its name on the fixed list, such as `ui_menu_opened`. An unknown name is refused with an `event.diagnostic`. |
+| `telemetry.preview` | none | Answered by `event.telemetryPreview`. |
+| `telemetry.export` | `path` | Writes the exact facts on the device, as JSON, to that file. |
+| `telemetry.delete` | none | Deletes everything recorded and the waiting reports. |
+| `telemetry.network` | none | The device is online again. `system.event` with `networkReturned` does this too. |
+| `telemetry.cleanExit` | none | The app is quitting as intended. `tt_engine_destroy` does this too; without either, the next launch counts an unexpected exit. |
+
+They run one after another once the engine has opened the folder, so they can be sent together with `start`.
+`telemetry.consent` does not wait for the others, so a slow export cannot hold up a withdrawal. Wait for the
+answer before `tt_engine_destroy`, which drops commands that have not run. Both answers carry the command's `id`:
+
+| Event | Payload |
+|---|---|
+| `event.telemetryPreview` | `waiting` (the waiting reports, as the JSON texts that will be sent), `currentWeekSoFar` (a JSON text), `error` |
+| `event.telemetryResult` | `error`; the answer to `telemetry.consent`, `.export`, `.delete` and `.cleanExit` |
+
+`error` is absent when it worked. `pending`: the disk refused some of it and the engine tries again. `unavailable`:
+telemetry is off or another copy of the app uses the folder. `failed`: the file could not be written.
+
+In .NET, set `EngineOptions.Telemetry`, and call `CrashFile.Write` from the unhandled-exception handlers: it needs no
+engine, never throws, and leaves a file that the next engine picks up (`Conformance/Fixtures/crash-file/`).
 
 ### 4.6 Errors
 

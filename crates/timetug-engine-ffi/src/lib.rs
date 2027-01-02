@@ -6,6 +6,7 @@ pub mod errors;
 pub mod functions;
 pub mod host;
 pub mod runtime;
+pub mod telemetry;
 pub mod values;
 
 uniffi::setup_scaffolding!();

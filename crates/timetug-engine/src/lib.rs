@@ -21,6 +21,7 @@ pub mod persistence;
 pub mod scheduling;
 pub mod settings;
 pub mod state;
+pub mod telemetry;
 
 pub use engine::Engine;
 

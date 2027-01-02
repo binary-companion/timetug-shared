@@ -16,6 +16,7 @@ use crate::clock::{EngineClock, SystemClock};
 use crate::diagnostic::{EngineDiagnosticSink, ignore_diagnostics};
 use crate::inference::text_generator::TextGenerator;
 use crate::settings::SettingsStorage;
+use crate::telemetry::TelemetryHost;
 
 /// The engine's view of the host's sign-in form (the Mac `CredentialPrompter`; Windows implements the same).
 /// `prepare` arms the form for the next `prompt_credentials` call; `last_non_secret_values` is what the user last
@@ -82,6 +83,8 @@ pub struct EngineHost {
     /// says otherwise (the bindings pass it in their configuration; a front end for a platform without a compile-time
     /// target of its own, such as Android, needs it).
     pub platform: Platform,
+    /// Telemetry; `None` records nothing, writes nothing and sends nothing.
+    pub telemetry: Option<TelemetryHost>,
 }
 
 impl EngineHost {
@@ -111,6 +114,7 @@ impl EngineHost {
             clock: Arc::new(SystemClock),
             zone: Arc::new(current_zone),
             platform: Platform::current(),
+            telemetry: None,
         }
     }
 }

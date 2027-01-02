@@ -11,6 +11,7 @@ use timetug_engine::inference::remote_provider::{RemoteProtocol, RemoteRegistrat
 use timetug_engine::state::EngineState;
 
 use crate::envelope::{Envelope, ProtocolVersion};
+use crate::telemetry::{TelemetryCommand, WireConsent};
 use crate::wire_types::WireSettingsPatch;
 
 /// What a host command decodes to.
@@ -27,6 +28,8 @@ pub enum CommandOutcome {
     },
     /// An `inference.provider.*` command, which the session applies to the engine's provider registry.
     Provider(ProviderCommand),
+    /// A `telemetry.*` command.
+    Telemetry(TelemetryCommand),
     /// The command was not understood or not applicable. The diagnostic has no id; the session adds the command's.
     Rejected(EngineDiagnostic),
 }
@@ -91,6 +94,23 @@ struct Select {
     provider_id: Option<String>,
     #[serde(rename = "modelID")]
     model_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TelemetryConsent {
+    summaries: WireConsent,
+    crash_reports: WireConsent,
+}
+
+#[derive(Deserialize)]
+struct UiAction {
+    key: String,
+}
+
+#[derive(Deserialize)]
+struct Export {
+    path: String,
 }
 
 /// Decodes host command envelopes into engine commands. Never fails and never panics: anything it cannot use is
@@ -327,6 +347,23 @@ impl CommandDecoder {
             "inference.provider.test" => provider(ProviderCommand::Test {
                 provider_id: payload::<Provider>(envelope)?.provider_id,
             }),
+            "telemetry.consent" => {
+                let p: TelemetryConsent = payload(envelope)?;
+                telemetry(TelemetryCommand::Consent {
+                    summaries: p.summaries.into(),
+                    crash_reports: p.crash_reports.into(),
+                })
+            }
+            "telemetry.uiAction" => telemetry(TelemetryCommand::UiAction {
+                key: payload::<UiAction>(envelope)?.key,
+            }),
+            "telemetry.preview" => telemetry(TelemetryCommand::Preview),
+            "telemetry.export" => telemetry(TelemetryCommand::Export {
+                path: payload::<Export>(envelope)?.path,
+            }),
+            "telemetry.delete" => telemetry(TelemetryCommand::Delete),
+            "telemetry.network" => telemetry(TelemetryCommand::NetworkAvailable),
+            "telemetry.cleanExit" => telemetry(TelemetryCommand::CleanExit),
             "system.event" => system_event(payload(envelope)?),
             "test.advanceClock" => {
                 if !self.testing {
@@ -345,6 +382,10 @@ impl CommandDecoder {
 
 fn provider(command: ProviderCommand) -> Result<CommandOutcome, Rejection> {
     Ok(CommandOutcome::Provider(command))
+}
+
+fn telemetry(command: TelemetryCommand) -> Result<CommandOutcome, Rejection> {
+    Ok(CommandOutcome::Telemetry(command))
 }
 
 fn reject(message: &str) -> CommandOutcome {

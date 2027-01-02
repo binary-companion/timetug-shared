@@ -188,6 +188,10 @@ internal static class Commands
         ["refresh"] = () => new EngineCommand.Refresh(),
         ["account.cancel"] = () => new EngineCommand.CancelAuthorization(),
         ["dedup.forget"] = () => new EngineCommand.ForgetCorrections(),
+        ["telemetry.preview"] = () => new EngineCommand.PreviewTelemetry(),
+        ["telemetry.delete"] = () => new EngineCommand.DeleteTelemetry(),
+        ["telemetry.network"] = () => new EngineCommand.NetworkAvailable(),
+        ["telemetry.cleanExit"] = () => new EngineCommand.NoteCleanExit(),
     };
 
     /// <summary>The record, or null when the envelope has no command record (unknown type, bad payload).</summary>

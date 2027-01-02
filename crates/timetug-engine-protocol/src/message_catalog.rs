@@ -11,7 +11,7 @@ pub enum MessageCatalog {}
 
 impl MessageCatalog {
     /// Message types the host sends to the engine.
-    pub const HOST_TO_ENGINE: [&'static str; 25] = [
+    pub const HOST_TO_ENGINE: [&'static str; 32] = [
         "start",
         "refresh",
         "account.add",
@@ -37,11 +37,18 @@ impl MessageCatalog {
         "inference.provider.consent",
         "inference.provider.select",
         "inference.provider.test",
+        "telemetry.consent",
+        "telemetry.uiAction",
+        "telemetry.preview",
+        "telemetry.export",
+        "telemetry.delete",
+        "telemetry.network",
+        "telemetry.cleanExit",
     ];
 
     /// Message types the engine sends to the host (not the `service.*` requests, which `MessageCatalog::services`
     /// lists).
-    pub const ENGINE_TO_HOST: [&'static str; 8] = [
+    pub const ENGINE_TO_HOST: [&'static str; 10] = [
         "ready",
         "state",
         "event.takeoverDue",
@@ -50,6 +57,8 @@ impl MessageCatalog {
         "event.joinRequested",
         "event.diagnostic",
         "event.providerTest",
+        "event.telemetryPreview",
+        "event.telemetryResult",
     ];
 
     /// `MessageCatalog.services`: the `service.*` request types.
@@ -81,6 +90,9 @@ pub struct WireReadyCapabilities {
     /// True when the engine accepts `inference.provider.*`. Omitted when false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_inference: Option<bool>,
+    /// True when the engine records telemetry and accepts `telemetry.*`. Omitted when false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telemetry: Option<bool>,
 }
 
 impl WireReadyCapabilities {
@@ -91,6 +103,7 @@ impl WireReadyCapabilities {
             text_generation,
             external_tokens: None,
             remote_inference: None,
+            telemetry: None,
         }
     }
 
@@ -105,6 +118,7 @@ impl WireReadyCapabilities {
             text_generation,
             external_tokens,
             remote_inference: None,
+            telemetry: None,
         }
     }
 }

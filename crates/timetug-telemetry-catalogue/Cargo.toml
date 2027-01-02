@@ -1,0 +1,18 @@
+[package]
+name = "timetug-telemetry-catalogue"
+description = "The fixed list of facts TimeTug can record."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+telemetry-core = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

@@ -27,6 +27,7 @@ use crate::host::remote_provider::{
 };
 use crate::host::settings_storage::SettingsStorage;
 use crate::host::sign_in::SignInPrompting;
+use crate::telemetry::{TelemetryChannel, TelemetryConsent, TelemetryOptions, TelemetryPersisted};
 use crate::values::ToMirror;
 use crate::values::accounts::{CredentialField, CredentialHelp, CredentialSnapshot, Platform};
 use crate::values::commands::{EngineCommand, SystemEvent};
@@ -242,6 +243,7 @@ fn config(directory: &std::path::Path) -> EngineConfig {
         time_zone: "Europe/Berlin".into(),
         ical_days_back: 3,
         ical_days_ahead: 7,
+        telemetry: None,
     }
 }
 
@@ -1249,4 +1251,108 @@ mod runtime_providers {
         );
         engine.shutdown();
     }
+}
+
+// ---------- telemetry ----------
+
+fn with_telemetry(dir: &TempDir, change: impl FnOnce(&mut TelemetryOptions)) -> Arc<Engine> {
+    let mut options = TelemetryOptions {
+        directory: dir.0.join("telemetry").to_string_lossy().into_owned(),
+        app_version: "2.3.0".into(),
+        os_version: "27.3".into(),
+        channel: TelemetryChannel::Direct,
+        summaries_consent: TelemetryConsent::NotAsked,
+        crash_consent: TelemetryConsent::NotAsked,
+        endpoint_override: None,
+    };
+    change(&mut options);
+    let mut config = config(&dir.0);
+    config.telemetry = Some(options);
+    let engine = Engine::build(
+        config,
+        interfaces(Arc::new(MemorySettings::default())),
+        Arc::new(Recorder(Arc::new(Observed::default()))),
+        ClockChoice::Manual(clock_start()),
+    )
+    .unwrap();
+    block_on(engine.start());
+    engine
+}
+
+#[test]
+fn telemetry_can_be_shown_exported_and_deleted() {
+    let dir = TempDir::new("telemetry");
+    let engine = with_telemetry(&dir, |_| {});
+    assert!(engine.record_ui_action("ui_menu_opened".into()));
+    assert!(!engine.record_ui_action("Lunch with Dana".into()));
+    let preview = block_on(engine.telemetry_preview());
+    assert!(preview.current_week_so_far.contains("ui_menu_opened"));
+    assert!(preview.is_available && preview.waiting.is_empty());
+
+    let file = dir.0.join("export.json");
+    block_on(engine.export_telemetry(file.to_string_lossy().into_owned())).unwrap();
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("ui_menu_opened")
+    );
+    let refused = block_on(engine.export_telemetry(dir.0.to_string_lossy().into_owned()));
+    assert!(matches!(refused, Err(FfiError::Host { .. })));
+
+    assert_eq!(
+        block_on(engine.set_telemetry_consent(TelemetryConsent::Granted, TelemetryConsent::Denied)),
+        TelemetryPersisted::Durable
+    );
+    assert_eq!(
+        block_on(engine.delete_telemetry()),
+        TelemetryPersisted::Durable
+    );
+    let preview = block_on(engine.telemetry_preview());
+    assert!(!preview.current_week_so_far.contains("ui_menu_opened"));
+}
+
+#[test]
+fn telemetry_is_harmless_when_it_is_off_or_the_engine_has_stopped() {
+    let off = fixture("telemetry-off").engine;
+    let dir = TempDir::new("telemetry-stopped");
+    let stopped = with_telemetry(&dir, |_| {});
+    stopped.shutdown();
+    for engine in [off, stopped] {
+        engine.network_available();
+        engine.note_clean_exit();
+        let preview = block_on(engine.telemetry_preview());
+        assert!(!preview.is_available);
+        assert_eq!(preview.current_week_so_far, "{}");
+        assert!(block_on(engine.export_telemetry("export.json".into())).is_err());
+        assert_eq!(
+            block_on(engine.delete_telemetry()),
+            TelemetryPersisted::Unavailable
+        );
+        assert_eq!(
+            block_on(
+                engine.set_telemetry_consent(TelemetryConsent::Granted, TelemetryConsent::Granted)
+            ),
+            TelemetryPersisted::Unavailable
+        );
+    }
+}
+
+#[test]
+fn a_new_engine_can_use_the_telemetry_folder_after_shutdown() {
+    let dir = TempDir::new("telemetry-again");
+    let first = with_telemetry(&dir, |_| {});
+    first.record_ui_action("ui_menu_opened".into());
+    first.shutdown();
+    let second = with_telemetry(&dir, |_| {});
+    let week = block_on(second.telemetry_preview()).current_week_so_far;
+    assert!(week.contains("ui_menu_opened"));
+    assert!(week.contains("\"unexpected_exits\":\"0\""));
+}
+
+#[test]
+fn bad_telemetry_options_turn_telemetry_off_and_never_stop_the_engine() {
+    let dir = TempDir::new("telemetry-bad");
+    let engine = with_telemetry(&dir, |options| options.app_version = "not a version".into());
+    assert!(engine.current_summary().revision > 0);
+    assert!(!dir.0.join("telemetry").exists());
 }

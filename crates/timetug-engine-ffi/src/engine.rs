@@ -25,6 +25,7 @@ use timetug_engine::command::EngineCommand as EngineEngineCommand;
 use timetug_engine::connector_setup;
 use timetug_engine::diagnostic::{
     EngineDiagnostic as EngineEngineDiagnostic, EngineDiagnosticSink,
+    Level as EngineDiagnosticLevel,
 };
 use timetug_engine::engine::Engine as CoreEngine;
 use timetug_engine::event::EngineEvent as EngineEngineEvent;
@@ -32,6 +33,7 @@ use timetug_engine::host::{BuildSystemSource, EngineHost, RequestSystemAccess};
 use timetug_engine::host_delivery::{Delivery, DeliverySink};
 use timetug_engine::manual_clock::ManualEngineClock;
 use timetug_engine::state::EngineState as EngineEngineState;
+use timetug_engine::telemetry::ExportError;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
@@ -59,6 +61,7 @@ use crate::host::sign_in::{SignInPrompting, SignInPromptingAdapter};
 use crate::host::system_calendar::{SystemCalendarAdapter, SystemCalendarSource};
 use crate::host::text_generator::{TextGenerator, TextGeneratorAdapter};
 use crate::runtime::{FireOnDrop, SHUTDOWN_WAIT, Signal};
+use crate::telemetry::{TelemetryConsent, TelemetryPersisted, TelemetryPreview};
 use crate::values::commands::EngineCommand;
 use crate::values::events::EngineEvent;
 use crate::values::model::TimeTugCalendarEvent;
@@ -304,6 +307,19 @@ impl Engine {
             .diagnostics
             .clone()
             .map(crate::host::diagnostics::connector_log);
+        let telemetry = config.telemetry.clone().and_then(|options| {
+            match options.to_engine().into_host(transport.clone()) {
+                Ok(telemetry) => Some(telemetry),
+                Err(error) => {
+                    diagnostics(EngineEngineDiagnostic {
+                        level: EngineDiagnosticLevel::Warning,
+                        category: "telemetry".to_string(),
+                        message: format!("telemetry is off: {error}"),
+                    });
+                    None
+                }
+            }
+        });
         let connectors = connector_setup::make_with_diagnostics(
             &valid.connectors,
             transport,
@@ -346,6 +362,7 @@ impl Engine {
         engine_host.clock = clock;
         engine_host.zone = Arc::new(move || zone_for_host.current());
         engine_host.platform = valid.platform;
+        engine_host.telemetry = telemetry;
 
         // `Engine::new` spawns its status task, so it needs the runtime; the engine thread runs it below.
         let handle = runtime.handle().clone();
@@ -863,11 +880,82 @@ impl Engine {
         Ok(())
     }
 
+    /// Notes something the user did in the app. Only a name on TimeTug's fixed list is accepted, such as
+    /// `ui_menu_opened`; any other text is discarded and false is returned.
+    pub fn record_ui_action(&self, key: String) -> bool {
+        self.session.engine.record_ui_action(&key)
+    }
+
+    /// Applies the user's answers at once. Waiting reports that they no longer allow are deleted, and a request in
+    /// flight is dropped. The app keeps the answers and passes them in `TelemetryOptions` at the next launch.
+    pub async fn set_telemetry_consent(
+        &self,
+        summaries: TelemetryConsent,
+        crash_reports: TelemetryConsent,
+    ) -> TelemetryPersisted {
+        let (summaries, crash_reports) = (summaries.to_engine(), crash_reports.to_engine());
+        self.telemetry(move |engine| async move {
+            engine.set_telemetry_consent(summaries, crash_reports).await
+        })
+        .await
+        .map_or(TelemetryPersisted::Unavailable, |saved| saved.to_mirror())
+    }
+
+    /// What would be sent.
+    pub async fn telemetry_preview(&self) -> TelemetryPreview {
+        self.telemetry(|engine| async move { engine.telemetry_preview().await })
+            .await
+            .flatten()
+            .into()
+    }
+
+    /// Writes the exact facts on this device, as JSON, to a file the user chose. Throws `FfiError.Host` when the file
+    /// cannot be written, and when `telemetryPreview().isAvailable` is false.
+    pub async fn export_telemetry(&self, path: String) -> Result<(), FfiError> {
+        self.telemetry(|engine| async move { engine.export_telemetry(path.into()).await })
+            .await
+            .unwrap_or(Err(ExportError::Unavailable))
+            .map_err(|error| FfiError::Host {
+                detail: error.to_string(),
+            })
+    }
+
+    /// Deletes everything telemetry recorded, and the waiting reports.
+    pub async fn delete_telemetry(&self) -> TelemetryPersisted {
+        self.telemetry(|engine| async move { engine.delete_telemetry().await })
+            .await
+            .map_or(TelemetryPersisted::Unavailable, |saved| saved.to_mirror())
+    }
+
+    /// The device is online again, so that waiting reports go out at the next check. `send(.system(.networkReturned))` does
+    /// this too.
+    pub fn network_available(&self) {
+        self.session.engine.network_available();
+    }
+
+    /// The app is quitting as intended; without it, or `shutdown()`, the next launch counts an unexpected exit. It writes
+    /// to the disk before it returns.
+    pub fn note_clean_exit(&self) {
+        self.session.engine.note_clean_exit();
+    }
+
     /// Stops the engine. Idempotent. From outside an observer call it returns when no observer call is running (none
     /// starts after it returns) and the engine has stopped, so the data directory is free for a new engine; from inside
     /// an observer call it returns at once and the engine ends on its own.
     pub fn shutdown(&self) {
         self.session.shutdown();
+    }
+}
+
+impl Engine {
+    /// Runs telemetry work on the engine's own runtime, which has the thread for file work; `None` once it has ended.
+    async fn telemetry<T, F>(&self, work: impl FnOnce(Arc<CoreEngine>) -> F) -> Option<T>
+    where
+        T: Send + 'static,
+        F: Future<Output = T> + Send + 'static,
+    {
+        let work = work(self.session.engine.clone());
+        self.session.handle.spawn(work).await.ok()
     }
 }
 

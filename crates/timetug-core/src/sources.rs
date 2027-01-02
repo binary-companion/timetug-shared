@@ -59,6 +59,43 @@ impl SourceError {
     }
 }
 
+/// What kind of failure stopped a refresh, without the failure's text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceFailureKind {
+    /// The user must sign in again.
+    Auth,
+    /// The user has not granted access to the calendars.
+    Permission,
+    /// The server could not be reached.
+    Network,
+    /// The server asked to slow down.
+    RateLimited,
+    /// The server failed.
+    Server,
+    /// The answer could not be understood.
+    InvalidResponse,
+    /// Anything else.
+    Other,
+}
+
+impl SourceFailureKind {
+    /// The kind of `failure`.
+    pub fn of(failure: &Failure) -> SourceFailureKind {
+        let Failure::Source(error) = failure else {
+            return SourceFailureKind::Other;
+        };
+        match error {
+            LibrarySourceError::AuthExpired => SourceFailureKind::Auth,
+            LibrarySourceError::NeedsPermission => SourceFailureKind::Permission,
+            LibrarySourceError::Network(_) => SourceFailureKind::Network,
+            LibrarySourceError::RateLimited { .. } => SourceFailureKind::RateLimited,
+            LibrarySourceError::Server { .. } => SourceFailureKind::Server,
+            LibrarySourceError::InvalidResponse(_) => SourceFailureKind::InvalidResponse,
+            LibrarySourceError::NotFound => SourceFailureKind::Other,
+        }
+    }
+}
+
 /// A source notification retains its origin even when the connector cannot narrow the fetch to a calendar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourceChange {
