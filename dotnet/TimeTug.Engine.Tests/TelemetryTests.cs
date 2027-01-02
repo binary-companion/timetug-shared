@@ -131,16 +131,34 @@ public class TelemetryTests
     }
 
     [Fact]
-    public void OnlyTheFirstCrashIsWrittenAndNothingIsThrown()
+    public void ACauseThatWasNeverThrownHasTheStackOfItsWrapper()
+    {
+        using var directory = new TemporaryDirectory();
+        Exception wrapper;
+        try { throw new AggregateException(new InvalidOperationException("x")); }
+        catch (AggregateException exception) { wrapper = exception; }
+        Assert.True(CrashFile.Write(directory.Path, App, wrapper, Now));
+        var crash = JsonNode.Parse(File.ReadAllText(Assert.Single(Directory.GetFiles(directory.Path))))!["crash"]!;
+        Assert.Equal("System.InvalidOperationException", Json.String(crash["kind"]));
+        Assert.NotEmpty(crash["frames"]!.AsArray());
+    }
+
+    /// <summary>The only test that calls the public method: it writes once in a process.</summary>
+    [Fact]
+    public void OnlyTheFirstCrashIsWritten()
+    {
+        using var directory = new TemporaryDirectory();
+        Assert.True(CrashFile.Write(directory.Path, App, Thrown("x")));
+        Assert.False(CrashFile.Write(directory.Path, App, Thrown("x")));
+        Assert.Single(Directory.GetFiles(directory.Path));
+    }
+
+    [Fact]
+    public void AVersionThatIsNotValidWritesNothing()
     {
         using var directory = new TemporaryDirectory();
         Assert.False(CrashFile.Write(directory.Path, App with { Version = "not a version" }, Thrown("x"), Now));
-        var file = Path.Combine(directory.Path, "a-file");
-        File.WriteAllText(file, "x");
-        // The folder cannot be made below a file. It counts as the one try.
-        Assert.False(CrashFile.Write(Path.Combine(file, "below"), App, Thrown("x")));
-        Assert.False(CrashFile.Write(directory.Path, App, Thrown("x")));
-        Assert.Single(Directory.GetFiles(directory.Path));
+        Assert.Empty(Directory.GetFiles(directory.Path));
     }
 
     private static Exception Thrown(string message)

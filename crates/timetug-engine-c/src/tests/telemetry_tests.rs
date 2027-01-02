@@ -156,6 +156,40 @@ fn without_telemetry_the_commands_are_answered_as_unavailable() {
     assert!(!directory.join("telemetry").exists());
 }
 
+const CRASH_FOLDER: &str = "TT_TEST_CRASH_FOLDER";
+
+/// Runs itself in another process, which makes an engine and panics.
+#[test]
+fn a_panic_leaves_a_crash_file_for_the_next_engine() {
+    if let Some(directory) = std::env::var_os(CRASH_FOLDER) {
+        let directory = std::path::PathBuf::from(directory);
+        let _ = engine(&MessageCollector::new(), &directory, telemetry(&directory));
+        panic!("Lunch with Dana");
+    }
+    let directory = temporary_directory();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tests::telemetry_tests::a_panic_leaves_a_crash_file_for_the_next_engine",
+        ])
+        .env(CRASH_FOLDER, &directory)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+
+    let collector = MessageCollector::new();
+    let handle = engine(&collector, &directory, telemetry(&directory));
+    send(handle, r#"{"v":1,"type":"start"}"#);
+    command(handle, "preview", "telemetry.preview", json!({}));
+    let preview = answer(&collector, "preview");
+    let waiting = preview["payload"]["waiting"].as_array().unwrap();
+    assert_eq!(waiting.len(), 1);
+    let report = waiting[0].as_str().unwrap();
+    assert!(report.contains("rust_panic") && report.contains("telemetry_tests.rs"));
+    assert!(!report.contains("Dana"));
+    rust_host::destroy(handle);
+}
+
 #[test]
 fn an_unreadable_telemetry_member_refuses_the_configuration() {
     let directory = temporary_directory();

@@ -850,7 +850,7 @@ impl Engine {
             }
             inner.dedup_starting = false;
         }
-        self.open_telemetry().await;
+        self.open_telemetry();
         if let Some(adjudicator) = &self.adjudicator {
             // await point (Engine.swift:197): no lock is held.
             adjudicator.refresh_availability().await;

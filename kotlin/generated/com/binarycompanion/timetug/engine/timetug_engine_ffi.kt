@@ -1873,7 +1873,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_delete_telemetry() and 0xFFFF) != 51880) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_export_telemetry() and 0xFFFF) != 17696) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_export_telemetry() and 0xFFFF) != 17754) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_flush_runtime_provider_purge() and 0xFFFF) != 4323) {
@@ -1924,7 +1924,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_start() and 0xFFFF) != 47114) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_telemetry_preview() and 0xFFFF) != 43581) {
+    if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_telemetry_preview() and 0xFFFF) != 16129) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_timetug_engine_ffi_checksum_method_engine_test_remote_provider() and 0xFFFF) != 56833) {
@@ -4164,8 +4164,8 @@ public interface EngineInterface {
     suspend fun `deleteTelemetry`(): TelemetryPersisted
     
     /**
-     * Writes the exact facts on this device, as JSON, to a file the user chose. Throws `FfiError.Host` when telemetry is
-     * off or the file cannot be written.
+     * Writes the exact facts on this device, as JSON, to a file the user chose. Throws `FfiError.Host` when the file
+     * cannot be written, and when `telemetryPreview().isAvailable` is false.
      */
     suspend fun `exportTelemetry`(`path`: kotlin.String)
     
@@ -4269,7 +4269,7 @@ public interface EngineInterface {
     suspend fun `start`()
     
     /**
-     * What would be sent. Empty while telemetry is off.
+     * What would be sent.
      */
     suspend fun `telemetryPreview`(): TelemetryPreview
     
@@ -4532,8 +4532,8 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
-     * Writes the exact facts on this device, as JSON, to a file the user chose. Throws `FfiError.Host` when telemetry is
-     * off or the file cannot be written.
+     * Writes the exact facts on this device, as JSON, to a file the user chose. Throws `FfiError.Host` when the file
+     * cannot be written, and when `telemetryPreview().isAvailable` is false.
      */
     @Throws(FfiException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
@@ -4874,7 +4874,7 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
-     * What would be sent. Empty while telemetry is off.
+     * What would be sent.
      */
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `telemetryPreview`() : TelemetryPreview {
@@ -13963,6 +13963,12 @@ public object FfiConverterTypeTelemetryOptions: FfiConverterRustBuffer<Telemetry
  */
 data class TelemetryPreview (
     /**
+     * False when there is nothing to show because telemetry is off, the engine is not started, or another copy of the app
+     * uses the folder.
+     */
+    val `isAvailable`: kotlin.Boolean
+    , 
+    /**
      * The waiting reports, exactly as they will be sent.
      */
     val `waiting`: List<kotlin.String>
@@ -13987,17 +13993,20 @@ data class TelemetryPreview (
 public object FfiConverterTypeTelemetryPreview: FfiConverterRustBuffer<TelemetryPreview> {
     override fun read(buf: ByteBuffer): TelemetryPreview {
         return TelemetryPreview(
+            FfiConverterBoolean.read(buf),
             FfiConverterSequenceString.read(buf),
             FfiConverterString.read(buf),
         )
     }
 
     override fun allocationSize(value: TelemetryPreview) = (
+            FfiConverterBoolean.allocationSize(value.`isAvailable`) +
             FfiConverterSequenceString.allocationSize(value.`waiting`) +
             FfiConverterString.allocationSize(value.`currentWeekSoFar`)
     )
 
     override fun write(value: TelemetryPreview, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`isAvailable`, buf)
             FfiConverterSequenceString.write(value.`waiting`, buf)
             FfiConverterString.write(value.`currentWeekSoFar`, buf)
     }
@@ -18416,7 +18425,7 @@ enum class TelemetryPersisted {
      */
     PENDING,
     /**
-     * Telemetry is off, not open yet, already stopped, or in use by another copy of the app.
+     * Telemetry is off, the engine is not started or already stopped, or another copy of the app uses the folder.
      */
     UNAVAILABLE;
 

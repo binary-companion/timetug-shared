@@ -130,9 +130,9 @@ impl Engine {
 
     // MARK: - Schedule
 
-    pub(super) async fn open_telemetry(&self) {
+    pub(super) fn open_telemetry(&self) {
         if let Some(telemetry) = &self.telemetry {
-            telemetry.open(self.host.clock.now()).await;
+            telemetry.open(self.host.clock.now());
         }
     }
 
@@ -149,10 +149,18 @@ impl Engine {
         let weak = self.weak.clone();
         let mut deadline = add_seconds(clock.now(), Engine::FIRST_TELEMETRY_CHECK);
         inner.telemetry_task = Some(TaskSlot::spawn(async move {
+            let mut is_first = true;
             while !is_task_cancelled() {
-                if sleep_until_cancellable(&clock, deadline).await.is_err() {
-                    return;
-                }
+                let woke = tokio::select! {
+                    slept = sleep_until_cancellable(&clock, deadline) => {
+                        if slept.is_err() {
+                            return;
+                        }
+                        true
+                    }
+                    () = telemetry.network_is_back(), if !is_first => false,
+                };
+                is_first = false;
                 if let Some(engine) = weak.upgrade() {
                     engine.record_setup();
                 }
@@ -161,7 +169,9 @@ impl Engine {
                     .check(clock.now(), current_token().unwrap_or_default())
                     .await;
                 deadline = add_seconds(clock.now(), Engine::TELEMETRY_CHECK);
-                activity.wake_handled();
+                if woke {
+                    activity.wake_handled();
+                }
             }
         }));
     }
@@ -197,8 +207,8 @@ impl Engine {
         key.is_some()
     }
 
-    /// Waits until a starting engine has opened the telemetry folder. Before that the calls below have nothing to work
-    /// on. Returns at once without telemetry, and never returns if the engine is not started.
+    /// Waits until the engine has been started and the telemetry folder is open, or cannot be used. Returns at once
+    /// without telemetry.
     pub async fn telemetry_opened(&self) {
         if let Some(telemetry) = &self.telemetry {
             telemetry.opened().await;
@@ -218,9 +228,10 @@ impl Engine {
         }
     }
 
-    /// What would be sent; `None` while telemetry is off or not open.
+    /// What would be sent; `None` before the engine starts, and when telemetry is off or its folder cannot be used.
     pub async fn telemetry_preview(&self) -> Option<Preview> {
         let telemetry = self.telemetry.clone()?;
+        telemetry.with_store(|_| ()).await?; // open, so that the setup is recorded
         self.record_setup();
         let now = crate::telemetry::unix_millis(self.host.clock.now());
         telemetry.with_store(move |store| store.preview(now)).await
@@ -246,10 +257,10 @@ impl Engine {
             .unwrap_or(Persisted::Unavailable)
     }
 
-    /// The device is online again: reports that reached no server are sent at the next check.
+    /// The device is online again: reports that reached no server are sent now, or at the first check.
     pub fn network_available(&self) {
         if let Some(telemetry) = &self.telemetry {
-            telemetry.network_returned(self.host.clock.now());
+            telemetry.network_returned();
         }
     }
 

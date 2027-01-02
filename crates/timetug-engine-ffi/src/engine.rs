@@ -901,7 +901,7 @@ impl Engine {
         .map_or(TelemetryPersisted::Unavailable, |saved| saved.to_mirror())
     }
 
-    /// What would be sent. Empty while telemetry is off.
+    /// What would be sent.
     pub async fn telemetry_preview(&self) -> TelemetryPreview {
         self.telemetry(|engine| async move { engine.telemetry_preview().await })
             .await
@@ -909,8 +909,8 @@ impl Engine {
             .into()
     }
 
-    /// Writes the exact facts on this device, as JSON, to a file the user chose. Throws `FfiError.Host` when telemetry is
-    /// off or the file cannot be written.
+    /// Writes the exact facts on this device, as JSON, to a file the user chose. Throws `FfiError.Host` when the file
+    /// cannot be written, and when `telemetryPreview().isAvailable` is false.
     pub async fn export_telemetry(&self, path: String) -> Result<(), FfiError> {
         self.telemetry(|engine| async move { engine.export_telemetry(path.into()).await })
             .await

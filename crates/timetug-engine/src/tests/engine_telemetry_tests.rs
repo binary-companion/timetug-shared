@@ -61,6 +61,7 @@ impl Setup {
         })
         .await;
         h.engine.send(EngineCommand::Start).await;
+        h.engine.telemetry_opened().await;
         h.settle().await;
         h
     }
@@ -504,9 +505,9 @@ async fn a_report_that_reached_no_server_is_sent_when_the_network_returns() {
         } else {
             h.engine.network_available();
         }
-        h.clock.advance(900.0).await;
-        h.settle().await;
-        assert_eq!(setup.transport.posts().len(), 4, "{by_event}");
+        // At once: the next check is minutes away.
+        h.wait_until("the report", || setup.transport.posts().len() == 4)
+            .await;
     }
 }
 
@@ -584,4 +585,88 @@ async fn the_user_can_export_and_delete() {
     std::fs::remove_file(&file).unwrap();
     assert_eq!(h.engine.delete_telemetry().await, Persisted::Durable);
     assert!(!setup.folder.all_text().contains("ui_menu_opened"));
+}
+
+/// A file that hangs when it is opened, as on a server that went away. Opening it for reading lets the writer go on.
+#[cfg(unix)]
+fn hanging_file(path: &Path) {
+    let made = std::process::Command::new("mkfifo").arg(path).status();
+    assert!(made.unwrap().success());
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_hanging_export_does_not_stop_the_engine() {
+    let setup = Setup::new();
+    let h = setup.start_with(600.0).await;
+    let file = setup.folder.path().join("export");
+    hanging_file(&file);
+    let (engine, path) = (h.engine.clone(), file.clone());
+    let export = tokio::spawn(async move { engine.export_telemetry(path).await });
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    // Were these to wait, the test would hang: only what follows lets the export go on.
+    h.engine
+        .send(EngineCommand::System(SystemEvent::NetworkReturned))
+        .await;
+    h.engine.network_available();
+    h.engine.record_ui_action("ui_menu_opened");
+    let lead_time = h.engine.current_state().settings.takeover.lead_time;
+    h.clock.advance(600.0 - lead_time).await;
+    h.settle().await;
+    assert_eq!(h.takeover_due_ids(), ["e1"]);
+    let text = tokio::task::spawn_blocking(move || std::fs::read_to_string(file).unwrap())
+        .await
+        .unwrap();
+    assert!(text.contains("days_since_1970"));
+    export.await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn the_latest_answer_wins() {
+    let setup = Setup::new();
+    let h = setup.start(HarnessOptions::default()).await;
+    for _ in 0..300 {
+        h.clock.advance_now(DAY); // a day stays out of the summary once it had a fact under `Denied`
+        let answer = |consent| {
+            let engine = h.engine.clone();
+            tokio::spawn(async move { engine.set_telemetry_consent(consent, consent).await })
+        };
+        let (first, second) = (answer(Consent::Granted), answer(Consent::Denied));
+        let _ = first.await.unwrap();
+        assert_eq!(second.await.unwrap(), Persisted::Durable);
+        // Facts that were recorded under `Denied` are never summarised, which tells the store's answer.
+        h.engine.record_ui_action("ui_menu_opened");
+        let shown = fact(&h, "flags", "ui_menu_opened", None).await;
+        assert_eq!(shown, "");
+    }
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn what_happens_while_the_folder_opens_is_recorded() {
+    let setup = Setup::new();
+    let h = EngineHarness::with(HarnessOptions {
+        telemetry: Some(setup.host()),
+        ..HarnessOptions::default()
+    })
+    .await;
+    h.engine.send(EngineCommand::Start).await;
+    h.engine.record_ui_action("ui_menu_opened");
+    let week = h.engine.telemetry_preview().await.unwrap();
+    assert!(week.current_week_so_far.contains("ui_menu_opened"));
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_second_engine_leaves_the_folder_of_the_first_alone() {
+    let setup = Setup::new();
+    let _first = setup.start(HarnessOptions::default()).await;
+    let being_written = setup
+        .directory()
+        .join("crash-0123456789abcdef0123456789abcdef.json.tmp");
+    std::fs::write(&being_written, "{").unwrap();
+    let second = setup.start(HarnessOptions::default()).await;
+    assert!(second.engine.telemetry_preview().await.is_none());
+    assert!(being_written.exists());
 }

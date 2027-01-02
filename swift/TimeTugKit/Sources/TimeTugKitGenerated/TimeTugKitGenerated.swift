@@ -1794,8 +1794,8 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func deleteTelemetry() async  -> TelemetryPersisted
     
     /**
-     * Writes the exact facts on this device, as JSON, to a file the user chose. Throws `FfiError.Host` when telemetry is
-     * off or the file cannot be written.
+     * Writes the exact facts on this device, as JSON, to a file the user chose. Throws `FfiError.Host` when the file
+     * cannot be written, and when `telemetryPreview().isAvailable` is false.
      */
     func exportTelemetry(path: String) async throws 
     
@@ -1899,7 +1899,7 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func start() async 
     
     /**
-     * What would be sent. Empty while telemetry is off.
+     * What would be sent.
      */
     func telemetryPreview() async  -> TelemetryPreview
     
@@ -2129,8 +2129,8 @@ open func deleteTelemetry()async  -> TelemetryPersisted  {
 }
     
     /**
-     * Writes the exact facts on this device, as JSON, to a file the user chose. Throws `FfiError.Host` when telemetry is
-     * off or the file cannot be written.
+     * Writes the exact facts on this device, as JSON, to a file the user chose. Throws `FfiError.Host` when the file
+     * cannot be written, and when `telemetryPreview().isAvailable` is false.
      */
 open func exportTelemetry(path: String)async throws   {
     return
@@ -2389,7 +2389,7 @@ open func start()async   {
 }
     
     /**
-     * What would be sent. Empty while telemetry is off.
+     * What would be sent.
      */
 open func telemetryPreview()async  -> TelemetryPreview  {
     return
@@ -11042,6 +11042,11 @@ public func FfiConverterTypeTelemetryOptions_lift(_ buf: RustBuffer) throws -> T
  */
 public struct TelemetryPreview: Equatable, Hashable {
     /**
+     * False when there is nothing to show because telemetry is off, the engine is not started, or another copy of the app
+     * uses the folder.
+     */
+    public var isAvailable: Bool
+    /**
      * The waiting reports, exactly as they will be sent.
      */
     public var waiting: [String]
@@ -11054,11 +11059,16 @@ public struct TelemetryPreview: Equatable, Hashable {
     // declare one manually.
     public init(
         /**
+         * False when there is nothing to show because telemetry is off, the engine is not started, or another copy of the app
+         * uses the folder.
+         */isAvailable: Bool, 
+        /**
          * The waiting reports, exactly as they will be sent.
          */waiting: [String], 
         /**
          * The summary of the current week so far. `{}` when nothing was recorded.
          */currentWeekSoFar: String) {
+        self.isAvailable = isAvailable
         self.waiting = waiting
         self.currentWeekSoFar = currentWeekSoFar
     }
@@ -11079,12 +11089,14 @@ public struct FfiConverterTypeTelemetryPreview: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TelemetryPreview {
         return
             try TelemetryPreview(
+                isAvailable: FfiConverterBool.read(from: &buf), 
                 waiting: FfiConverterSequenceString.read(from: &buf), 
                 currentWeekSoFar: FfiConverterString.read(from: &buf)
         )
     }
 
     public static func write(_ value: TelemetryPreview, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.isAvailable, into: &buf)
         FfiConverterSequenceString.write(value.waiting, into: &buf)
         FfiConverterString.write(value.currentWeekSoFar, into: &buf)
     }
@@ -16263,7 +16275,7 @@ public enum TelemetryPersisted: Equatable, Hashable {
      */
     case pending
     /**
-     * Telemetry is off, not open yet, already stopped, or in use by another copy of the app.
+     * Telemetry is off, the engine is not started or already stopped, or another copy of the app uses the folder.
      */
     case unavailable
 
@@ -19396,7 +19408,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_timetug_engine_ffi_checksum_method_engine_delete_telemetry() != 51880) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_timetug_engine_ffi_checksum_method_engine_export_telemetry() != 17696) {
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_export_telemetry() != 17754) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_timetug_engine_ffi_checksum_method_engine_flush_runtime_provider_purge() != 4323) {
@@ -19447,7 +19459,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_timetug_engine_ffi_checksum_method_engine_start() != 47114) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_timetug_engine_ffi_checksum_method_engine_telemetry_preview() != 43581) {
+    if (uniffi_timetug_engine_ffi_checksum_method_engine_telemetry_preview() != 16129) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_timetug_engine_ffi_checksum_method_engine_test_remote_provider() != 56833) {

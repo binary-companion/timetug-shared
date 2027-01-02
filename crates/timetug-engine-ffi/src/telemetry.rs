@@ -97,7 +97,7 @@ pub enum TelemetryPersisted {
     Durable,
     /// The disk refused some of it. The engine tries again. Tell the user.
     Pending,
-    /// Telemetry is off, not open yet, already stopped, or in use by another copy of the app.
+    /// Telemetry is off, the engine is not started or already stopped, or another copy of the app uses the folder.
     Unavailable,
 }
 
@@ -115,6 +115,9 @@ impl ToMirror for engine::Persisted {
 /// What would be sent, as JSON texts to show to the user.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct TelemetryPreview {
+    /// False when there is nothing to show because telemetry is off, the engine is not started, or another copy of the app
+    /// uses the folder.
+    pub is_available: bool,
     /// The waiting reports, exactly as they will be sent.
     pub waiting: Vec<String>,
     /// The summary of the current week so far. `{}` when nothing was recorded.
@@ -125,10 +128,12 @@ impl From<Option<engine::Preview>> for TelemetryPreview {
     fn from(preview: Option<engine::Preview>) -> TelemetryPreview {
         match preview {
             Some(preview) => TelemetryPreview {
+                is_available: true,
                 waiting: preview.waiting,
                 current_week_so_far: preview.current_week_so_far,
             },
             None => TelemetryPreview {
+                is_available: false,
                 waiting: Vec::new(),
                 current_week_so_far: "{}".to_string(),
             },

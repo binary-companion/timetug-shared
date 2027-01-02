@@ -13,7 +13,7 @@
 - Everything is additive; no `semver:major`.
 - No title, calendar name, address, account ID or error text reaches telemetry. Only catalogue keys and numbers do.
 - The engine reads time from `EngineClock` only, and has no HTTP client: the host's adapter sends.
-- The engine lock is never held during file work. File work runs in `spawn_blocking`; opening the folder is the exception, and happens in the constructor, where the settings are read too.
+- The engine lock is never held during file work. File work runs in `spawn_blocking`, and the engine thread never waits for it: a folder or an export that hangs must not stop a takeover. `start` begins to open the folder and goes on.
 - Until an address is compiled in, nothing can be sent.
 - A release depends on `telemetry-connectors` by tag. Before its first release, a `rev` is used, and this work is not merged.
 

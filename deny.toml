@@ -192,7 +192,7 @@ allow = [
 ]
 
 [sources]
-# Only the three connector repositories, pinned by tag and locked to a commit.
+# Only the three connector repositories, pinned by tag or revision and locked to a commit.
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-git = ["https://github.com/binary-companion/calendar-connectors", "https://github.com/binary-companion/inference-connectors", "https://github.com/binary-companion/telemetry-connectors"]

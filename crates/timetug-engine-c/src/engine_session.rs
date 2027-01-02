@@ -481,7 +481,7 @@ fn test_outcome(result: Result<RemoteTestOutcome, RuntimeProviderError>) -> &'st
     }
 }
 
-async fn run_telemetry(engine: &Engine, command: TelemetryCommand) -> Option<Envelope> {
+async fn run_telemetry(engine: &Arc<Engine>, command: TelemetryCommand) -> Option<Envelope> {
     let result = match command {
         TelemetryCommand::Consent {
             summaries,
@@ -493,7 +493,8 @@ async fn run_telemetry(engine: &Engine, command: TelemetryCommand) -> Option<Env
         TelemetryCommand::Export { path } => engine.export_telemetry(path.into()).await.into(),
         TelemetryCommand::Delete => engine.delete_telemetry().await.into(),
         TelemetryCommand::CleanExit => {
-            engine.note_clean_exit();
+            let engine = engine.clone();
+            let _ = tokio::task::spawn_blocking(move || engine.note_clean_exit()).await; // it writes to the disk
             WireTelemetryResult::default()
         }
         TelemetryCommand::Preview => {

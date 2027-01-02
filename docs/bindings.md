@@ -147,7 +147,7 @@ is recorded and sent, are in [`api.md`](api.md#telemetry). Options that are not 
 and never stop the engine. Call the function `installCrashHook(directory:appVersion:osVersion:channel:)` once at launch,
 before the first engine, with the same folder. On `Engine`: `recordUiAction(key:)`,
 `setTelemetryConsent(summaries:crashReports:)`, `telemetryPreview()`, `exportTelemetry(path:)`, `deleteTelemetry()`,
-`networkAvailable()` and `noteCleanExit()`. Until `start()` has opened the folder they answer `unavailable`.
+`networkAvailable()` and `noteCleanExit()`. Before `start()` they have no effect, or answer `unavailable`.
 
 ## The `Engine` object
 

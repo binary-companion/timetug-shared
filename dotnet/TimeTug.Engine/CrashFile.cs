@@ -36,6 +36,7 @@ public static class CrashFile
     /// <param name="directory">The telemetry folder: <see cref="TelemetryOptions.Directory"/>.</param>
     /// <param name="app">The running build.</param>
     /// <param name="exception">The exception nobody handled.</param>
+    /// <remarks>In an app compiled ahead of time (Native AOT) the methods may be missing: the type is always there.</remarks>
     /// <returns>True when this call wrote the file.</returns>
     public static bool Write(string directory, CrashAppInfo app, Exception exception)
     {
@@ -53,8 +54,11 @@ public static class CrashFile
     internal static bool Write(string directory, CrashAppInfo app, Exception exception, DateTimeOffset now)
     {
         if (string.IsNullOrWhiteSpace(directory)) return false;
-        exception = Cause(exception);
-        var content = Content(app, now, TypeName(exception.GetType()), exception.HResult, Frames(exception));
+        var cause = Cause(exception);
+        var frames = Frames(cause);
+        // A cause that was handed over without being thrown has no stack of its own.
+        for (var outer = exception; frames.Count == 0 && outer != cause; outer = outer.InnerException!) frames = Frames(outer);
+        var content = Content(app, now, TypeName(cause.GetType()), cause.HResult, frames);
         if (content is null) return false;
         Directory.CreateDirectory(directory);
         var name = $"crash-{Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant()}.json";

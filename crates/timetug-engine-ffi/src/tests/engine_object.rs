@@ -1287,7 +1287,7 @@ fn telemetry_can_be_shown_exported_and_deleted() {
     assert!(!engine.record_ui_action("Lunch with Dana".into()));
     let preview = block_on(engine.telemetry_preview());
     assert!(preview.current_week_so_far.contains("ui_menu_opened"));
-    assert!(preview.waiting.is_empty());
+    assert!(preview.is_available && preview.waiting.is_empty());
 
     let file = dir.0.join("export.json");
     block_on(engine.export_telemetry(file.to_string_lossy().into_owned())).unwrap();
@@ -1321,6 +1321,7 @@ fn telemetry_is_harmless_when_it_is_off_or_the_engine_has_stopped() {
         engine.network_available();
         engine.note_clean_exit();
         let preview = block_on(engine.telemetry_preview());
+        assert!(!preview.is_available);
         assert_eq!(preview.current_week_so_far, "{}");
         assert!(block_on(engine.export_telemetry("export.json".into())).is_err());
         assert_eq!(
