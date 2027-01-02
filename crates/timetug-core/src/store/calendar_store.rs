@@ -33,7 +33,7 @@ use crate::dedup::resolver::DuplicateResolver;
 use crate::model::calendar_info::CalendarInfo;
 use crate::model::event::TimeTugCalendarEvent;
 use crate::model::merge_types::MergedMember;
-use crate::sources::{CalendarSource, SourceError, SourceStatus};
+use crate::sources::{CalendarSource, SourceError, SourceFailureKind, SourceStatus};
 use crate::store::join_all::{BoxFuture, Completions};
 use crate::widget::snapshot::WidgetSnapshot;
 
@@ -48,6 +48,9 @@ pub struct CalendarSnapshot {
     pub calendars: Vec<CalendarInfo>,
     /// Keyed by `CalendarSource.id`.
     pub statuses: BTreeMap<String, SourceStatus>,
+    /// Keyed by `CalendarSource.id`: what kind of failure the last refresh of a source ended with. A source that
+    /// refreshed has no entry.
+    pub failure_kinds: BTreeMap<String, SourceFailureKind>,
     /// `CalendarSource.id` -> `displayName`, for front ends that show source problems.
     pub source_names: BTreeMap<String, String>,
     /// When the sources were last read (`Timestamp::MIN` before the first refresh).
@@ -75,6 +78,7 @@ impl CalendarSnapshot {
             widget_events: Vec::new(),
             calendars,
             statuses,
+            failure_kinds: BTreeMap::new(),
             source_names,
             fetched_at,
             revision: 0,
@@ -200,6 +204,7 @@ struct State {
     last_events: BTreeMap<String, Vec<TimeTugCalendarEvent>>,
     last_calendars: BTreeMap<String, Vec<CalendarInfo>>,
     statuses: BTreeMap<String, SourceStatus>,
+    failure_kinds: BTreeMap<String, SourceFailureKind>,
     last_notices: BTreeMap<String, Vec<SourceNotice>>,
     adjudicator: Option<Arc<dyn DuplicateAdjudicator>>,
     inference_enabled: bool,
@@ -387,6 +392,12 @@ impl State {
             source_names,
             now,
         );
+        snapshot.failure_kinds = self
+            .failure_kinds
+            .iter()
+            .filter(|(key, _)| ids.contains(key))
+            .map(|(key, kind)| (key.clone(), *kind))
+            .collect();
         snapshot.candidates = resolution.candidates;
         snapshot.revision = self.publication_revision;
         snapshot.widget_events = widget_resolution.events;
@@ -453,6 +464,7 @@ impl CalendarStore {
                 last_events: BTreeMap::new(),
                 last_calendars: BTreeMap::new(),
                 statuses: BTreeMap::new(),
+                failure_kinds: BTreeMap::new(),
                 last_notices: BTreeMap::new(),
                 adjudicator,
                 inference_enabled: false,
@@ -487,6 +499,7 @@ impl CalendarStore {
         state.last_events.retain(|key, _| keep.contains(key));
         state.last_calendars.retain(|key, _| keep.contains(key));
         state.statuses.retain(|key, _| keep.contains(key));
+        state.failure_kinds.retain(|key, _| keep.contains(key));
         state
             .source_request_revisions
             .retain(|key, _| keep.contains(key));
@@ -628,6 +641,7 @@ impl CalendarStore {
                         state.last_calendars.insert(source_id.clone(), calendars);
                         state.last_events.insert(source_id.clone(), events);
                         state.last_notices.insert(source_id.clone(), notices);
+                        state.failure_kinds.remove(&source_id);
                         state.statuses.insert(source_id, SourceStatus::Ok);
                     }
                     Err(failure) => {
@@ -637,6 +651,9 @@ impl CalendarStore {
                             Some(SourceError::AuthExpired) => SourceStatus::AuthExpired,
                             None => SourceStatus::Failing(failure.to_string()),
                         };
+                        state
+                            .failure_kinds
+                            .insert(source_id.clone(), SourceFailureKind::of(&failure));
                         state.statuses.insert(source_id, status);
                     }
                 }
