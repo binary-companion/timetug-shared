@@ -1,10 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use calendar_core::Timestamp;
 use calendar_core::model::{Attendee, CalendarEvent, ConferenceInfo, ResponseStatus, UidScope};
 use calendar_core::time::Zone;
 use calendar_core::url_string::UrlString;
 
+use crate::dedup::rules::DuplicateRules;
 use crate::model::calendar_info::CalendarInfo;
 use crate::model::merge_types::{MergeProvenance, MergedMember};
 use crate::model::takeover_settings::TakeoverSettings;
@@ -233,13 +234,58 @@ impl TimeTugCalendarEvent {
         keys
     }
 
-    /// True for the same occurrence or when any merged copy's content matches (an armed timer's
-    /// event may since have been merged into another, or split back out).
+    /// True for the same occurrence or when any merged copy's content matches. This is content-based duplicate
+    /// matching, including bare copies; alert scheduling and the ledger use alert identities instead so distinct
+    /// detailed appointments with the same title and time keep separate alert state.
     pub fn is_same_meeting(&self, other: &TimeTugCalendarEvent) -> bool {
         self.id() == other.id()
             || !self
                 .all_content_keys()
                 .is_disjoint(&other.all_content_keys())
+    }
+
+    /// Alert identities of this event and every merged copy: each content key maps to the calendar scopes that
+    /// own it. A copy with details (location, attendees, conference or notes) is scoped by its calendar key, so
+    /// two detailed appointments with the same title and time on different calendars keep separate alert state.
+    /// A bare copy keeps the empty legacy scope, matching the old content-key behavior.
+    pub(crate) fn alert_identities(&self) -> BTreeMap<String, BTreeSet<String>> {
+        let scope = |details: &str, calendar_key: &str| {
+            if details == "bare" {
+                String::new()
+            } else {
+                calendar_key.to_string()
+            }
+        };
+        let mut identities = BTreeMap::new();
+        identities
+            .entry(self.content_key())
+            .or_insert_with(BTreeSet::new)
+            .insert(scope(
+                &DuplicateRules::detail_summary(self),
+                &self.calendar_key(),
+            ));
+        for member in &self.merged_members {
+            identities
+                .entry(member.content_key.clone())
+                .or_insert_with(BTreeSet::new)
+                .insert(scope(&member.details, &member.calendar_key));
+        }
+        identities
+    }
+
+    /// True when the events share an alert identity (same occurrence, or copies whose content and calendar scope
+    /// overlap). Distinct detailed appointments with the same title and time do not match.
+    pub(crate) fn is_same_alert(&self, other: &TimeTugCalendarEvent) -> bool {
+        if self.id() == other.id() {
+            return true;
+        }
+        let mine = self.alert_identities();
+        let theirs = other.alert_identities();
+        mine.iter().any(|(content_key, scopes)| {
+            theirs
+                .get(content_key)
+                .is_some_and(|other_scopes| !scopes.is_disjoint(other_scopes))
+        })
     }
 }
 

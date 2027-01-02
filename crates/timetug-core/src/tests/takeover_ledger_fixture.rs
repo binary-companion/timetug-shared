@@ -5,8 +5,7 @@
 use calendar_core::json::swift_reference_date;
 use serde_json::Value;
 
-use super::support::EventSpec;
-use super::support::make_event_with;
+use super::support::{EventSpec, make_event_with, recorded_at};
 use crate::takeover::ledger::{Entry, TakeoverLedger};
 
 const FIXTURE: &str = include_str!("../../../../fixtures/engine/takeover-ledger.json");
@@ -74,6 +73,41 @@ fn dates_are_written_as_reference_date_numbers_without_a_fraction() {
     assert!(saved.contains("\"until\":821692500"), "{saved}");
     assert!(saved.contains("\"fired\":{}"), "{saved}");
     assert!(!saved.contains("821692200.0"), "{saved}");
+}
+
+#[test]
+fn malformed_alert_states_are_dropped_and_wrong_shapes_are_ignored() {
+    let event = |calendar_id: &str, location: &str| {
+        make_event_with(EventSpec {
+            id: format!("practice-{calendar_id}"),
+            title: "Practice".to_string(),
+            calendar_id: calendar_id.to_string(),
+            location: Some(location.to_string()),
+            ..EventSpec::default()
+        })
+    };
+    let a = event("c1", "North Park");
+    let b = event("c2", "South Field");
+    let mut ledger = TakeoverLedger::new();
+    ledger.mark_fired(&a, recorded_at());
+    let mut json = serde_json::to_value(&ledger).unwrap();
+    // Keep only the legacy content-key record so loaded state must come from the valid alert entry.
+    let content_key = a.content_key();
+    let legacy_record = json["records"][&content_key].clone();
+    let mut records = serde_json::Map::new();
+    records.insert(content_key.clone(), legacy_record);
+    json["records"] = Value::Object(records);
+    json["alerts"][&content_key]["bad"] =
+        serde_json::json!({"entry": {}, "end": 10, "recordedAt": 5});
+    json["alerts"]["broken"] = serde_json::json!("not an object");
+    let loaded: TakeoverLedger = serde_json::from_value(json).unwrap();
+    assert_eq!(loaded.key_count(), 1);
+    assert!(loaded.has_fired(&a));
+    // The content key has alert states, so the legacy record does not leak to another calendar.
+    assert!(!loaded.has_fired(&b));
+    // A wrong-shaped optional alerts field is ignored, not a decoding error.
+    let loaded: TakeoverLedger = serde_json::from_str(r#"{"records":{},"alerts":[]}"#).unwrap();
+    assert_eq!(loaded, TakeoverLedger::new());
 }
 
 #[test]

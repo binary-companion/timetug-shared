@@ -170,6 +170,8 @@ pub(crate) struct EngineInner {
     fire_generation: u64,
     /// The takeover emitted and not yet closed (the plan's `pendingTakeoverEventID`); commands name it by `id`.
     outstanding_takeover: Option<TimeTugCalendarEvent>,
+    /// Every current copy that `fire` marked fired for the outstanding takeover; `snooze` updates all of them.
+    outstanding_alert_copies: Vec<TimeTugCalendarEvent>,
     /// True while the outstanding takeover is the test tug's sample.
     outstanding_is_test: bool,
 
@@ -668,6 +670,7 @@ impl Engine {
             fire_task: None,
             fire_generation: 0,
             outstanding_takeover: None,
+            outstanding_alert_copies: Vec::new(),
             outstanding_is_test: false,
             started: false,
             periodic_task: None,

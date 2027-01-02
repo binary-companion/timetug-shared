@@ -77,19 +77,3 @@ pub(super) fn ev_with_link(url: &str) -> TimeTugCalendarEvent {
         ..EventSpec::default()
     })
 }
-
-/// Swift's `MergedMember(event)` (an extension in `DuplicateRules.swift`, which is ported by Task 3): the member's
-/// details are `DuplicateRules.detailSummary(event)`, which is "bare" for the events of the takeover tests (no
-/// location, notes, link or attendees). The takeover rules read only `content_key`, so the details are inert here.
-pub(super) fn merged_member(
-    event: &TimeTugCalendarEvent,
-) -> crate::model::merge_types::MergedMember {
-    crate::model::merge_types::MergedMember::new(
-        event.title(),
-        event.calendar_key(),
-        event.content_key(),
-        "bare",
-        event.start(),
-        event.end(),
-    )
-}

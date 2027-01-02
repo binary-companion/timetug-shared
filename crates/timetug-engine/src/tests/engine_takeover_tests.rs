@@ -1,8 +1,11 @@
 //! Port of `EngineTakeoverTests.swift`: takeover scheduling, the fire guard, snooze, join, dismiss and the test tug.
 //! `ManualClock` drives every timer.
 
+use std::collections::BTreeMap;
+
 use calendar_core::model::{
-    ConferenceInfo, ConferenceOrigin, ConferenceProvider, Participation, ResponseStatus,
+    CalendarEvent, ConferenceInfo, ConferenceOrigin, ConferenceProvider, Participation,
+    ResponseStatus,
 };
 use calendar_core::time::add_seconds;
 use calendar_core::url_string::UrlString;
@@ -10,7 +13,7 @@ use timetug_core::takeover::ledger::TakeoverLedger;
 use timetug_core::takeover::request::TakeoverRequest;
 use timetug_core::{SourceStatus, TimeTugCalendarEvent};
 
-use super::support::engine_harness::{EngineHarness, sample, sample_for};
+use super::support::engine_harness::{EngineHarness, HarnessOptions, sample, sample_for};
 use crate::clock::EngineClock;
 use crate::command::EngineCommand;
 use crate::diagnostic::ignore_diagnostics;
@@ -138,6 +141,41 @@ async fn fire_at_lead_time_emits_once_and_persists_the_ledger() {
             .any(|m| m.contains("lead time"))
     );
     expect_no_titles_in_diagnostics(&h);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn distinct_same_title_time_events_both_fire() {
+    let start = add_seconds(EngineHarness::epoch(), 600.0);
+    let practice = |id: &str, location: &str| {
+        let mut event =
+            CalendarEvent::new(id, "cal", "Practice", start, add_seconds(start, 1800.0));
+        event.location = Some(location.to_string());
+        event
+    };
+    let h = EngineHarness::with(HarnessOptions {
+        accounts: BTreeMap::from([
+            ("c1".to_string(), vec![practice("a", "North Park")]),
+            ("c2".to_string(), vec![practice("b", "South Field")]),
+        ]),
+        ..HarnessOptions::default()
+    })
+    .await;
+    started(&h).await;
+    assert_eq!(h.engine.current_state().events.len(), 2);
+
+    h.clock.advance(540.0).await;
+    h.wait_until("the first takeover", || h.takeover_due_ids().len() == 1)
+        .await;
+    let first_id = requests(&h)[0].event.id();
+    h.engine
+        .send(EngineCommand::Dismiss { event_id: first_id })
+        .await;
+    h.wait_until("the second takeover", || h.takeover_due_ids().len() == 2)
+        .await;
+    h.settle().await;
+    let mut due = h.takeover_due_ids();
+    due.sort();
+    assert_eq!(due, ids(&["a", "b"]));
 }
 
 // MARK: 2. Re-check before firing
@@ -417,6 +455,85 @@ async fn snooze_rearms_and_fires_again_when_it_expires() {
             .iter()
             .any(|m| m.contains("snooze expired"))
     );
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn snooze_refires_the_surviving_copy_after_the_displayed_copy_disappears() {
+    let start = add_seconds(EngineHarness::epoch(), 600.0);
+    let practice =
+        |id: &str| CalendarEvent::new(id, "cal", "Practice", start, add_seconds(start, 1800.0));
+    let h = EngineHarness::with(HarnessOptions {
+        accounts: BTreeMap::from([
+            ("c1".to_string(), vec![practice("a")]),
+            ("c2".to_string(), vec![practice("b")]),
+        ]),
+        ..HarnessOptions::default()
+    })
+    .await;
+    started(&h).await;
+    let merged = h.wait_for_state(|s| s.events.len() == 1).await;
+    let merged = merged.events[0].clone();
+    assert_eq!(merged.merged_members.len(), 2);
+    h.engine
+        .send(EngineCommand::Separate {
+            event: merged.clone(),
+            members: vec![merged.merged_members[0].clone()],
+        })
+        .await;
+    h.wait_for_state(|s| s.events.len() == 2).await;
+    h.settle().await;
+
+    h.clock.advance(540.0).await;
+    h.wait_until("the takeover", || h.takeover_due_ids().len() == 1)
+        .await;
+    let displayed = requests(&h)[0].event.clone();
+    if displayed.source_id == "fake-c1" {
+        h.c1().set_events(Vec::new());
+    } else {
+        h.source("c2").set_events(Vec::new());
+    }
+    h.engine.send(EngineCommand::Refresh).await;
+    let state = h
+        .wait_for_state(|s| s.events.len() == 1 && s.events[0].source_id != displayed.source_id)
+        .await;
+    h.settle().await;
+    let survivor = state.events[0].clone();
+    assert_ne!(displayed.id(), survivor.id());
+
+    h.engine
+        .send(EngineCommand::Snooze {
+            event_id: displayed.id(),
+            seconds: 300.0,
+        })
+        .await;
+    let state = h.wait_for_state(|s| s.next_takeover.is_some()).await;
+    assert!(state.ledger.is_snoozed(&survivor));
+    assert!(!state.ledger.has_fired(&survivor));
+    assert!(persisted_ledger(&h).is_snoozed(&survivor));
+    assert_eq!(
+        state
+            .next_takeover
+            .as_ref()
+            .map(|next| next.event.source_event_id().to_string()),
+        Some(survivor.source_event_id().to_string())
+    );
+    assert_eq!(
+        state.next_takeover.as_ref().map(|next| next.fire_at),
+        Some(add_seconds(EngineHarness::epoch(), 840.0))
+    );
+
+    h.clock.advance(299.0).await;
+    h.settle().await;
+    assert_eq!(h.takeover_due_ids().len(), 1);
+    h.clock.advance(1.0).await;
+    h.wait_until("the snoozed takeover", || h.takeover_due_ids().len() == 2)
+        .await;
+    h.settle().await;
+    assert_eq!(
+        requests(&h)[1].event.source_event_id(),
+        survivor.source_event_id()
+    );
+    assert!(h.engine.current_state().ledger.has_fired(&survivor));
 }
 
 // MARK: 6. Join and dismiss

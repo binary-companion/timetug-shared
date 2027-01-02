@@ -13,6 +13,28 @@ use super::{Engine, EngineInner, TaskSlot, sleep_until_cancellable};
 use crate::diagnostic::Level;
 use crate::event::EngineEvent;
 
+/// True when `candidate` matches `event` by alert identity. Core's guard owns that rule: with a one-event
+/// snapshot it returns `NotInSnapshot` only when the candidate does not match. Any other decision means the
+/// candidate matched and only a later guard check differed.
+fn matches_alert(
+    candidate: &TimeTugCalendarEvent,
+    event: &TimeTugCalendarEvent,
+    inner: &EngineInner,
+    now: Timestamp,
+) -> bool {
+    !matches!(
+        TakeoverGuard::evaluate(
+            event,
+            std::slice::from_ref(candidate),
+            &inner.settings.takeover,
+            &inner.ledger,
+            now,
+            false,
+        ),
+        Decision::Suppress(Reason::NotInSnapshot)
+    )
+}
+
 impl Engine {
     // MARK: - Takeover scheduling
 
@@ -75,21 +97,20 @@ impl Engine {
         event: &TimeTugCalendarEvent,
         now: Timestamp,
     ) -> bool {
-        let Some(current) = inner
+        inner
             .snapshot
             .events
             .iter()
-            .find(|candidate| candidate.is_same_meeting(event))
-        else {
-            return false;
-        };
-        Scheduler::next(
-            std::slice::from_ref(current),
-            &inner.settings.takeover,
-            &inner.ledger,
-            now,
-        )
-        .is_some()
+            .filter(|candidate| matches_alert(candidate, event, inner, now))
+            .any(|current| {
+                Scheduler::next(
+                    std::slice::from_ref(current),
+                    &inner.settings.takeover,
+                    &inner.ledger,
+                    now,
+                )
+                .is_some()
+            })
     }
 
     /// Runs `fire` only for the sleep armed last: a re-armed (cancelled) sleep that already woke does nothing, as an
@@ -143,13 +164,14 @@ impl Engine {
                 self.publish(inner, true);
             }
             Decision::Present => {
-                let current = inner
+                let matching: Vec<TimeTugCalendarEvent> = inner
                     .snapshot
                     .events
                     .iter()
-                    .find(|candidate| candidate.is_same_meeting(event))
-                    .unwrap_or(event)
-                    .clone();
+                    .filter(|candidate| matches_alert(candidate, event, inner, now))
+                    .cloned()
+                    .collect();
+                let current = matching.first().unwrap_or(event).clone();
                 let reason = if inner.ledger.is_snoozed(&current) {
                     "snooze expired"
                 } else if now >= add_seconds(current.start(), Engine::LAUNCH_GRACE) {
@@ -157,7 +179,13 @@ impl Engine {
                 } else {
                     "lead time"
                 };
-                inner.ledger.mark_fired(&current, now);
+                let mut fired_copies = matching;
+                if fired_copies.is_empty() {
+                    fired_copies.push(current.clone());
+                }
+                for copy in &fired_copies {
+                    inner.ledger.mark_fired(copy, now);
+                }
                 self.persist_ledger(inner);
                 self.diagnose(
                     inner,
@@ -167,6 +195,7 @@ impl Engine {
                 );
                 inner.next_takeover = None;
                 inner.outstanding_takeover = Some(current.clone());
+                inner.outstanding_alert_copies = fired_copies;
                 inner.outstanding_is_test = false;
                 let calendar_key = current.calendar_key();
                 let calendar_title = inner
@@ -257,7 +286,13 @@ impl Engine {
         if !inner.outstanding_is_test
             && let Some(event) = inner.outstanding_takeover.clone()
         {
-            inner.ledger.snooze(&event, seconds, self.host.clock.now());
+            let now = self.host.clock.now();
+            inner.ledger.snooze(&event, seconds, now);
+            for copy in &inner.outstanding_alert_copies {
+                if copy.id() != event.id() {
+                    inner.ledger.snooze(copy, seconds, now);
+                }
+            }
         }
         self.close_takeover(inner);
     }
@@ -293,6 +328,7 @@ impl Engine {
         let was_test = inner.outstanding_is_test;
         inner.takeover_visible = false;
         inner.outstanding_takeover = None;
+        inner.outstanding_alert_copies.clear();
         inner.outstanding_is_test = false;
         if !was_test {
             self.persist_ledger(inner);
@@ -324,6 +360,7 @@ impl Engine {
             })
             .unwrap_or_default();
         inner.outstanding_takeover = Some(sample.clone());
+        inner.outstanding_alert_copies.clear();
         inner.outstanding_is_test = true;
         self.diagnose(inner, Level::Info, "takeover", "test takeover due");
         self.emit(
