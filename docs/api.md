@@ -238,6 +238,19 @@ candidates. Only a shared scoped UID or recognized conference identity, or an ex
 the location conflict itself; shared attendees and equal nonempty titles still merge at a shared venue when nothing
 else conflicts. The offline venue-trap cases in `docs/same-appointment-replay.md` pin these routes.
 
+Explicit corrections decide the pair before model selection on both routes. An eligible pair with a recorded Same or
+Different lesson is decided by the lesson in either input order, with inference on or off, and a cached verdict cannot
+override it. Similar future pairs differ by route: the legacy request includes up to five relevant lessons
+(`LessonBook::relevant`, from shared title words or the same pair of calendars) in its prompt, whereas the typed
+request (`timetug.same_appointment.v1`) sends only the five-field evidence and never lesson history, lesson titles,
+details summaries, locations, notes, attendee names or calendar titles. Typed inference reaches an eligible on-device
+provider, or a remote provider through the runtime registry only after consent; both get the same five-field request
+with no lesson history. Core keys both routes with the same bounded judgment key and the route's engine id, so a
+changed decision input or relevant lesson misses the cache for both routes and a touched lesson timestamp does not;
+exact lesson pairs decide before the cache is read. `dedup.forget` / `ForgetCorrections` clears lessons and cached
+verdicts for both routes and asks again. The regression tests and the full #201 decision are in
+`docs/same-appointment-replay.md`.
+
 Compatibility for legacy callers: `PairDecision` gains the `Manual` variant, so Rust code that matches it exhaustively
 must add an arm and treat `Manual` as blocked (keep the cards separate and do not request a model judgment). Existing
 merge reasons, separate reasons, persisted content keys, resolver candidate output, wire types and the C interface are
@@ -377,6 +390,9 @@ A refused command is an `event.diagnostic` with the command's id.
 
 The host attaches the credential, follows no redirect to another host and never logs `body`, which holds two event titles.
 Reply with a `network` error when the destination cannot be reached. In .NET, implement `IRemoteInferenceHost` on the host.
+The typed request carries only the five evidence fields of section 3.6 (`titleA`, `titleB`, `startOffsetMinutes`,
+`endOffsetMinutes`, `overlapMinutes`) and never lesson history or raw event details. The same request rules apply to
+local and consented remote providers.
 
 ### 4.6 Errors
 
