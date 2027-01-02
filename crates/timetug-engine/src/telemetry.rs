@@ -1,7 +1,7 @@
 //! What the host supplies for telemetry, and the store the engine records into.
 //!
 //! Recording touches memory only, so it is safe while the engine's lock is held. Everything that touches the disk runs
-//! in `spawn_blocking`, except [`Recorder::note_clean_exit`], which an app calls while it quits.
+//! in `spawn_blocking`, except `note_clean_exit`, which an app calls while it quits.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

@@ -5,6 +5,11 @@
 All notable functional and security changes to `timetug-shared` are recorded
 here. Release tags mark published versions.
 
+## Unreleased
+
+- Added opt-in telemetry for Swift, Kotlin, the C interface and .NET: facts are kept on the device, and weekly summaries
+  and crash reports are sent only with the user's consent. No server address is built in yet, so nothing is sent.
+
 ## 3.4.0 - 2026-12-26
 
 - Added runtime provider lifecycle for the typed duplicate decision.

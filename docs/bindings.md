@@ -142,6 +142,13 @@ connector library gains the flag (`Platform::ANDROID`, a `calendar-connectors` c
 `FfiError.InvalidConfig(reason:)` from `Engine(config:...)` (empty data directory, unknown time zone, a client with an empty
 id or secret, a retention above 3650 days).
 
+`telemetry` (optional, default `nil`: nothing is recorded, written or sent) takes `TelemetryOptions`; the members, and what
+is recorded and sent, are in [`api.md`](api.md#telemetry). Options that are not valid turn telemetry off with a diagnostic
+and never stop the engine. Call the function `installCrashHook(directory:appVersion:osVersion:channel:)` once at launch,
+before the first engine, with the same folder. On `Engine`: `recordUiAction(key:)`,
+`setTelemetryConsent(summaries:crashReports:)`, `telemetryPreview()`, `exportTelemetry(path:)`, `deleteTelemetry()`,
+`networkAvailable()` and `noteCleanExit()`. Until `start()` has opened the folder they answer `unavailable`.
+
 ## The `Engine` object
 
 ```swift

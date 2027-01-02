@@ -145,6 +145,9 @@ allow = [
     "static_assertions",
     "syn",
     "synstructure",
+    "telemetry-core",
+    "telemetry-crash",
+    "telemetry-test-support",
     "tempfile",
     "thiserror",
     "thiserror-impl",
@@ -154,6 +157,7 @@ allow = [
     "timetug-engine-c",
     "timetug-engine-ffi",
     "timetug-engine-protocol",
+    "timetug-telemetry-catalogue",
     "tinystr",
     "tokio",
     "tokio-macros",
@@ -188,7 +192,7 @@ allow = [
 ]
 
 [sources]
-# Only the two connector repositories, pinned by tag and locked to a commit.
+# Only the three connector repositories, pinned by tag and locked to a commit.
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-git = ["https://github.com/binary-companion/calendar-connectors", "https://github.com/binary-companion/inference-connectors", "https://github.com/binary-companion/telemetry-connectors"]
