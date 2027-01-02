@@ -32,6 +32,7 @@ mod legacy_fixture_tests;
 mod prompt_builder_tests;
 mod remote_provider_tests;
 mod runtime_provider_tests;
+mod same_appointment_replay;
 mod source_reconciler_tests;
 mod source_refresh_coordinator_tests;
 mod text_generator_adjudicator_tests;
